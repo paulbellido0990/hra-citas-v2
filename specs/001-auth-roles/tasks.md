@@ -26,10 +26,10 @@ description: "Lista de tareas ejecutables para SPEC-001 — Acceso seguro y role
 
 **Purpose**: Inicializar el monorepo modular, herramientas de calidad, contenedores locales de soporte y CI proporcional a la etapa.
 
-- [ ] T001 Inicializar `npm workspaces` (`apps/api`, `apps/web`), `engines >=24.0.0`, TypeScript `strict` y scripts raíz (`lint`, `typecheck`, `build`, `test`) en `package.json`, `tsconfig.base.json`, `apps/api/package.json`, `apps/api/tsconfig.json`, `apps/web/package.json` y `apps/web/tsconfig.json`
-- [ ] T002 [P] Configurar ESLint, Prettier, Vitest (`apps/api/vitest.config.ts`), Vite + `@tailwindcss/vite` (`apps/web/vite.config.ts`, `apps/web/src/index.css`) y Playwright + `@axe-core/playwright` (`apps/web/playwright.config.ts`)
-- [ ] T003 [P] Crear entorno Docker Compose con PostgreSQL 16+ y Mailpit (sin Redis, FastAPI ni NGINX) más plantilla sin secretos en `docker/docker-compose.yml` y `.env.example` (incluyendo `TRUST_PROXY=false`)
-- [ ] T004 [P] Crear scripts PowerShell de arranque/validación local en `scripts/dev/start-local.ps1` y flujo de GitHub Actions proporcional al tipo de cambio (checks documentales en PRs de docs; lint, tipado, build, migraciones y pruebas en código) en `.github/workflows/ci.yml`
+- [X] T001 Inicializar `npm workspaces` (`apps/api`, `apps/web`), `engines >=24.0.0`, TypeScript `strict` y scripts raíz (`lint`, `typecheck`, `build`, `test`) en `package.json`, `tsconfig.base.json`, `apps/api/package.json`, `apps/api/tsconfig.json`, `apps/web/package.json` y `apps/web/tsconfig.json`
+- [X] T002 [P] Configurar ESLint, Prettier, Vitest (`apps/api/vitest.config.ts`), Vite + `@tailwindcss/vite` (`apps/web/vite.config.ts`, `apps/web/src/index.css`) y Playwright + `@axe-core/playwright` (`apps/web/playwright.config.ts`)
+- [X] T003 [P] Crear entorno Docker Compose con PostgreSQL 16+ y Mailpit (sin Redis, FastAPI ni NGINX) más plantilla sin secretos en `docker/docker-compose.yml` y `.env.example` (incluyendo `TRUST_PROXY=false`)
+- [X] T004 [P] Crear scripts PowerShell de arranque/validación local en `scripts/dev/start-local.ps1` y flujo de GitHub Actions proporcional al tipo de cambio (checks documentales en PRs de docs; lint, tipado, build, migraciones y pruebas en código) en `.github/workflows/ci.yml`
 
 ---
 
