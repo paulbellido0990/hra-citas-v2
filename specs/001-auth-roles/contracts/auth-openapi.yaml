@@ -1,0 +1,1022 @@
+openapi: 3.1.0
+info:
+  title: HRA Citas V2 — API de Acceso Seguro y Roles (SPEC-001)
+  version: 1.0.0
+  license:
+    name: Academic Use — HRA Citas V2
+    url: https://github.com/paulbellido0990/hra-citas-v2
+  description: >
+    Contrato HTTP externo del módulo de acceso seguro, sesiones revocables, MFA TOTP
+    obligatorio para roles privilegiados, autorización RBAC/por objeto en el HRA y
+    auditoría inmutable. Express es la única autoridad de negocio, autorización y
+    transacciones.
+servers:
+  - url: /api/v1
+    description: API versionada del monolito modular Express
+
+tags:
+  - name: Auth
+    description: Registro, verificación de contacto, autenticación, sesiones y CSRF
+  - name: MFA
+    description: Enrolamiento y verificación TOTP para roles privilegiados
+  - name: Recovery
+    description: Recuperación segura de acceso sin enumeración de cuentas
+  - name: HospitalRecords
+    description: Frontera de autorización por objeto sobre registros hospitalarios del HRA
+  - name: AdminSecurity
+    description: Administración de roles, estado de cuenta, reset MFA y auditoría (MFA obligatorio)
+
+security:
+  - SessionCookie: []
+
+paths:
+  /auth/csrf-token:
+    get:
+      tags: [Auth]
+      summary: Emitir cookie y token CSRF firmado vinculado al contexto de sesión
+      description: >
+        Vincula el token CSRF al identificador de sesión vigente o, en preautenticación, a
+        una cookie HttpOnly de contexto preautenticado (__Host-hra_pre / hra_pre). Debe
+        invocarse nuevamente para renovar el token tras cada rotación o cierre de sesión
+        (login, mfa/enroll/confirm, mfa/verify, logout).
+      operationId: getCsrfToken
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Token CSRF emitido para cabeceras X-CSRF-Token
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csrfToken]
+                properties:
+                  csrfToken:
+                    type: string
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Registrar cuenta digital con verificación de contacto pendiente (RF-001, RF-007)
+      operationId: registerAccount
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '202':
+          description: >
+            Solicitud aceptada. Si el correo sintético es elegible, se crea cuenta en
+            PENDING_VERIFICATION y se envía confirmación de un solo uso por canal sintético.
+            No revela si el correo ya existe ni crea registro hospitalario.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/verify-contact:
+    post:
+      tags: [Auth]
+      summary: Confirmar titularidad de contacto y activar cuenta digital (RF-001)
+      operationId: verifyContact
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token:
+                  type: string
+                  minLength: 32
+                  maxLength: 128
+      responses:
+        '200':
+          description: Contacto verificado y cuenta activada con rol PACIENTE
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          description: >
+            Confirmación inválida, expirada, alterada o ya utilizada. No activa cuentas
+            pendientes ni modifica cuentas previamente activadas.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/verify-contact/resend:
+    post:
+      tags: [Auth]
+      summary: Reenviar verificación de contacto sin enumerar cuentas (RF-001)
+      operationId: resendContactVerification
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailOnlyRequest'
+      responses:
+        '202':
+          description: Respuesta genérica idéntica exista o no cuenta pendiente
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Iniciar sesión con correo verificado y contraseña (RF-002, RF-007, RF-008)
+      operationId: login
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: >
+            Autenticación primaria exitosa. Emite cookie HttpOnly revocable e invalida el
+            token CSRF del contexto preautenticado (el cliente debe renovarlo vía
+            GET /auth/csrf-token). Para roles privilegiados inicia pre-sesión MFA_PENDING
+            hasta completar enrolamiento o verificación TOTP.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: >
+            Credenciales inválidas, cuenta inexistente, cuenta no verificada o intento
+            con DNI insuficiente. Mensaje genérico sin enumeración.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar y revocar inmediatamente la sesión actual (RF-003)
+      operationId: logout
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '204':
+          description: >
+            Sesión revocada, cookie limpiada y token CSRF de la sesión anterior invalidado
+            (requiere renovación vía GET /auth/csrf-token antes de nuevas mutaciones).
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Consultar identidad de la cuenta digital y nivel de sesión vigente
+      operationId: getCurrentAccount
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Resumen de la cuenta digital autenticada
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionIdentityResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+  /auth/mfa/enroll/start:
+    post:
+      tags: [MFA]
+      summary: Iniciar enrolamiento TOTP para cuenta privilegiada (RF-008)
+      operationId: startMfaEnrollment
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      responses:
+        '200':
+          description: URI otpauth y clave manual generadas por única vez
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [otpauthUri, manualKey, periodSeconds, digits]
+                properties:
+                  otpauthUri:
+                    type: string
+                  manualKey:
+                    type: string
+                  periodSeconds:
+                    type: integer
+                    const: 30
+                  digits:
+                    type: integer
+                    const: 6
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+  /auth/mfa/enroll/confirm:
+    post:
+      tags: [MFA]
+      summary: Confirmar enrolamiento TOTP y promover sesión a MFA_VERIFIED (RF-008)
+      operationId: confirmMfaEnrollment
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpCodeRequest'
+      responses:
+        '200':
+          description: >
+            MFA activado y sesión rotada a MFA_VERIFIED; invalida el token CSRF ligado a la
+            pre-sesión y requiere renovación vía GET /auth/csrf-token.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionIdentityResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/mfa/verify:
+    post:
+      tags: [MFA]
+      summary: Verificar código TOTP en pre-sesión privilegiada (RF-008)
+      operationId: verifyMfa
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpCodeRequest'
+      responses:
+        '200':
+          description: >
+            Segundo factor válido y sesión rotada a MFA_VERIFIED; invalida el token CSRF
+            ligado a la pre-sesión y requiere renovación vía GET /auth/csrf-token.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionIdentityResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Cualquier código TOTP inválido, expirado o repetido es denegado de inmediato
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/recovery/request:
+    post:
+      tags: [Recovery]
+      summary: Solicitar recuperación segura sin revelar existencia de cuenta (RF-006, RF-007)
+      operationId: requestPasswordRecovery
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailOnlyRequest'
+      responses:
+        '202':
+          description: >
+            Respuesta observablemente idéntica para correos registrados y no registrados.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /auth/recovery/confirm:
+    post:
+      tags: [Recovery]
+      summary: Completar recuperación de contraseña y revocar sesiones previas (RF-006, RF-003)
+      operationId: confirmPasswordRecovery
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryConfirmRequest'
+      responses:
+        '200':
+          description: Credencial actualizada, token invalidado y sesiones previas revocadas
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '429':
+          $ref: '#/components/responses/AbuseLimitError'
+
+  /hospital-records/{recordId}:
+    get:
+      tags: [HospitalRecords]
+      summary: Consultar resumen de registro hospitalario propio autorizado en el HRA (RF-004, RF-007)
+      operationId: getHospitalRecordSummary
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: recordId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Resumen del registro hospitalario HRA si existe vínculo o permiso autorizado
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HospitalRecordSummary'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+  /admin/hospital-record-links:
+    post:
+      tags: [AdminSecurity]
+      summary: Vincular explícitamente cuenta digital verificada con registro hospitalario HRA (RF-004, RF-007)
+      operationId: linkAccountToHospitalRecord
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountId, hospitalRecordId, reason]
+              additionalProperties: false
+              properties:
+                accountId:
+                  type: string
+                  format: uuid
+                hospitalRecordId:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+                  minLength: 10
+                  maxLength: 255
+      responses:
+        '201':
+          description: Vínculo autorizado y auditado
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/accounts/{accountId}/roles:
+    put:
+      tags: [AdminSecurity]
+      summary: Asignar o revocar roles del HRA (MFA obligatorio, sin autoescalación) (RF-004, RF-008)
+      operationId: updateAccountRoles
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/AccountIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roles, reason]
+              additionalProperties: false
+              properties:
+                roles:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/RoleCode'
+                reason:
+                  type: string
+                  minLength: 10
+                  maxLength: 255
+      responses:
+        '200':
+          description: Roles actualizados, sesiones de la cuenta afectada revocadas y evento auditado
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/accounts/{accountId}/status:
+    patch:
+      tags: [AdminSecurity]
+      summary: Cambiar estado de ciclo de vida de cuenta digital (RF-003, RF-004)
+      operationId: updateAccountStatus
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/AccountIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, reason]
+              additionalProperties: false
+              properties:
+                status:
+                  type: string
+                  enum: [ACTIVE, SUSPENDED, DEACTIVATED]
+                reason:
+                  type: string
+                  minLength: 10
+                  maxLength: 255
+      responses:
+        '200':
+          description: Estado actualizado y sesiones revocadas si corresponde
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/accounts/{accountId}/mfa-reset:
+    post:
+      tags: [AdminSecurity]
+      summary: Restablecimiento administrativo controlado y auditado de MFA (RF-008)
+      operationId: resetAccountMfa
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/AccountIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  minLength: 10
+                  maxLength: 255
+      responses:
+        '200':
+          description: Factor MFA anterior revocado, sesiones cerradas y cuenta en REQUIRED_UNCONFIGURED
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericMessageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/audit-logs:
+    get:
+      tags: [AdminSecurity]
+      summary: Consultar bitácora inmutable de auditoría de seguridad (RF-005)
+      operationId: queryAuditLogs
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: actorAccountId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            $ref: '#/components/schemas/AuditAction'
+        - name: outcome
+          in: query
+          schema:
+            type: string
+            enum: [SUCCESS, DENIED, FAILED, BLOCKED]
+        - name: correlationId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Entradas de auditoría filtradas (la consulta también genera registro de auditoría)
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLogItem'
+                  nextCursor:
+                    type: [string, 'null']
+                    format: uuid
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-hra_sid
+      description: Cookie HttpOnly de sesión revocable (nombre `hra_sid` únicamente en localhost HTTP)
+
+  headers:
+    CorrelationId:
+      description: Identificador UUIDv4 de correlación propagado a auditoría y logs
+      schema:
+        type: string
+        format: uuid
+
+  parameters:
+    CorrelationIdHeader:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema:
+        type: string
+        format: uuid
+    CsrfTokenHeader:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    AccountIdPath:
+      name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    RoleCode:
+      type: string
+      enum: [PACIENTE, ADMISION_HRA, ADMIN_SEGURIDAD]
+    AuthLevel:
+      type: string
+      enum: [STANDARD, MFA_PENDING, MFA_VERIFIED]
+    MfaStatus:
+      type: string
+      enum: [NOT_REQUIRED, REQUIRED_UNCONFIGURED, ENROLLMENT_PENDING, ENABLED]
+    AuditAction:
+      type: string
+      enum:
+        - ACCOUNT_REGISTERED
+        - CONTACT_VERIFICATION_SENT
+        - CONTACT_VERIFIED
+        - CONTACT_VERIFICATION_FAILED
+        - LOGIN_SUCCEEDED
+        - LOGIN_FAILED
+        - ABUSE_LIMIT_TRIGGERED
+        - MFA_ENROLLMENT_STARTED
+        - MFA_ENROLLED
+        - MFA_VERIFICATION_SUCCEEDED
+        - MFA_VERIFICATION_FAILED
+        - MFA_RESET_BY_ADMIN
+        - SESSION_LOGGED_OUT
+        - SESSION_EXPIRED
+        - SESSIONS_REVOKED
+        - RECOVERY_REQUESTED
+        - RECOVERY_COMPLETED
+        - RECOVERY_FAILED
+        - AUTHORIZATION_DENIED
+        - ROLE_ASSIGNMENT_UPDATED
+        - ACCOUNT_STATUS_UPDATED
+        - HOSPITAL_RECORD_LINKED
+        - AUDIT_LOG_QUERIED
+        - BOOTSTRAP_ADMIN_CREATED
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+    LoginRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    EmailOnlyRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+    TotpCodeRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+    RecoveryConfirmRequest:
+      type: object
+      required: [token, newPassword]
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 32
+          maxLength: 128
+        newPassword:
+          type: string
+          minLength: 12
+          maxLength: 128
+    LoginResponse:
+      type: object
+      required: [authLevel, mfaStatus, mfaRequired, account]
+      properties:
+        authLevel:
+          $ref: '#/components/schemas/AuthLevel'
+        mfaStatus:
+          $ref: '#/components/schemas/MfaStatus'
+        mfaRequired:
+          type: boolean
+        account:
+          $ref: '#/components/schemas/AccountSummary'
+    SessionIdentityResponse:
+      type: object
+      required: [authLevel, mfaStatus, account]
+      properties:
+        authLevel:
+          $ref: '#/components/schemas/AuthLevel'
+        mfaStatus:
+          $ref: '#/components/schemas/MfaStatus'
+        account:
+          $ref: '#/components/schemas/AccountSummary'
+    AccountSummary:
+      type: object
+      required: [id, email, roles, hasLinkedHospitalRecord]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleCode'
+        hasLinkedHospitalRecord:
+          type: boolean
+    HospitalRecordSummary:
+      type: object
+      required: [id, hraHistoryCode, fullName]
+      properties:
+        id:
+          type: string
+          format: uuid
+        hraHistoryCode:
+          type: string
+        fullName:
+          type: string
+    AuditLogItem:
+      type: object
+      required: [id, occurredAt, correlationId, action, targetResource, outcome]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+        actorAccountId:
+          type: [string, 'null']
+          format: uuid
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        targetResource:
+          type: string
+        targetId:
+          type: [string, 'null']
+        outcome:
+          type: string
+          enum: [SUCCESS, DENIED, FAILED, BLOCKED]
+        reasonCode:
+          type: [string, 'null']
+    GenericMessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [code, message, correlationId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string
+          format: uuid
+
+  responses:
+    ValidationError:
+      description: Solicitud inválida (incluye rechazo de campos no permitidos como DNI-solo)
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: No autenticado, sesión expirada/revocada o MFA requerido
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    CsrfOrForbiddenError:
+      description: Token CSRF inválido, acceso denegado por RBAC/propiedad o fuera del alcance HRA
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Recurso administrativo solicitado no encontrado dentro del HRA
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: Conflicto de estado o reutilización de Idempotency-Key con payload distinto
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    AbuseLimitError:
+      description: Restricción temporal activada al alcanzar el umbral antiabuso
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
