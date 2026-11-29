@@ -34,8 +34,9 @@
 ## Notes
 
 - Los 16 controles corresponden a calidad documental. El estado de la
-  especificación es borrador para revisión funcional.
+  especificación recoge las políticas DEMO ratificadas en COM-047.
 - D4 edición 1.1, §2.4, §4.4–4.5, §5.3 y anexo A se consultó directamente.
   Cada RF-024–RF-036 y RN-01–RN-20 conserva su disposición en la especificación.
 - Las cinco decisiones de `speckit-clarify` se aplican a la DEMO. Las decisiones
   pendientes excluyen la habilitación de variantes que requieren otra aprobación.
+- La revisión COM-047 conserva 26 escenarios y ocho criterios. Se incorporaron la matriz de permisos y P01–P05.

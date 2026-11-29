@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Draft — revisión funcional de COM-046
+**Status**: Políticas DEMO ratificadas — COM-047
 
 **Input**: COM-046, D4 edición 1.1 (§2.4, §4.4–4.5, §5.3 y anexo A) y las
 especificaciones integradas SPEC-001–003 de HRA Citas V2.
@@ -29,6 +29,49 @@ especificaciones integradas SPEC-001–003 de HRA Citas V2.
 Las decisiones de esta sesión se aplican exclusivamente a la demostración
 académica. Cada atribución administrativa exige permiso vigente sobre la acción
 y el objeto del trámite.
+
+### Matriz DEMO ratificada en COM-047
+
+| Rol | Capacidades del incremento |
+| --- | --- |
+| PACIENTE | Disponibilidad, reserva propia, historial y ticket propios, cancelación y reprogramación propias. Puede autorizar y retirar un trámite asistido propio. |
+| ADMISION_HRA | Disponibilidad, reserva asistida para un trámite acreditado, reprogramación por afectación con conformidad expresa y registro autorizado de resultados administrativos. Las tres escrituras tienen permisos separados y exigen MFA. |
+| ADMIN_SEGURIDAD | Disponibilidad y auditoría autorizada con proyección mínima. Carece de acceso administrativo a citas de terceros por defecto. |
+
+Los permisos integrados de SPEC-001–003 se conservan. La autoridad
+administrativa sobre citas exige el permiso de acción y su alcance de objeto.
+
+### Controles de revisión para la DEMO
+
+- **P01 — Trámite asistido.** El titular con sesión y vínculo vigentes autoriza
+  expresamente desde su cuenta una acción concreta a un empleado autorizado del
+  HRA. Admisión debe acreditar que es el destinatario de esa autorización y que
+  está vigente para el titular, modalidad y cupo del trámite. El UUID o DNI
+  por sí solo jamás permite descubrir datos ni actuar.
+- **P02 — Conformidad de reprogramación.** El titular confirma el destino que
+  se le muestra. La evidencia relaciona titular, empleado, cita, asignación de
+  origen, destino, modalidad e instante de confirmación. Caduca, se puede
+  retirar antes de consumirse y solo se consume junto con el cambio consolidado.
+  Una conformidad consumida solo puede sustentar el replay autorizado del mismo
+  resultado. Una afirmación del empleado no sustituye esta evidencia.
+- **P03 — Vencimiento.** En el primer instante fuera del intervalo de vigencia
+  se excluye la oferta afectada. Aunque no haya una escritura administrativa,
+  el sistema registra de forma verificable las citas confirmadas afectadas
+  que estaban por atender en ese instante. Conservar el instante efectivo
+  y el de detección, atribuir la causa a la política y preservar el historial
+  aunque se restablezca la vigencia antes de detectar la incidencia.
+- **P04 — Elegibilidad sintética.** Usar datos precargados de DEMO vinculados al
+  registro y a la modalidad con resultado y vigencia verificables. La selección,
+  el DNI y cualquier declaración del usuario son insuficientes. Paciente y
+  Admisión pueden consultar el resultado mínimo del trámite autorizado y
+  carecen de capacidad para conceder la condición. Una condición ausente,
+  vencida o desfavorable impide confirmar.
+- **P05 — Concurrencia.** Acreditar SC-002 por HTTP y k6 contra PostgreSQL real
+  aislado, con 100 pacientes sintéticos distintos, vinculados, elegibles,
+  sesiones válidas y claves independientes. Exigir un éxito, 99 conflictos
+  del mismo cupo, cero errores inesperados, cero duplicados y cero exposición
+  de datos ajenos. Contrastar las respuestas con la persistencia final.
+
 
 ## User Scenarios & Testing *(mandatory)*
 
