@@ -1,0 +1,230 @@
+import nodemailer, { type Transporter } from 'nodemailer';
+import type { Logger } from 'pino';
+import type { AppEnv } from '../../config/env.js';
+import type { PrismaClient, TokenPurpose } from '../../generated/prisma/client.js';
+import { getCorrelationId, isValidUuidV4 } from '../observability/correlation.js';
+
+const LOCAL_ONLY_SMTP_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', 'mailpit']);
+const BASIC_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export interface ContactDeliveryMessage {
+  recipientEmail: string;
+  purpose: TokenPurpose;
+  subject: string;
+  verificationToken: string;
+  expiresAt: Date;
+  correlationId?: string;
+}
+
+export interface ContactDeliveryResult {
+  channel: 'mailpit_smtp' | 'synthetic_outbox';
+  correlationId: string;
+  messageId: string;
+}
+
+export interface ContactDeliveryPort {
+  send(message: ContactDeliveryMessage): Promise<ContactDeliveryResult>;
+}
+
+export function assertSyntheticRecipient(recipientEmail: string, allowedDomain: string): string {
+  const normalized = recipientEmail.trim().toLowerCase();
+  const normalizedDomain = allowedDomain.trim().toLowerCase();
+
+  if (!BASIC_EMAIL_PATTERN.test(normalized)) {
+    throw new Error('Correo electrónico destinatario inválido.');
+  }
+
+  const domainPart = normalized.split('@')[1] ?? '';
+  const isExactAllowed = domainPart === normalizedDomain;
+  const isSubdomainAllowed = domainPart.endsWith(`.${normalizedDomain}`);
+
+  if (!isExactAllowed && !isSubdomainAllowed) {
+    throw new Error(
+      `Destinatario rechazado por política de datos sintéticos (FR-016): solo se permite el dominio ${normalizedDomain}.`,
+    );
+  }
+
+  return normalized;
+}
+
+export function assertLocalOnlySmtpHost(host: string): string {
+  const normalized = host.trim().toLowerCase();
+  if (!LOCAL_ONLY_SMTP_HOSTS.has(normalized)) {
+    throw new Error(
+      `Host SMTP rechazado (${normalized}): solo se permiten canales sintéticos locales (${[...LOCAL_ONLY_SMTP_HOSTS].join(', ')}).`,
+    );
+  }
+  return normalized;
+}
+
+function assertSafeSubject(subject: string): string {
+  const trimmed = subject.trim();
+  if (trimmed.length === 0 || /[\r\n]/.test(trimmed)) {
+    throw new Error('Asunto de correo sintético inválido.');
+  }
+  return trimmed.slice(0, 160);
+}
+
+function resolveRequiredDeliveryCorrelationId(explicit?: string): string {
+  const candidate = explicit ?? getCorrelationId();
+  if (!isValidUuidV4(candidate)) {
+    throw new Error('ContactDeliveryPort requiere un correlationId UUIDv4 válido.');
+  }
+  return candidate.trim().toLowerCase();
+}
+
+export interface MailpitDeliveryOptions {
+  smtpHost: string;
+  smtpPort: number;
+  allowedSyntheticDomain: string;
+  fromAddress?: string;
+  logger?: Logger;
+}
+
+export class MailpitContactDeliveryAdapter implements ContactDeliveryPort {
+  private readonly transporter: Transporter;
+  private readonly allowedSyntheticDomain: string;
+  private readonly fromAddress: string;
+  private readonly logger?: Logger;
+
+  constructor(options: MailpitDeliveryOptions) {
+    const safeHost = assertLocalOnlySmtpHost(options.smtpHost);
+    this.allowedSyntheticDomain = options.allowedSyntheticDomain;
+    this.fromAddress = assertSyntheticRecipient(
+      options.fromAddress ?? `no-reply@${options.allowedSyntheticDomain}`,
+      options.allowedSyntheticDomain,
+    );
+    this.logger = options.logger;
+
+    this.transporter = nodemailer.createTransport({
+      host: safeHost,
+      port: options.smtpPort,
+      secure: false,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+      tls: {
+        rejectUnauthorized: false,
+      },
+    });
+  }
+
+  async send(message: ContactDeliveryMessage): Promise<ContactDeliveryResult> {
+    const recipient = assertSyntheticRecipient(message.recipientEmail, this.allowedSyntheticDomain);
+    const subject = assertSafeSubject(message.subject);
+    const correlationId = resolveRequiredDeliveryCorrelationId(message.correlationId);
+
+    const textBody = [
+      'HRA Citas V2 — Canal sintético controlado',
+      `Propósito: ${message.purpose}`,
+      `Token de un solo uso: ${message.verificationToken}`,
+      `Vigente hasta (UTC): ${message.expiresAt.toISOString()}`,
+    ].join('\n');
+
+    const info = await this.transporter.sendMail({
+      from: this.fromAddress,
+      to: recipient,
+      subject,
+      text: textBody,
+      headers: {
+        'X-Correlation-Id': correlationId,
+        'X-HRA-Synthetic-Channel': 'mailpit',
+      },
+    });
+
+    this.logger?.info(
+      {
+        channel: 'synthetic_email',
+        adapter: 'mailpit_smtp',
+        purpose: message.purpose,
+        correlationId,
+        messageId: info.messageId,
+      },
+      'Mensaje sintético entregado a Mailpit',
+    );
+
+    return {
+      channel: 'mailpit_smtp',
+      correlationId,
+      messageId: info.messageId,
+    };
+  }
+
+  close(): void {
+    this.transporter.close();
+  }
+}
+
+export interface SyntheticOutboxDeliveryOptions {
+  prisma: PrismaClient;
+  allowedSyntheticDomain: string;
+  logger?: Logger;
+}
+
+export class SyntheticOutboxContactDeliveryAdapter implements ContactDeliveryPort {
+  private readonly prisma: PrismaClient;
+  private readonly allowedSyntheticDomain: string;
+  private readonly logger?: Logger;
+
+  constructor(options: SyntheticOutboxDeliveryOptions) {
+    this.prisma = options.prisma;
+    this.allowedSyntheticDomain = options.allowedSyntheticDomain;
+    this.logger = options.logger;
+  }
+
+  async send(message: ContactDeliveryMessage): Promise<ContactDeliveryResult> {
+    const recipient = assertSyntheticRecipient(message.recipientEmail, this.allowedSyntheticDomain);
+    const subject = assertSafeSubject(message.subject);
+    const correlationId = resolveRequiredDeliveryCorrelationId(message.correlationId);
+
+    const record = await this.prisma.syntheticOutbox.create({
+      data: {
+        recipientEmail: recipient,
+        purpose: message.purpose,
+        subject,
+        payload: {
+          verificationToken: message.verificationToken,
+          expiresAt: message.expiresAt.toISOString(),
+        },
+        correlationId,
+      },
+    });
+
+    this.logger?.info(
+      {
+        channel: 'synthetic_email',
+        adapter: 'synthetic_outbox',
+        purpose: message.purpose,
+        correlationId,
+        outboxId: record.id,
+      },
+      'Mensaje sintético persistido en SyntheticOutbox',
+    );
+
+    return {
+      channel: 'synthetic_outbox',
+      correlationId,
+      messageId: record.id,
+    };
+  }
+}
+
+export function createContactDeliveryPort(
+  env: AppEnv,
+  prisma: PrismaClient,
+  logger?: Logger,
+): ContactDeliveryPort {
+  if (env.NODE_ENV === 'test') {
+    return new SyntheticOutboxContactDeliveryAdapter({
+      prisma,
+      allowedSyntheticDomain: env.SYNTHETIC_EMAIL_DOMAIN,
+      logger,
+    });
+  }
+
+  return new MailpitContactDeliveryAdapter({
+    smtpHost: env.SMTP_HOST,
+    smtpPort: env.SMTP_PORT,
+    allowedSyntheticDomain: env.SYNTHETIC_EMAIL_DOMAIN,
+    logger,
+  });
+}
