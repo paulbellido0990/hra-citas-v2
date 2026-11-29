@@ -24,6 +24,12 @@ import {
 import { RegistrationService } from './modules/auth/registration.service.js';
 import { LoginService } from './modules/auth/login.service.js';
 import { auditMalformedLoginJson, createSessionRouter } from './modules/auth/session.routes.js';
+import {
+  auditMalformedRecoveryJson,
+  createRecoveryRouter,
+} from './modules/auth/recovery.routes.js';
+import { RecoveryService } from './modules/auth/recovery.service.js';
+import { DeferredContactWork } from './shared/delivery/deferred-contact-work.js';
 import { createCsrfRouter } from './modules/auth/csrf.routes.js';
 import { createSessionService, type SessionService } from './modules/auth/session.service.js';
 import type { DatabaseContext } from './shared/db/prisma.js';
@@ -155,18 +161,29 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(correlationMiddleware);
   app.use(createHttpLogger(logger));
   app.use(cookieParser());
+  const contactWork = new DeferredContactWork(logger);
   const registration = new RegistrationService(
     env,
     db.prisma,
     auditRepository,
     abuseProtection,
     contactDelivery,
-    logger,
+    contactWork,
+  );
+  const recovery = new RecoveryService(
+    env,
+    db.prisma,
+    auditRepository,
+    sessionService,
+    abuseProtection,
+    contactDelivery,
+    contactWork,
   );
   const login = new LoginService(db.prisma, sessionService, auditRepository, abuseProtection);
   app.use(express.json({ limit: '64kb' }));
   app.use(auditMalformedRegistrationJson(registration));
   app.use(auditMalformedLoginJson(login));
+  app.use(auditMalformedRecoveryJson(recovery));
 
   app.get('/health', (_req, res) => {
     res.status(200).json({
@@ -192,6 +209,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
 
   apiRouter.use(createSessionRouter(login, authzDeps, csrf.cookieNames, env));
+  apiRouter.use(createRecoveryRouter(recovery));
   const mfa = new MfaService(
     db.prisma,
     sessionService,
@@ -217,5 +235,5 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(csrf.csrfErrorHandler);
   app.use(createErrorHandler(logger));
 
-  return { app, services, drainBackgroundWork: () => registration.drainDeliveries() };
+  return { app, services, drainBackgroundWork: () => contactWork.drain() };
 }
