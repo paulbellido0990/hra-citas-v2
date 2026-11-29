@@ -10,6 +10,11 @@ import {
   type AuthzMiddlewareDependencies,
 } from './modules/access-control/authz.middleware.js';
 import { AuditRepository } from './modules/audit/audit.repository.js';
+import {
+  auditMalformedRegistrationJson,
+  createRegistrationRouter,
+} from './modules/auth/registration.routes.js';
+import { RegistrationService } from './modules/auth/registration.service.js';
 import { createCsrfRouter } from './modules/auth/csrf.routes.js';
 import { createSessionService, type SessionService } from './modules/auth/session.service.js';
 import type { DatabaseContext } from './shared/db/prisma.js';
@@ -56,6 +61,7 @@ export interface CreateAppOptions {
 export interface CreatedApp {
   app: Express;
   services: AppServices;
+  drainBackgroundWork: () => Promise<void>;
 }
 
 function normalizeOrigin(rawUrl: string): string {
@@ -140,7 +146,16 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(correlationMiddleware);
   app.use(createHttpLogger(logger));
   app.use(cookieParser());
+  const registration = new RegistrationService(
+    env,
+    db.prisma,
+    auditRepository,
+    abuseProtection,
+    contactDelivery,
+    logger,
+  );
   app.use(express.json({ limit: '64kb' }));
+  app.use(auditMalformedRegistrationJson(registration));
 
   app.get('/health', (_req, res) => {
     res.status(200).json({
@@ -163,6 +178,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   // Protección CSRF centralizada para toda ruta mutadora bajo /api/v1 (métodos seguros exentos).
   apiRouter.use(csrf.csrfProtectionMiddleware);
 
+  apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
+
   if (options.mountApiRoutes) {
     options.mountApiRoutes(apiRouter, services);
   }
@@ -173,5 +190,5 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(csrf.csrfErrorHandler);
   app.use(createErrorHandler(logger));
 
-  return { app, services };
+  return { app, services, drainBackgroundWork: () => registration.drainDeliveries() };
 }

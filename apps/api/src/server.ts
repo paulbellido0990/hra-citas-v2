@@ -14,7 +14,7 @@ export function startServer(): StartedServer {
   const env = getEnv();
   const logger = createLogger();
   const db = getDatabaseContext();
-  const { app } = createApp({ env, db, logger });
+  const { app, drainBackgroundWork } = createApp({ env, db, logger });
 
   const server = app.listen(env.API_PORT, env.API_HOST, () => {
     logger.info(
@@ -33,6 +33,7 @@ export function startServer(): StartedServer {
         resolve();
       });
     });
+    await drainBackgroundWork();
     await disconnectDatabase();
   };
 
