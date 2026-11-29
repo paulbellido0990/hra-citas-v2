@@ -1,6 +1,7 @@
 import { Link, Route, Routes } from 'react-router';
 import { MfaEnrollPage } from '../features/mfa/MfaEnrollPage';
 import { MfaVerifyPage } from '../features/mfa/MfaVerifyPage';
+import { AuditLogsPage } from '../features/admin-security/AuditLogsPage';
 import { MfaResetPanel } from '../features/admin-security/MfaResetPanel';
 import { AccountAccessPage } from '../features/admin-security/AccountAccessPage';
 import { MyHospitalRecordPage } from '../features/auth/MyHospitalRecordPage';
@@ -137,6 +138,7 @@ export function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/recovery/request" element={<RecoveryRequestPage />} />
           <Route path="/recovery/confirm" element={<RecoveryConfirmPage />} />
+          <Route path="/admin/audit-logs" element={<AuditLogsPage />} />
           <Route path="/admin/account-access" element={<AccountAccessPage />} />
           <Route path="/my-hospital-record" element={<MyHospitalRecordPage />} />
           <Route path="/mfa/enroll" element={<MfaEnrollPage />} />
