@@ -1,5 +1,6 @@
 import type { AccountStatus } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
+import { appointmentPermission } from '../appointments/appointment-authz.js';
 import { schedulingPermission } from '../medical-schedules/scheduling-authz.js';
 
 export const HRA_PERMISSIONS = [
@@ -24,6 +25,7 @@ export const HRA_PERMISSIONS = [
   schedulingPermission.withdraw,
   schedulingPermission.resume,
   schedulingPermission.exception,
+  ...Object.values(appointmentPermission),
 ] as const;
 
 export type PermissionPair = { resource: string; action: string };

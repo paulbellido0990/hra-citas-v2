@@ -1,0 +1,170 @@
+import { randomUUID } from 'node:crypto';
+import type { AppointmentModality, Prisma } from '../../generated/prisma/client.js';
+import { HttpError } from '../../shared/http/errors.js';
+import { resolveCorrelationId } from '../../shared/observability/correlation.js';
+import { isSlotAttendable, loadBookableSlot } from './appointment-eligibility.js';
+import type { AppointmentTransactionContext } from './appointment-transaction.js';
+import { assertDemoEligibility } from './demo-eligibility.js';
+
+type Tx = Prisma.TransactionClient;
+
+export function missingAppointment() {
+  return new HttpError(404, 'NOT_FOUND', 'El trámite no está disponible.');
+}
+
+export async function linkedPatient(tx: Tx, accountId: string) {
+  const row = await tx.accountHospitalLink.findUnique({
+    where: { accountId },
+    select: { hospitalRecord: { select: { id: true, isSynthetic: true } } },
+  });
+  if (!row?.hospitalRecord.isSynthetic) {
+    throw new HttpError(
+      403,
+      'PATIENT_LINK_REQUIRED',
+      'Se requiere un registro sintético vinculado.',
+    );
+  }
+  return row.hospitalRecord.id;
+}
+
+export async function addAssignment(
+  { tx, now, establishmentId }: AppointmentTransactionContext,
+  appointmentId: string,
+  ordinal: number,
+  slot: Awaited<ReturnType<typeof loadBookableSlot>>,
+) {
+  const establishment = await tx.hraEstablishment.findUniqueOrThrow({
+    where: { id: establishmentId },
+    select: { name: true },
+  });
+  const assignment = await tx.appointmentAssignment.create({
+    data: {
+      id: randomUUID(),
+      appointmentId,
+      slotId: slot.id,
+      ordinal,
+      specialtyId: slot.specialtyId,
+      localDate: slot.localDate,
+      startsAt: slot.startsAt,
+      endsAt: slot.endsAt,
+      recordedAt: now,
+      ticket: {
+        create: {
+          id: randomUUID(),
+          establishmentName: establishment.name,
+          specialtyName: slot.specialtyName,
+          issuedAt: now,
+        },
+      },
+    },
+    include: { ticket: true },
+  });
+  return { ...assignment, ticket: assignment.ticket! };
+}
+
+export async function confirmAppointment(
+  context: AppointmentTransactionContext,
+  request: {
+    patientId: string;
+    actorAccountId: string;
+    slotId: string;
+    modality: AppointmentModality;
+    channel: 'OWN' | 'ASSISTED';
+  },
+) {
+  const { tx, now } = context;
+  await assertDemoEligibility(tx, request.patientId, request.modality, now);
+  const slot = await loadBookableSlot(tx, request.slotId, now);
+  const conflicts = await tx.$queryRaw<{ same_specialty_day: boolean; overlap: boolean }[]>`
+    SELECT (specialty_id = ${slot.specialtyId}::uuid AND local_date = ${slot.localDate}::date)
+        AS same_specialty_day,
+      (starts_at < ${slot.endsAt} AND ${slot.startsAt} < ends_at) AS overlap
+    FROM appointment_occupancies WHERE patient_id = ${request.patientId}::uuid
+      AND ((specialty_id = ${slot.specialtyId}::uuid AND local_date = ${slot.localDate}::date)
+        OR (starts_at < ${slot.endsAt} AND ${slot.startsAt} < ends_at))
+  `;
+  if (conflicts.length) {
+    throw new HttpError(
+      409,
+      conflicts.some((r) => r.same_specialty_day)
+        ? 'PATIENT_SPECIALTY_DATE_CONFLICT'
+        : 'PATIENT_TIME_CONFLICT',
+      'La reserva se superpone con otra cita o supera el límite de la especialidad.',
+    );
+  }
+  const appointmentId = randomUUID();
+  await tx.appointment.create({
+    data: {
+      id: appointmentId,
+      patientId: request.patientId,
+      state: 'CONFIRMED',
+      version: 1,
+      modality: request.modality,
+      channel: request.channel,
+      createdAt: now,
+      demoTermsAccepted: request.modality === 'PARTICULAR' ? true : null,
+    },
+  });
+  const assignment = await addAssignment(context, appointmentId, 1, slot);
+  await tx.appointmentOccupancy.create({
+    data: {
+      appointmentId,
+      assignmentId: assignment.id,
+      patientId: request.patientId,
+      slotId: slot.id,
+      specialtyId: slot.specialtyId,
+      localDate: slot.localDate,
+      startsAt: slot.startsAt,
+      endsAt: slot.endsAt,
+    },
+  });
+  await tx.appointmentEvent.create({
+    data: {
+      id: randomUUID(),
+      appointmentId,
+      kind: 'CONFIRMED',
+      toAssignmentId: assignment.id,
+      actorAccountId: request.actorAccountId,
+      correlationId: resolveCorrelationId(),
+      recordedAt: now,
+    },
+  });
+  return {
+    appointmentId,
+    assignmentId: assignment.id,
+    ticketId: assignment.ticket.id,
+    version: 1,
+    outcome: 'CONFIRMED',
+  } as const;
+}
+
+export async function ownTicket(
+  tx: Tx,
+  patientId: string,
+  appointmentId: string,
+  ticketId: string,
+  now: Date,
+) {
+  const ticket = await tx.appointmentTicket.findFirst({
+    where: { id: ticketId, assignment: { appointmentId, appointment: { patientId } } },
+    include: { assignment: { include: { occupancies: { select: { assignmentId: true } } } } },
+  });
+  if (!ticket) throw missingAppointment();
+  const a = ticket.assignment;
+  const active = a.occupancies.length > 0;
+  const attendable = active && (await isSlotAttendable(tx, a.slotId, now));
+  return {
+    id: ticket.id,
+    appointmentId,
+    assignmentId: a.id,
+    slotId: a.slotId,
+    startsAt: a.startsAt.toISOString(),
+    endsAt: a.endsAt.toISOString(),
+    localDate: a.localDate.toISOString().slice(0, 10),
+    specialty: ticket.specialtyName,
+    establishment: ticket.establishmentName,
+    issuedAt: ticket.issuedAt.toISOString(),
+    validity: attendable ? 'CURRENT' : active ? 'AFFECTED' : 'HISTORICAL',
+    canPresent: attendable,
+  };
+}

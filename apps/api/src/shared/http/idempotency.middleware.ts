@@ -113,7 +113,18 @@ export function computeIdempotencyRequestHash(input: {
   return createHash('sha256').update(canonicalJson, 'utf8').digest('hex');
 }
 
-function deriveAdvisoryLockKey(
+export function parseRequiredIdempotencyKey(value: string | undefined): string {
+  if (!value || !IDEMPOTENCY_KEY_PATTERN.test(value)) {
+    throw new HttpError(
+      400,
+      'INVALID_IDEMPOTENCY_KEY',
+      'Se requiere una clave de idempotencia válida.',
+    );
+  }
+  return value;
+}
+
+export function deriveAdvisoryLockKey(
   actorAccountId: string,
   operation: string,
   idempotencyKey: string,

@@ -393,7 +393,7 @@ paths:
     get:
       operationId: "getAssignedAssistanceContext"
       description: "Requiere MFA, asignación al destinatario y permiso correspondiente al propósito. Proyección mínima del trámite."
-      x-permissions: ["appointment:book_assisted OR appointment:reschedule_impacted"]
+      x-permissions: ["appointment:book_assisted OR appointment:reschedule_impacted OR appointment:resolve_impact"]
       parameters:
         -
           "$ref": "#/components/parameters/Correlation"

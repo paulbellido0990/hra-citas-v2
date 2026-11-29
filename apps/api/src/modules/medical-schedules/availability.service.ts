@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { invalid } from './scheduling-validation.js';
 import { Prisma } from '../../generated/prisma/client.js';
 
-export function schedulingEligibility(now: Date) {
+export function schedulingEligibility(now: Date, use: 'offer' | 'care' = 'offer') {
   // The same candidate/eligibility relation drives reads and persistent invalidation.
   return Prisma.sql`
     WITH settings AS (SELECT ${now}::timestamptz AS at),
@@ -24,7 +24,7 @@ export function schedulingEligibility(now: Date) {
         current.local_date, ph.display_name, sp.name AS specialty_name,
         (
           p.id IS NOT NULL AND win.id IS NOT NULL AND occupied.capacity <= win.max_capacity
-          AND current.local_date >= p.today AND current.local_date < p.today + p.horizon_days
+          ${use === 'offer' ? Prisma.sql`AND current.local_date >= p.today AND current.local_date < p.today + p.horizon_days` : Prisma.empty}
           AND (
             (cal.id IS NULL AND extract(isodow FROM current.local_date)::int = ANY(p.weekdays))
             OR (cal.mode='OPEN' AND win.code=ANY(cal.shift_codes))
@@ -62,7 +62,7 @@ export function schedulingEligibility(now: Date) {
       LEFT JOIN scheduling_calendar_overrides cal ON cal.policy_id=p.id AND cal.local_date=current.local_date
       LEFT JOIN occupied ON occupied.physician_id=ph.id AND occupied.local_date=current.local_date AND occupied.code=original.code
       CROSS JOIN settings t
-      WHERE s.state='PUBLISHED' AND a.starts_at>t.at
+      WHERE s.state='PUBLISHED' ${use === 'offer' ? Prisma.sql`AND a.starts_at>t.at` : Prisma.empty}
     )
   `;
 }
@@ -79,6 +79,12 @@ export async function suppressIneligibleSlots(
     ON CONFLICT DO NOTHING
   `;
 }
+
+export const bookableOffer = Prisma.sql`
+  c.valid
+  AND NOT EXISTS (SELECT 1 FROM slot_suppressions WHERE slot_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM appointment_occupancies WHERE slot_id = c.id)
+`;
 
 interface OfferFilters {
   date?: string;
@@ -126,7 +132,7 @@ export async function listAvailability(
   const { date, physicianId, specialtyId, limit } = filters;
   const binding = JSON.stringify([date ?? null, physicianId ?? null, specialtyId ?? null]);
   const cursor = filters.cursor ? decodeCursor(filters.cursor, binding) : undefined;
-  const conditions = [Prisma.sql`c.valid`, Prisma.sql`hidden.slot_id IS NULL`];
+  const conditions = [bookableOffer];
   if (date) conditions.push(Prisma.sql`c.local_date=${date}::date`);
   if (physicianId) conditions.push(Prisma.sql`c.physician_id=${physicianId}::uuid`);
   if (specialtyId) conditions.push(Prisma.sql`c.specialty_id=${specialtyId}::uuid`);
@@ -136,7 +142,7 @@ export async function listAvailability(
   const [row] = await tx.$queryRaw<[{ total: number; items: OfferItem[]; anchorExists: boolean }]>`
     ${schedulingEligibility(now)},
     matches AS (
-      SELECT c.* FROM candidates c LEFT JOIN slot_suppressions hidden ON hidden.slot_id=c.id
+      SELECT c.* FROM candidates c
       WHERE ${Prisma.join(conditions, ' AND ')}
     ), page AS (
       SELECT * FROM matches ${bound} ORDER BY starts_at,id LIMIT ${limit + 1}
