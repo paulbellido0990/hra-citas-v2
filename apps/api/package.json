@@ -41,6 +41,8 @@
     "@types/nodemailer": "^6.4.17",
     "@types/pg": "^8.11.13",
     "@types/supertest": "^6.0.3",
+    "ajv": "8.20.0",
+    "js-yaml": "4.3.2",
     "prisma": "^7.0.0",
     "supertest": "^7.1.0",
     "tsx": "^4.19.3",

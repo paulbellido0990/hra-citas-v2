@@ -70,7 +70,8 @@ Cada escenario verifica criterios de [spec.md](spec.md) usando las rutas definid
 ### Escenario C — MFA TOTP obligatorio, denegación inmediata y reset controlado (US3, SC-003)
 
 1. Iniciar sesión con la cuenta `ADMIN_SEGURIDAD` aprovisionada: validar pre-sesión
-   `MFA_PENDING` y rechazo `403` en `GET /admin/audit-logs` antes de completar MFA.
+   `MFA_PENDING` y rechazo `401` con código `MFA_REQUIRED` en
+   `GET /admin/audit-logs` antes de completar MFA.
 2. Completar `POST /auth/mfa/enroll/start` y `POST /auth/mfa/enroll/confirm` con código
    TOTP válido y confirmar rotación de sesión a `MFA_VERIFIED`.
 3. En un nuevo inicio de sesión privilegiado, enviar **un solo** código TOTP inválido o

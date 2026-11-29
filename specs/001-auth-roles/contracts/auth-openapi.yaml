@@ -725,6 +725,8 @@ paths:
                   nextCursor:
                     type: [string, 'null']
                     format: uuid
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
