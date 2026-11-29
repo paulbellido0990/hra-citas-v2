@@ -1,0 +1,291 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+enum AccountStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum MfaStatus {
+  NOT_REQUIRED
+  REQUIRED_UNCONFIGURED
+  ENROLLMENT_PENDING
+  ENABLED
+}
+
+enum RoleCode {
+  PACIENTE
+  ADMISION_HRA
+  ADMIN_SEGURIDAD
+}
+
+enum AuthLevel {
+  STANDARD
+  MFA_PENDING
+  MFA_VERIFIED
+}
+
+enum SessionStatus {
+  ACTIVE
+  LOGGED_OUT
+  EXPIRED
+  REVOKED
+}
+
+enum TokenPurpose {
+  CONTACT_VERIFICATION
+  PASSWORD_RECOVERY
+}
+
+enum AuditAction {
+  ACCOUNT_REGISTERED
+  CONTACT_VERIFICATION_SENT
+  CONTACT_VERIFIED
+  CONTACT_VERIFICATION_FAILED
+  LOGIN_SUCCEEDED
+  LOGIN_FAILED
+  ABUSE_LIMIT_TRIGGERED
+  MFA_ENROLLMENT_STARTED
+  MFA_ENROLLED
+  MFA_VERIFICATION_SUCCEEDED
+  MFA_VERIFICATION_FAILED
+  MFA_RESET_BY_ADMIN
+  SESSION_LOGGED_OUT
+  SESSION_EXPIRED
+  SESSIONS_REVOKED
+  RECOVERY_REQUESTED
+  RECOVERY_COMPLETED
+  RECOVERY_FAILED
+  AUTHORIZATION_DENIED
+  ROLE_ASSIGNMENT_UPDATED
+  ACCOUNT_STATUS_UPDATED
+  HOSPITAL_RECORD_LINKED
+  AUDIT_LOG_QUERIED
+  BOOTSTRAP_ADMIN_CREATED
+}
+
+enum AuditOutcome {
+  SUCCESS
+  DENIED
+  FAILED
+  BLOCKED
+}
+
+model DigitalAccount {
+  id                String        @id @default(uuid()) @db.Uuid
+  email             String        @unique @db.VarChar(254)
+  passwordHash      String        @map("password_hash") @db.Text
+  status            AccountStatus @default(PENDING_VERIFICATION)
+  contactVerifiedAt DateTime?     @map("contact_verified_at") @db.Timestamptz(6)
+  mfaStatus         MfaStatus     @default(NOT_REQUIRED) @map("mfa_status")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  hospitalLink        AccountHospitalLink?  @relation("AccountHospitalLinkOwner")
+  linkedHospitalLinks AccountHospitalLink[] @relation("AccountHospitalLinkActor")
+  accountRoles        AccountRole[]         @relation("AccountRoleOwner")
+  assignedRoles       AccountRole[]         @relation("AccountRoleAssigner")
+  mfaFactor           MfaFactor?
+  sessions            Session[]
+  oneTimeTokens       OneTimeToken[]
+  auditLogs           SecurityAuditLog[]
+  idempotencyRecords  IdempotencyRecord[]
+
+  @@map("digital_accounts")
+}
+
+model HospitalRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  syntheticDni   String   @unique @map("synthetic_dni") @db.VarChar(16)
+  hraHistoryCode String   @unique @map("hra_history_code") @db.VarChar(32)
+  fullName       String   @map("full_name") @db.VarChar(160)
+  isSynthetic    Boolean  @default(true) @map("is_synthetic")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  accountLink AccountHospitalLink?
+
+  @@map("hospital_records")
+}
+
+model AccountHospitalLink {
+  id                String   @id @default(uuid()) @db.Uuid
+  accountId         String   @unique @map("account_id") @db.Uuid
+  hospitalRecordId  String   @unique @map("hospital_record_id") @db.Uuid
+  linkedByAccountId String   @map("linked_by_account_id") @db.Uuid
+  reason            String   @db.VarChar(255)
+  linkedAt          DateTime @default(now()) @map("linked_at") @db.Timestamptz(6)
+
+  account         DigitalAccount @relation("AccountHospitalLinkOwner", fields: [accountId], references: [id], onDelete: Restrict)
+  hospitalRecord  HospitalRecord @relation(fields: [hospitalRecordId], references: [id], onDelete: Restrict)
+  linkedByAccount DigitalAccount @relation("AccountHospitalLinkActor", fields: [linkedByAccountId], references: [id], onDelete: Restrict)
+
+  @@map("account_hospital_links")
+}
+
+model Role {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         RoleCode @unique
+  description  String   @db.Text
+  isPrivileged Boolean  @map("is_privileged")
+
+  rolePermissions RolePermission[]
+  accountRoles    AccountRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id       String @id @default(uuid()) @db.Uuid
+  resource String @db.VarChar(64)
+  action   String @db.VarChar(64)
+
+  rolePermissions RolePermission[]
+
+  @@unique([resource, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model AccountRole {
+  accountId           String   @map("account_id") @db.Uuid
+  roleId              String   @map("role_id") @db.Uuid
+  assignedByAccountId String?  @map("assigned_by_account_id") @db.Uuid
+  assignedAt          DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  account           DigitalAccount  @relation("AccountRoleOwner", fields: [accountId], references: [id], onDelete: Cascade)
+  role              Role            @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  assignedByAccount DigitalAccount? @relation("AccountRoleAssigner", fields: [assignedByAccountId], references: [id], onDelete: Restrict)
+
+  @@id([accountId, roleId])
+  @@map("account_roles")
+}
+
+model MfaFactor {
+  id               String    @id @default(uuid()) @db.Uuid
+  accountId        String    @unique @map("account_id") @db.Uuid
+  secretCiphertext Bytes     @map("secret_ciphertext")
+  secretIv         Bytes     @map("secret_iv")
+  secretAuthTag    Bytes     @map("secret_auth_tag")
+  keyVersion       Int       @default(1) @map("key_version") @db.SmallInt
+  lastVerifiedStep BigInt?   @map("last_verified_step")
+  enrolledAt       DateTime? @map("enrolled_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account DigitalAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@map("mfa_factors")
+}
+
+model Session {
+  id                String        @id @default(uuid()) @db.Uuid
+  accountId         String        @map("account_id") @db.Uuid
+  tokenHash         String        @unique @map("token_hash") @db.Char(64)
+  authLevel         AuthLevel     @map("auth_level")
+  status            SessionStatus @default(ACTIVE)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastActivityAt    DateTime      @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  idleExpiresAt     DateTime      @map("idle_expires_at") @db.Timestamptz(6)
+  absoluteExpiresAt DateTime      @map("absolute_expires_at") @db.Timestamptz(6)
+  revokedAt         DateTime?     @map("revoked_at") @db.Timestamptz(6)
+  revokedReason     String?       @map("revoked_reason") @db.VarChar(64)
+  ipAddress         String?       @map("ip_address") @db.Inet
+  userAgent         String?       @map("user_agent") @db.VarChar(255)
+
+  account DigitalAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+  @@index([accountId, status])
+  @@map("sessions")
+}
+
+model OneTimeToken {
+  id            String       @id @default(uuid()) @db.Uuid
+  accountId     String       @map("account_id") @db.Uuid
+  purpose       TokenPurpose
+  tokenHash     String       @unique @map("token_hash") @db.Char(64)
+  expiresAt     DateTime     @map("expires_at") @db.Timestamptz(6)
+  consumedAt    DateTime?    @map("consumed_at") @db.Timestamptz(6)
+  invalidatedAt DateTime?    @map("invalidated_at") @db.Timestamptz(6)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account DigitalAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+  @@map("one_time_tokens")
+}
+
+model SecurityAuditLog {
+  id             String       @id @default(uuid()) @db.Uuid
+  occurredAt     DateTime     @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  correlationId  String       @map("correlation_id") @db.Uuid
+  actorAccountId String?      @map("actor_account_id") @db.Uuid
+  action         AuditAction
+  targetResource String       @map("target_resource") @db.VarChar(64)
+  targetId       String?      @map("target_id") @db.VarChar(64)
+  outcome        AuditOutcome
+  reasonCode     String?      @map("reason_code") @db.VarChar(64)
+  ipAddress      String?      @map("ip_address") @db.Inet
+  metadata       Json         @default("{}") @db.JsonB
+
+  actorAccount DigitalAccount? @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@index([occurredAt])
+  @@index([correlationId])
+  @@index([actorAccountId])
+  @@index([action])
+  @@index([outcome])
+  @@map("security_audit_logs")
+}
+
+model RateLimit {
+  key    String  @id @db.VarChar(255)
+  points Int
+  expire BigInt?
+
+  @@map("rate_limits")
+}
+
+model IdempotencyRecord {
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(128)
+  actorAccountId String   @map("actor_account_id") @db.Uuid
+  operation      String   @db.VarChar(64)
+  requestHash    String   @map("request_hash") @db.Char(64)
+  responseStatus Int      @map("response_status") @db.SmallInt
+  responseBody   Json     @map("response_body") @db.JsonB
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+
+  actorAccount DigitalAccount @relation(fields: [actorAccountId], references: [id], onDelete: Cascade)
+
+  @@id([actorAccountId, operation, idempotencyKey])
+  @@map("idempotency_records")
+}
+
+model SyntheticOutbox {
+  id             String       @id @default(uuid()) @db.Uuid
+  recipientEmail String       @map("recipient_email") @db.VarChar(254)
+  purpose        TokenPurpose
+  subject        String       @db.VarChar(160)
+  payload        Json         @db.JsonB
+  correlationId  String       @map("correlation_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("synthetic_outbox")
+}
