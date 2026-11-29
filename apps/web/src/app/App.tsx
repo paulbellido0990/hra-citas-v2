@@ -4,6 +4,8 @@ import { MfaVerifyPage } from '../features/mfa/MfaVerifyPage';
 import { MfaResetPanel } from '../features/admin-security/MfaResetPanel';
 import { AccountAccessPage } from '../features/admin-security/AccountAccessPage';
 import { MyHospitalRecordPage } from '../features/auth/MyHospitalRecordPage';
+import { RecoveryRequestPage } from '../features/auth/RecoveryRequestPage';
+import { RecoveryConfirmPage } from '../features/auth/RecoveryConfirmPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { AuthProvider } from './AuthContext';
 import { RegisterPage } from '../features/auth/RegisterPage';
@@ -133,6 +135,8 @@ export function App() {
         <Route element={<Layout />}>
           <Route index element={<ShellHomePage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/recovery/request" element={<RecoveryRequestPage />} />
+          <Route path="/recovery/confirm" element={<RecoveryConfirmPage />} />
           <Route path="/admin/account-access" element={<AccountAccessPage />} />
           <Route path="/my-hospital-record" element={<MyHospitalRecordPage />} />
           <Route path="/mfa/enroll" element={<MfaEnrollPage />} />

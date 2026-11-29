@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import type { Logger } from 'pino';
+import type { DeferredContactWork } from '../../shared/delivery/deferred-contact-work.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import type { AppEnv } from '../../config/env.js';
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
@@ -48,15 +48,13 @@ async function databaseTime(tx: Prisma.TransactionClient): Promise<Date> {
 }
 
 export class RegistrationService {
-  private readonly pendingDeliveries = new Set<Promise<void>>();
-
   constructor(
     private readonly env: AppEnv,
     private readonly prisma: PrismaClient,
     private readonly audit: AuditRepository,
     private readonly abuse: AbuseProtectionStore,
     private readonly delivery: ContactDeliveryPort,
-    private readonly logger: Logger,
+    private readonly contactWork: DeferredContactWork,
   ) {}
 
   private async consume(policy: AbusePolicyName, ip: string) {
@@ -159,27 +157,10 @@ export class RegistrationService {
       return;
     }
 
-    // Track work before yielding to the event loop. Delivery and its audit
-    // may outlive the HTTP response, but must finish before database shutdown.
     const { accountId, message } = issued;
-    const delivery = new Promise<void>((resolve) => setImmediate(resolve))
-      .then(() => this.deliver(accountId, message, context))
-      .catch(() => {
-        this.logger.error(
-          { correlationId: context.correlationId },
-          'No se pudo registrar el resultado de la entrega sint?tica',
-        );
-      })
-      .finally(() => {
-        this.pendingDeliveries.delete(delivery);
-      });
-    this.pendingDeliveries.add(delivery);
-  }
-
-  async drainDeliveries(): Promise<void> {
-    while (this.pendingDeliveries.size > 0) {
-      await Promise.all(this.pendingDeliveries);
-    }
+    this.contactWork.schedule(context.correlationId, () =>
+      this.deliver(accountId, message, context),
+    );
   }
 
   private async deliver(

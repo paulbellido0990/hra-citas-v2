@@ -168,6 +168,12 @@ export function LoginPage() {
               Iniciar sesión
             </button>
           </form>
+          <Link
+            to="/recovery/request"
+            className="inline-flex min-h-11 items-center text-sky-900 underline"
+          >
+            Recuperar acceso
+          </Link>
           <Link to="/register" className="inline-flex min-h-11 items-center text-sky-900 underline">
             Crear cuenta
           </Link>
