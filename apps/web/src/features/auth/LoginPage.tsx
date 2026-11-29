@@ -66,6 +66,36 @@ export function LoginPage() {
           ) : (
             <p>Tu cuenta requiere verificación multifactor para acceder a funciones protegidas.</p>
           )}
+          {state.status === 'mfa-pending' && (
+            <ul className="space-y-2">
+              <li>
+                <Link
+                  className="inline-flex min-h-11 items-center text-sky-900 underline"
+                  to="/mfa/enroll"
+                >
+                  Configurar autenticador
+                </Link>
+              </li>
+              <li>
+                <Link
+                  className="inline-flex min-h-11 items-center text-sky-900 underline"
+                  to="/mfa/verify"
+                >
+                  Verificar segundo factor
+                </Link>
+              </li>
+            </ul>
+          )}
+          {state.status === 'authenticated' &&
+            state.identity.authLevel === 'MFA_VERIFIED' &&
+            state.identity.account.roles.includes('ADMIN_SEGURIDAD') && (
+              <Link
+                className="flex min-h-11 items-center text-sky-900 underline"
+                to="/admin/mfa-reset"
+              >
+                Restablecer MFA
+              </Link>
+            )}
           <button
             type="button"
             className={buttonClass}

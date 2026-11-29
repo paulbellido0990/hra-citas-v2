@@ -9,6 +9,9 @@ import {
   type AuthenticatedRequest,
   type AuthzMiddlewareDependencies,
 } from './modules/access-control/authz.middleware.js';
+import { createAdminMfaRouter } from './modules/access-control/admin-mfa.routes.js';
+import { createMfaRouter } from './modules/auth/mfa.routes.js';
+import { MfaService } from './modules/auth/mfa.service.js';
 import { AuditRepository } from './modules/audit/audit.repository.js';
 import {
   auditMalformedRegistrationJson,
@@ -185,6 +188,16 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
 
   apiRouter.use(createSessionRouter(login, authzDeps, csrf.cookieNames, env));
+  const mfa = new MfaService(
+    db.prisma,
+    sessionService,
+    auditRepository,
+    env,
+    abuseProtection,
+    options.clock,
+  );
+  apiRouter.use(createMfaRouter(mfa, authzDeps, csrf.cookieNames, env.COOKIE_SECURE));
+  apiRouter.use(createAdminMfaRouter(mfa, authzDeps));
   if (options.mountApiRoutes) {
     options.mountApiRoutes(apiRouter, services);
   }

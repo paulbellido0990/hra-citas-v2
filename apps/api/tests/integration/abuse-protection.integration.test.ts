@@ -91,6 +91,39 @@ describe('PostgresAbuseProtectionStore thresholds, concurrency & privacy (T010)'
     }
   }, 30_000);
 
+  it('shares the MFA budget across pool and transaction and discards a rolled-back block', async () => {
+    const subjectKey = randomUUID();
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      expect(await storeInstanceA.consumeAttempt({ policy: 'mfa', subjectKey })).toMatchObject({
+        allowed: true,
+        attempts: attempt,
+      });
+    }
+    const abort = new Error('Synthetic revocation rollback');
+    const input = { policy: 'mfa' as const, subjectKey };
+    await expect(
+      db.prisma.$transaction(async (tx) => {
+        expect(await storeInstanceB.consumeAttempt(input, tx)).toMatchObject({
+          allowed: false,
+          attempts: 5,
+          threshold: 5,
+        });
+        expect(await storeInstanceB.isBlocked('mfa', subjectKey, tx)).toMatchObject({
+          blocked: true,
+        });
+        expect(await storeInstanceA.isBlocked('mfa', subjectKey)).toEqual({ blocked: false });
+        throw abort;
+      }),
+    ).rejects.toBe(abort);
+
+    expect(await storeInstanceA.isBlocked('mfa', subjectKey)).toEqual({ blocked: false });
+    const committed = await db.prisma.$transaction((tx) =>
+      storeInstanceB.consumeAttempt(input, tx),
+    );
+    expect(committed).toMatchObject({ allowed: false, attempts: 5, threshold: 5 });
+    expect(committed.retryAfterSeconds).toBeGreaterThan(0);
+    expect(await storeInstanceA.isBlocked('mfa', subjectKey)).toMatchObject({ blocked: true });
+  });
   it('blocks immediately upon reaching threshold (login=5, recovery_request=3, mfa=5) and audits ABUSE_LIMIT_TRIGGERED', async () => {
     const loginCorrelation = randomUUID();
     const subjectEmail = 'paciente.abuse@synthetic.hra.local';

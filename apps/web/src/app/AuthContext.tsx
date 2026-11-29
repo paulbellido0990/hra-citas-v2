@@ -24,6 +24,7 @@ interface AuthContextValue {
   state: AuthState;
   notice: string;
   login: (email: string, password: string) => Promise<void>;
+  completeMfa: (enrolling: boolean, code: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -120,6 +121,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  async function completeMfa(enrolling: boolean, code: string) {
+    transition.current = true;
+    invalidateRefresh();
+    try {
+      const path = enrolling ? '/auth/mfa/enroll/confirm' : '/auth/mfa/verify';
+      const { data } = await httpClient.post<Identity>(path, { code });
+      hadSession.current = true;
+      setState({ status: 'authenticated', identity: data });
+      setNotice('Segundo factor verificado.');
+      await renewCsrf();
+    } catch (error) {
+      if (
+        error instanceof ApiClientError &&
+        (error.status === 429 || error.code === 'UNAUTHENTICATED')
+      ) {
+        httpClient.invalidateCsrfToken();
+        hadSession.current = false;
+        setState({ status: 'anonymous' });
+        setNotice(
+          error.status === 429
+            ? 'Demasiados intentos. Espera antes de volver a iniciar sesión.'
+            : 'Tu sesión terminó. Vuelve a iniciar sesión.',
+        );
+      }
+      throw error;
+    } finally {
+      transition.current = false;
+    }
+  }
+
   async function logout() {
     transition.current = true;
     invalidateRefresh();
@@ -142,7 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ state, notice, login, logout, refresh }}>
+    <AuthContext.Provider value={{ state, notice, login, logout, refresh, completeMfa }}>
       {children}
     </AuthContext.Provider>
   );

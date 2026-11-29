@@ -37,6 +37,7 @@ export interface IdempotencyRequestContext {
   requestHash: string;
   executeAtomic: <T extends Prisma.InputJsonValue>(
     handler: (tx: Prisma.TransactionClient) => Promise<IdempotentHandlerResult<T>>,
+    authorize?: (tx: Prisma.TransactionClient) => Promise<void>,
   ) => Promise<IdempotentExecutionResult<T>>;
 }
 
@@ -168,14 +169,17 @@ export async function runIdempotentTransaction<T extends Prisma.InputJsonValue>(
   ttlMs?: number;
   clock?: () => Date;
   handler: (tx: Prisma.TransactionClient) => Promise<IdempotentHandlerResult<T>>;
+  authorize?: (tx: Prisma.TransactionClient) => Promise<void>;
 }): Promise<IdempotentExecutionResult<T>> {
-  const { prisma, actorAccountId, operation, idempotencyKey, requestHash, handler } = options;
+  const { prisma, actorAccountId, operation, idempotencyKey, requestHash, handler, authorize } =
+    options;
   const ttlMs = options.ttlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
   const clock = options.clock ?? (() => new Date());
 
   if (!idempotencyKey) {
     try {
       const result = await prisma.$transaction(async (tx) => {
+        await authorize?.(tx);
         const outcome = await handler(tx);
         if (outcome.status < 200 || outcome.status >= 300) {
           throw new NonSuccessTransactionAbort(outcome);
@@ -208,6 +212,7 @@ export async function runIdempotentTransaction<T extends Prisma.InputJsonValue>(
       // por (actorAccountId, operation, idempotencyKey) entre múltiples réplicas sin memoria local.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey.toString()}::bigint)`;
 
+      await authorize?.(tx);
       const now = clock();
       const existing = await tx.idempotencyRecord.findUnique({
         where: {
@@ -342,7 +347,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions): Re
       operation,
       actorAccountId,
       requestHash,
-      executeAtomic: async (handler) => {
+      executeAtomic: async (handler, authorize) => {
         const result = await runIdempotentTransaction({
           prisma,
           actorAccountId,
@@ -352,6 +357,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions): Re
           ttlMs,
           clock,
           handler,
+          authorize,
         });
 
         if (result.replayed) {
