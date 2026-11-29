@@ -96,6 +96,27 @@ export function LoginPage() {
                 Restablecer MFA
               </Link>
             )}
+          {state.status === 'authenticated' &&
+            state.identity.authLevel === 'MFA_VERIFIED' &&
+            state.identity.account.roles.some(
+              (role) => role === 'ADMIN_SEGURIDAD' || role === 'ADMISION_HRA',
+            ) && (
+              <Link
+                className="flex min-h-11 items-center text-sky-900 underline"
+                to="/admin/account-access"
+              >
+                Gestionar acceso a cuentas
+              </Link>
+            )}
+          {state.status === 'authenticated' &&
+            state.identity.account.roles.includes('PACIENTE') && (
+              <Link
+                className="flex min-h-11 items-center text-sky-900 underline"
+                to="/my-hospital-record"
+              >
+                Mi registro hospitalario
+              </Link>
+            )}
           <button
             type="button"
             className={buttonClass}

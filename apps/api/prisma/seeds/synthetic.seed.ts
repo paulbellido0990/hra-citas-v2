@@ -2,6 +2,9 @@ import { pathToFileURL } from 'node:url';
 import { RoleCode, type PrismaClient } from '../../src/generated/prisma/client.js';
 import { createDatabaseContext } from '../../src/shared/db/prisma.js';
 import { getEnv } from '../../src/config/env.js';
+import { HRA_PERMISSIONS } from '../../src/modules/access-control/rbac-policy.js';
+
+export { HRA_PERMISSIONS };
 
 export const HRA_ROLES = [
   {
@@ -21,17 +24,6 @@ export const HRA_ROLES = [
       'Administrador de seguridad del HRA con gestión de roles, estado de cuentas, reset MFA y consulta de auditoría.',
     isPrivileged: true,
   },
-] as const;
-
-export const HRA_PERMISSIONS = [
-  { resource: 'digital_account', action: 'read_own' },
-  { resource: 'digital_account', action: 'manage_status' },
-  { resource: 'session', action: 'manage_own' },
-  { resource: 'role_assignment', action: 'manage' },
-  { resource: 'mfa', action: 'reset_other' },
-  { resource: 'security_audit', action: 'read' },
-  { resource: 'hospital_record', action: 'read_own_linked' },
-  { resource: 'hospital_record', action: 'link_account' },
 ] as const;
 
 export const HRA_ROLE_PERMISSIONS: Readonly<

@@ -1,0 +1,47 @@
+import type { AccountStatus } from '../../generated/prisma/client.js';
+import { HttpError } from '../../shared/http/errors.js';
+
+export const HRA_PERMISSIONS = [
+  { resource: 'digital_account', action: 'read_own' },
+  { resource: 'digital_account', action: 'manage_status' },
+  { resource: 'session', action: 'manage_own' },
+  { resource: 'role_assignment', action: 'manage' },
+  { resource: 'mfa', action: 'reset_other' },
+  { resource: 'security_audit', action: 'read' },
+  { resource: 'hospital_record', action: 'read_own_linked' },
+  { resource: 'hospital_record', action: 'link_account' },
+] as const;
+
+export type PermissionPair = { resource: string; action: string };
+export const HOSPITAL_READ = { resource: 'hospital_record', action: 'read_own_linked' } as const;
+export const HOSPITAL_LINK = { resource: 'hospital_record', action: 'link_account' } as const;
+export const ROLE_MANAGE = { resource: 'role_assignment', action: 'manage' } as const;
+export const STATUS_MANAGE = { resource: 'digital_account', action: 'manage_status' } as const;
+
+export function hasHraPermission(
+  grants: readonly PermissionPair[],
+  resource: string,
+  action: string,
+) {
+  const match = (pair: PermissionPair) => pair.resource === resource && pair.action === action;
+  return HRA_PERMISSIONS.some(match) && grants.some(match);
+}
+
+export function forbiddenAccess(code = 'FORBIDDEN') {
+  return new HttpError(403, code, 'No cuenta con autorización para esta operación en el HRA.');
+}
+
+export function assertOtherAccount(actorAccountId: string, targetId: string) {
+  if (actorAccountId.toLowerCase() === targetId.toLowerCase()) {
+    throw forbiddenAccess('SELF_ADMINISTRATION_DENIED');
+  }
+}
+
+export type AdminStatus = Exclude<AccountStatus, 'PENDING_VERIFICATION'>;
+export function permitsStatusChange(from: AccountStatus, to: AdminStatus): boolean {
+  return (
+    from === to ||
+    (from === 'ACTIVE' && (to === 'SUSPENDED' || to === 'DEACTIVATED')) ||
+    (from === 'SUSPENDED' && (to === 'ACTIVE' || to === 'DEACTIVATED'))
+  );
+}
