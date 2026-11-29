@@ -123,9 +123,84 @@ original y el trámite en Admisión. Las pruebas incluyeron teclado, axe-core y
 reflujo a 320 px. Se ejercitaron por HTTP las 14 operaciones de citas y las
 49 operaciones contractuales anteriores.
 
-Siguen pendientes la revisión humana de SC-007 y el escenario F, la cobertura
-completa de todos los límites y fallos del barrido y el cierre de las tareas
-que requieren esa evidencia. Se mantiene el riesgo transitivo de Effect
+En este corte anterior quedaron pendientes la revisión humana y parte de la cobertura del barrido. Se mantiene el riesgo transitivo de Effect
 via `@prisma/config` y `prisma`. Tanto la auditoría completa de npm como la
 auditoría con `--omit=dev` devolvieron tres hallazgos de severidad alta en
 esa cadena. No se cambiaron versiones.
+
+## COM-058 y siguientes
+
+- H05–H07. La conciliación empieza al arrancar y se programa cada 30 s.
+  Las pruebas usan dos réplicas, conexiones independientes y la fila HRA.
+  Comprueban cierre con una conciliación en curso, renovación continua y
+  tardía, inicio exacto, un lote de 51 citas, retroceso completo tras fallo
+  de auditoría y reanudación durable entre páginas. Una cita cancelada o
+  reprogramada después del vencimiento conserva la afectación de la
+  asignación original, con fecha efectiva, detección, resolución histórica
+  y correlación de auditoría.
+- H08. El p95 de **4,92 s** del corte anterior incluye una espera inducida
+  mediante barrera PostgreSQL. La campaña certifica el comportamiento
+  concurrente de P05. La medición normal de RNF-009 sigue pendiente.
+  D4 §9 mantiene la meta p95 inferior a 1.500 ms para el perfil documentado.
+  La repetición obtuvo 1 confirmación, 99 conflictos, cero duplicados,
+  filtraciones o errores inesperados, 3 transacciones observadas en espera
+  y 592 ms hasta liberar la barrera. El p95 de 3,36 s de esta repetición
+  también corresponde a contención inducida.
+- La carrera de edición sobre la agenda publicada conserva
+  `WITHDRAW_FIRST` en ambos órdenes. Retirar, editar y republicar
+  tampoco cierra una afectación anterior ni restaura el cupo eliminado.
+- Las pruebas automatizadas de accesibilidad registraron 17,83:1 en
+  encabezado y confirmación, 5,93:1 en foco y 8,36:1 en el error de trámite.
+  Axe detectó controles de destino pequeños. Se ampliaron las casillas a
+  24 CSS px y los enlaces de acción a 44 CSS px, con nueva ejecución verde.
+
+### Laboratorio manual F
+
+Desde la raíz del repositorio, con Node del proyecto y PostgreSQL TEST
+local en 5433, ejecutar en una terminal interactiva:
+
+```powershell
+node --import tsx apps/api/tests/integration/appointments-manual-lab.ts
+```
+
+Abre `http://127.0.0.1:5274/login`. La terminal indica la ruta de
+`cuentas-sinteticas.txt`. El laboratorio comienza el **01/12/2026 a las
+09:00, hora de Lima**, y avanza durante la sesión. Usa perfiles de navegador
+separados para PACIENTE A, PACIENTE B y ADMISION_HRA. Para el segundo factor
+de Admisión elige **Verificar segundo factor** en la pantalla posterior al inicio.
+Escribe `mfa` en la terminal y usa el código en **Verificar
+segundo factor**. En otra terminal puedes generar un código con:
+
+```powershell
+node --import tsx apps/api/tests/integration/appointments-manual-lab.ts --otp "<directorio temporal impreso>"
+```
+
+1. Como **PACIENTE A**, entra a **Disponibilidad**, filtra por **02/12/2026**
+   y reserva uno de los cupos libres. En **Mis citas**, consulta el ticket,
+   cambia la cita a otro cupo disponible de ese día y cancélala. Comprueba
+   el ticket previo y el aviso de confirmación. Luego utiliza otro cupo
+   para recorrer **Solicitar reserva asistida** y comparte únicamente la
+   referencia generada con Admisión.
+2. Como **Admisión**, en **Citas de Admisión**, copia la referencia de tu
+   cuenta para que PACIENTE A emita la conformidad. Pega la referencia
+   generada por el titular en **Consultar trámite asignado** y confirma.
+   Prueba también una referencia inexistente y escucha el aviso de error.
+3. Con **PACIENTE B**, revisa la cita afectada del **02/12 a las 08:00** y
+   abre su ticket. Desde **Programación médica**, Admisión debe levantar
+   el bloqueo de ese intervalo en **Bloqueos y excepciones**, indicando
+   un motivo. El paciente debe seguir viendo la afectación hasta
+   autorizar **Conservar el cupo original si vuelve a ser atendible**.
+   Completa el trámite en Admisión y comprueba el mismo ticket vigente.
+4. En **Citas de Admisión → Consultar mi ámbito**, usa las dos citas
+   sintéticas del **01/12**, a las **08:00** y **08:20**. Registra
+   **Atendida** en la primera y **No asistió** en la segunda. Confirma
+   cada resultado y verifica el anuncio y el cambio en el listado.
+5. Repite los recorridos con Tab, Mayús+Tab, Enter y Espacio, a **320 CSS
+   px** y en escritorio. Registra navegador, versión, lector, tamaño,
+   orden de foco, nombre de controles, anuncios de éxito y error, y
+   cualquier desbordamiento. Evita capturas que incluyan credenciales.
+
+Escribe `salir` para retirar los recursos propios, o usa el mismo
+comando con `--stop "<directorio temporal impreso>"`. El laboratorio
+elimina su base desechable y sus credenciales al cerrar. T028, T031 y
+SC-007 continúan pendientes hasta documentar la sesión humana.
