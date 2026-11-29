@@ -149,12 +149,12 @@ devuelve lista vacía sin errores y que no existen controles de escritura.
 
 ### Tests for User Story 4 ⚠️
 
-- [ ] T015 [US4] Ampliar `apps/api/tests/integration/spec002-catalogs.integration.test.ts` (sección US4) con pruebas TDD PostgreSQL para `GET /api/v1/catalogs/specialties` y `GET /api/v1/catalogs/consultation-rooms` (exclusión inmediata de inactivos, paginación por cursor, filtro por especialidad inactiva/inexistente devolviendo página vacía, lectura permitida a `PACIENTE`/`ADMISION_HRA` y rechazo `401` a `MFA_PENDING`) (depende de `T014`)
+- [X] T015 [US4] Ampliar `apps/api/tests/integration/spec002-catalogs.integration.test.ts` (sección US4) con pruebas TDD PostgreSQL para `GET /api/v1/catalogs/specialties` y `GET /api/v1/catalogs/consultation-rooms` (exclusión inmediata de inactivos, paginación por cursor, filtro por especialidad inactiva/inexistente devolviendo página vacía, lectura permitida a `PACIENTE`/`ADMISION_HRA` y rechazo `401` a `MFA_PENDING`) (depende de `T014`)
 
 ### Implementation for User Story 4
 
-- [ ] T016 [US4] Exponer `GET /api/v1/catalogs/specialties` y `GET /api/v1/catalogs/consultation-rooms` con `requireSession`, `requirePermission(hra_catalog:read_active)` y `Cache-Control: no-store` en `apps/api/src/modules/catalogs/catalogs.routes.ts` (depende de `T015`; `FR-010`, `FR-011`)
-- [ ] T017 [P] [US4] Implementar la vista accesible WCAG 2.2 AA de consulta de solo lectura (identificación del establecimiento HRA, listado de especialidades activas y filtro de consultorios activos con estados vacíos, foco y anuncios `aria-live`) en `apps/web/src/features/catalogs/ActiveCatalogsPage.tsx` (depende de `T005`, `T016`; `FR-002`, `FR-010`, `FR-015`, `SC-007`)
+- [X] T016 [US4] Exponer `GET /api/v1/catalogs/specialties` y `GET /api/v1/catalogs/consultation-rooms` con `requireSession`, `requirePermission(hra_catalog:read_active)` y `Cache-Control: no-store` en `apps/api/src/modules/catalogs/catalogs.routes.ts` (depende de `T015`; `FR-010`, `FR-011`)
+- [X] T017 [P] [US4] Implementar la vista accesible WCAG 2.2 AA de consulta de solo lectura (identificación del establecimiento HRA, listado de especialidades activas y filtro de consultorios activos con estados vacíos, foco y anuncios `aria-live`) en `apps/web/src/features/catalogs/ActiveCatalogsPage.tsx` (depende de `T005`, `T016`; `FR-002`, `FR-010`, `FR-015`, `SC-007`)
 
 **Checkpoint (`US1–US4`)**: Lectura operativa de catálogos activos disponible tanto en API
 como en interfaz accesible.

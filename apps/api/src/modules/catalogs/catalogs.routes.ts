@@ -14,6 +14,7 @@ import {
 } from '../access-control/authz.middleware.js';
 import {
   CATALOG_MANAGE,
+  CATALOG_READ_ACTIVE,
   ESTABLISHMENT_MANAGE,
   ESTABLISHMENT_READ,
   type PermissionPair,
@@ -24,6 +25,8 @@ import {
   type AccessActor,
 } from '../access-control/transactional-authz.js';
 import {
+  activeRoomsQuerySchema,
+  activeSpecialtiesQuerySchema,
   adminRoomsQuerySchema,
   adminSpecialtiesQuerySchema,
   catalogUuidSchema,
@@ -144,6 +147,54 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
           authzDeps.auditRepository,
           actor,
           ESTABLISHMENT_READ.resource,
+          error,
+        );
+      }
+    },
+  );
+
+  router.get(
+    '/catalogs/specialties',
+    requireSession(authzDeps),
+    requirePermission(authzDeps, CATALOG_READ_ACTIVE.resource, CATALOG_READ_ACTIVE.action),
+    async (req, res) => {
+      const actor: AccessActor = {
+        session: (req as AuthenticatedRequest).authSession!,
+        ipAddress: req.ip,
+      };
+      try {
+        const query = parseCatalogInput(activeSpecialtiesQuerySchema, req.query);
+        const page = await specialtyService.listActive(actor, query);
+        res.set('Cache-Control', 'no-store').status(200).json(page);
+      } catch (error) {
+        await rethrowWithAccessAudit(
+          authzDeps.auditRepository,
+          actor,
+          CATALOG_READ_ACTIVE.resource,
+          error,
+        );
+      }
+    },
+  );
+
+  router.get(
+    '/catalogs/consultation-rooms',
+    requireSession(authzDeps),
+    requirePermission(authzDeps, CATALOG_READ_ACTIVE.resource, CATALOG_READ_ACTIVE.action),
+    async (req, res) => {
+      const actor: AccessActor = {
+        session: (req as AuthenticatedRequest).authSession!,
+        ipAddress: req.ip,
+      };
+      try {
+        const query = parseCatalogInput(activeRoomsQuerySchema, req.query);
+        const page = await consultationRoomService.listActive(actor, query);
+        res.set('Cache-Control', 'no-store').status(200).json(page);
+      } catch (error) {
+        await rethrowWithAccessAudit(
+          authzDeps.auditRepository,
+          actor,
+          CATALOG_READ_ACTIVE.resource,
           error,
         );
       }

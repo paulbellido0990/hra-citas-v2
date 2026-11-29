@@ -950,4 +950,154 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
     expect(move2.status).toBe(200);
     await assertZeroOrphanActiveRooms();
   }, 20_000);
+
+  it('US4: serves active HRA specialties and consultation rooms with immediate deactivation exclusion, safe inactive specialty filter, cursor pagination, and MFA_PENDING rejection', async () => {
+    const admin = await createActorSession({
+      prefix: 'us4-adm',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+    const patient = await createActorSession({
+      prefix: 'us4-pat',
+      roleCode: RoleCode.PACIENTE,
+      authLevel: AuthLevel.STANDARD,
+    });
+    const admissionVerified = await createActorSession({
+      prefix: 'us4-admision',
+      roleCode: RoleCode.ADMISION_HRA,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+    const admissionPending = await createActorSession({
+      prefix: 'us4-admision-pend',
+      roleCode: RoleCode.ADMISION_HRA,
+      authLevel: AuthLevel.MFA_PENDING,
+    });
+
+    // Create dedicated active specialty & room, plus an inactive specialty
+    const activeSpecRes = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({ code: 'US4-ACT', name: 'Especialidad Activa US4' })
+      .expect(201);
+    const activeSpecId = activeSpecRes.body.id as string;
+
+    const inactiveSpecRes = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({ code: 'US4-INACT', name: 'Especialidad Inactiva US4' })
+      .expect(201);
+    const inactiveSpecId = inactiveSpecRes.body.id as string;
+    await request(app)
+      .post(`/api/v1/admin/specialties/${inactiveSpecId}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .expect(200);
+
+    const activeRoomRes = await request(app)
+      .post('/api/v1/admin/consultation-rooms')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({
+        specialtyId: activeSpecId,
+        code: 'US4-RM-1',
+        name: 'Consultorio Activo US4',
+        internalLocation: 'Pabellón Sintético US4',
+      })
+      .expect(201);
+    const activeRoomId = activeRoomRes.body.id as string;
+
+    // Unauthenticated and MFA_PENDING are rejected with 401
+    await request(app).get('/api/v1/catalogs/specialties').expect(401);
+    await request(app).get('/api/v1/catalogs/consultation-rooms').expect(401);
+
+    const pendingSpec = await request(app)
+      .get('/api/v1/catalogs/specialties')
+      .set('Cookie', admissionPending.cookieHeader);
+    expect(pendingSpec.status).toBe(401);
+
+    const pendingRoom = await request(app)
+      .get('/api/v1/catalogs/consultation-rooms')
+      .set('Cookie', admissionPending.cookieHeader);
+    expect(pendingRoom.status).toBe(401);
+
+    // PACIENTE and MFA-verified ADMISION_HRA can query active specialties (excluding inactive)
+    const patSpecs = await request(app)
+      .get('/api/v1/catalogs/specialties?limit=50')
+      .set('Cookie', patient.cookieHeader);
+    expect(patSpecs.status).toBe(200);
+    expect(patSpecs.headers['cache-control']).toBe('no-store');
+    expect(patSpecs.body.items.every((item: { isActive: boolean }) => item.isActive)).toBe(true);
+    expect(patSpecs.body.items.some((item: { id: string }) => item.id === activeSpecId)).toBe(true);
+    expect(patSpecs.body.items.some((item: { id: string }) => item.id === inactiveSpecId)).toBe(
+      false,
+    );
+
+    const admSpecsPage1 = await request(app)
+      .get('/api/v1/catalogs/specialties?limit=2')
+      .set('Cookie', admissionVerified.cookieHeader);
+    expect(admSpecsPage1.status).toBe(200);
+    expect(admSpecsPage1.body.items).toHaveLength(2);
+    expect(admSpecsPage1.body.nextCursor).toBeTruthy();
+
+    const admSpecsPage2 = await request(app)
+      .get(`/api/v1/catalogs/specialties?limit=2&cursor=${admSpecsPage1.body.nextCursor}`)
+      .set('Cookie', admissionVerified.cookieHeader);
+    expect(admSpecsPage2.status).toBe(200);
+    expect(admSpecsPage2.body.items.length).toBeGreaterThanOrEqual(1);
+
+    // Filter active consultation rooms by active specialtyId
+    const patRoomsFiltered = await request(app)
+      .get(`/api/v1/catalogs/consultation-rooms?specialtyId=${activeSpecId}`)
+      .set('Cookie', patient.cookieHeader);
+    expect(patRoomsFiltered.status).toBe(200);
+    expect(patRoomsFiltered.headers['cache-control']).toBe('no-store');
+    expect(patRoomsFiltered.body.items).toHaveLength(1);
+    expect(patRoomsFiltered.body.items[0].id).toBe(activeRoomId);
+
+    // Filtering by inactive or nonexistent specialtyId returns empty 200 page cleanly
+    const inactiveFilter = await request(app)
+      .get(`/api/v1/catalogs/consultation-rooms?specialtyId=${inactiveSpecId}`)
+      .set('Cookie', patient.cookieHeader);
+    expect(inactiveFilter.status).toBe(200);
+    expect(inactiveFilter.body).toEqual({ items: [], nextCursor: null });
+
+    const missingFilter = await request(app)
+      .get(`/api/v1/catalogs/consultation-rooms?specialtyId=${randomUUID()}`)
+      .set('Cookie', admissionVerified.cookieHeader);
+    expect(missingFilter.status).toBe(200);
+    expect(missingFilter.body).toEqual({ items: [], nextCursor: null });
+
+    // Immediate disappearance when room and specialty are deactivated
+    await request(app)
+      .post(`/api/v1/admin/consultation-rooms/${activeRoomId}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .expect(200);
+
+    const afterRoomDeact = await request(app)
+      .get(`/api/v1/catalogs/consultation-rooms?specialtyId=${activeSpecId}`)
+      .set('Cookie', patient.cookieHeader);
+    expect(afterRoomDeact.status).toBe(200);
+    expect(afterRoomDeact.body).toEqual({ items: [], nextCursor: null });
+
+    await request(app)
+      .post(`/api/v1/admin/specialties/${activeSpecId}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .expect(200);
+
+    const afterSpecDeact = await request(app)
+      .get('/api/v1/catalogs/specialties?search=US4-ACT')
+      .set('Cookie', patient.cookieHeader);
+    expect(afterSpecDeact.status).toBe(200);
+    expect(afterSpecDeact.body).toEqual({ items: [], nextCursor: null });
+  });
 });
