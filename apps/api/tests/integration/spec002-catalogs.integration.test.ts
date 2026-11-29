@@ -1100,4 +1100,249 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
     expect(afterSpecDeact.status).toBe(200);
     expect(afterSpecDeact.body).toEqual({ items: [], nextCursor: null });
   });
+
+  it('US5: enforces RBAC/MFA/CSRF matrix, concurrent idempotency + permission withdrawal before replay, rollback with independent DENIED audit, and queries all 9 catalog audit actions', async () => {
+    const admin = await createActorSession({
+      prefix: 'us5-adm',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+    const adminPending = await createActorSession({
+      prefix: 'us5-adm-pend',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_PENDING,
+    });
+    const patient = await createActorSession({
+      prefix: 'us5-pat',
+      roleCode: RoleCode.PACIENTE,
+      authLevel: AuthLevel.STANDARD,
+    });
+    const admission = await createActorSession({
+      prefix: 'us5-admision',
+      roleCode: RoleCode.ADMISION_HRA,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+
+    // 1. Unauthenticated -> 401
+    await request(app).get('/api/v1/establishment').expect(401);
+    await request(app).get('/api/v1/admin/specialties').expect(401);
+    await request(app).get('/api/v1/admin/consultation-rooms').expect(401);
+
+    // 2. MFA_PENDING -> 401 on admin read and write
+    await request(app)
+      .get('/api/v1/admin/specialties')
+      .set('Cookie', adminPending.cookieHeader)
+      .expect(401);
+    await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', adminPending.cookieHeader)
+      .set('X-CSRF-Token', adminPending.csrfToken)
+      .send({ code: 'US5-PEND', name: 'Especialidad Pendiente' })
+      .expect(401);
+
+    // 3. PACIENTE and ADMISION_HRA -> 403 on all admin reads/writes
+    for (const nonAdmin of [patient, admission]) {
+      await request(app)
+        .get('/api/v1/admin/specialties')
+        .set('Cookie', nonAdmin.cookieHeader)
+        .expect(403);
+      await request(app)
+        .get('/api/v1/admin/consultation-rooms')
+        .set('Cookie', nonAdmin.cookieHeader)
+        .expect(403);
+      await request(app)
+        .post('/api/v1/admin/specialties')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', nonAdmin.cookieHeader)
+        .set('X-CSRF-Token', nonAdmin.csrfToken)
+        .send({ code: 'US5-FORB', name: 'Especialidad Prohibida' })
+        .expect(403);
+      await request(app)
+        .post('/api/v1/admin/consultation-rooms')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', nonAdmin.cookieHeader)
+        .set('X-CSRF-Token', nonAdmin.csrfToken)
+        .send({
+          specialtyId: randomUUID(),
+          code: 'US5-RM-FORB',
+          name: 'Consultorio Prohibido',
+          internalLocation: 'Pabellón Prohibido',
+        })
+        .expect(403);
+    }
+
+    // 4. Invalid CSRF token -> 403 on catalog mutation
+    const badCsrf = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', 'invalid-csrf-token-value')
+      .send({ code: 'US5-CSRF', name: 'Especialidad CSRF' });
+    expect(badCsrf.status).toBe(403);
+
+    // 5. L1: Concurrent burst with same Idempotency-Key -> 1 row persisted, replay header, 409 on diff payload
+    const idemKey = `us5-idem-burst-${randomUUID()}`;
+    const burstPayload = {
+      code: 'US5-IDEM-01',
+      name: 'Especialidad Idempotente US5',
+      description: 'Creada en ráfaga concurrente',
+    };
+    const burstResults = await Promise.all([
+      request(app)
+        .post('/api/v1/admin/specialties')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin.cookieHeader)
+        .set('X-CSRF-Token', admin.csrfToken)
+        .set('Idempotency-Key', idemKey)
+        .send(burstPayload),
+      request(app)
+        .post('/api/v1/admin/specialties')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin.cookieHeader)
+        .set('X-CSRF-Token', admin.csrfToken)
+        .set('Idempotency-Key', idemKey)
+        .send(burstPayload),
+      request(app)
+        .post('/api/v1/admin/specialties')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin.cookieHeader)
+        .set('X-CSRF-Token', admin.csrfToken)
+        .set('Idempotency-Key', idemKey)
+        .send(burstPayload),
+    ]);
+    expect(burstResults.every((r) => r.status === 201)).toBe(true);
+    const createdIds = new Set(burstResults.map((r) => r.body.id as string));
+    expect(createdIds.size).toBe(1);
+    const createdId = burstResults[0]!.body.id as string;
+
+    const replayRes = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .set('Idempotency-Key', idemKey)
+      .send(burstPayload);
+    expect(replayRes.status).toBe(201);
+    expect(replayRes.headers['idempotency-replayed']).toBe('true');
+    expect(replayRes.body.id).toBe(createdId);
+
+    const conflictPayloadRes = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .set('Idempotency-Key', idemKey)
+      .send({ ...burstPayload, name: 'Especialidad Payload Distinto' });
+    expect(conflictPayloadRes.status).toBe(409);
+    expect(conflictPayloadRes.body.code).toBe('IDEMPOTENCY_CONFLICT');
+
+    // 6. Permission withdrawal BEFORE idempotent replay: authorize(tx) runs before replay!
+    const adminRole = await db.prisma.role.findUniqueOrThrow({
+      where: { code: RoleCode.ADMIN_SEGURIDAD },
+    });
+    const managePerm = await db.prisma.permission.findFirstOrThrow({
+      where: { resource: 'hra_catalog', action: 'manage' },
+    });
+    const locker = await db.pool.connect();
+    let pendingReplay: Promise<request.Response> | undefined;
+    try {
+      await locker.query('BEGIN');
+      await locker.query('SELECT id FROM digital_accounts WHERE id = $1::uuid FOR UPDATE', [
+        admin.account.id,
+      ]);
+      pendingReplay = Promise.resolve(
+        request(app)
+          .post('/api/v1/admin/specialties')
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', admin.cookieHeader)
+          .set('X-CSRF-Token', admin.csrfToken)
+          .set('Idempotency-Key', idemKey)
+          .send(burstPayload),
+      );
+      await vi.waitFor(
+        async () => {
+          const { rows } = await db.pool.query<{ waiting: boolean }>(
+            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%ORDER BY id FOR UPDATE%') AS waiting",
+          );
+          expect(rows[0]?.waiting).toBe(true);
+        },
+        { timeout: 4000 },
+      );
+      await locker.query(
+        'DELETE FROM role_permissions WHERE role_id = $1::uuid AND permission_id = $2::uuid',
+        [adminRole.id, managePerm.id],
+      );
+      await locker.query('COMMIT');
+      const refusedReplay = await pendingReplay;
+      expect(refusedReplay.status).toBe(403);
+      expect(refusedReplay.headers['idempotency-replayed']).toBeUndefined();
+    } finally {
+      try {
+        await locker.query('ROLLBACK');
+      } finally {
+        locker.release();
+        if (pendingReplay) {
+          await Promise.allSettled([pendingReplay]);
+        }
+        await db.prisma.rolePermission.upsert({
+          where: { roleId_permissionId: { roleId: adminRole.id, permissionId: managePerm.id } },
+          create: { roleId: adminRole.id, permissionId: managePerm.id },
+          update: {},
+        });
+      }
+    }
+
+    // 7. Business + audit rollback with independent DENIED audit on conflict
+    const medGen = await db.prisma.specialty.findFirstOrThrow({
+      where: { codeNormalized: 'MED-GEN' },
+    });
+    const conflictCorrelationId = randomUUID();
+    const deniedDeact = await request(app)
+      .post(`/api/v1/admin/specialties/${medGen.id}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .set('X-Correlation-Id', conflictCorrelationId);
+    expect(deniedDeact.status).toBe(409);
+    expect(deniedDeact.body.code).toBe('SPECIALTY_HAS_ACTIVE_ROOMS');
+
+    const medGenAfter = await db.prisma.specialty.findUniqueOrThrow({ where: { id: medGen.id } });
+    expect(medGenAfter.isActive).toBe(true);
+    const conflictAudits = await db.prisma.securityAuditLog.findMany({
+      where: { correlationId: conflictCorrelationId },
+    });
+    expect(conflictAudits.some((a) => a.outcome === AuditOutcome.SUCCESS)).toBe(false);
+    expect(
+      conflictAudits.some(
+        (a) =>
+          a.action === AuditAction.SPECIALTY_DEACTIVATED &&
+          a.outcome === AuditOutcome.DENIED &&
+          a.reasonCode === 'SPECIALTY_HAS_ACTIVE_ROOMS',
+      ),
+    ).toBe(true);
+
+    // 8. Query all 9 new SPEC-002 AuditAction values through GET /api/v1/admin/audit-logs
+    const catalogAuditActions: AuditAction[] = [
+      AuditAction.ESTABLISHMENT_UPDATED,
+      AuditAction.SPECIALTY_CREATED,
+      AuditAction.SPECIALTY_UPDATED,
+      AuditAction.SPECIALTY_DEACTIVATED,
+      AuditAction.SPECIALTY_REACTIVATED,
+      AuditAction.CONSULTATION_ROOM_CREATED,
+      AuditAction.CONSULTATION_ROOM_UPDATED,
+      AuditAction.CONSULTATION_ROOM_DEACTIVATED,
+      AuditAction.CONSULTATION_ROOM_REACTIVATED,
+    ];
+    for (const action of catalogAuditActions) {
+      const auditRes = await request(app)
+        .get(`/api/v1/admin/audit-logs?action=${action}&limit=5`)
+        .set('Cookie', admin.cookieHeader);
+      expect(auditRes.status, `audit query for ${action}`).toBe(200);
+      expect(auditRes.body.items.length, `events for ${action}`).toBeGreaterThanOrEqual(1);
+      expect(auditRes.body.items.every((item: { action: string }) => item.action === action)).toBe(
+        true,
+      );
+    }
+  }, 20_000);
 });

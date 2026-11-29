@@ -21,6 +21,16 @@ export function Layout() {
     state.status === 'authenticated' || state.status === 'mfa-pending'
       ? 'Mi sesión'
       : 'Iniciar sesión';
+  const canManageCatalogs =
+    state.status === 'authenticated' &&
+    state.identity.authLevel === 'MFA_VERIFIED' &&
+    state.identity.account.roles.includes('ADMIN_SEGURIDAD');
+  const navItems: NavigationItem[] = [
+    ...NAVIGATION_ITEMS,
+    ...(state.status === 'authenticated' ? [{ to: '/catalogos', label: 'Catálogos HRA' }] : []),
+    ...(canManageCatalogs ? [{ to: '/admin/catalogos', label: 'Administrar catálogos' }] : []),
+    { to: '/login', label: sessionLabel, end: true },
+  ];
   const mainRef = useRef<HTMLElement>(null);
   const previousPathnameRef = useRef(location.pathname);
 
@@ -36,7 +46,11 @@ export function Layout() {
       ? 'Sección de accesibilidad WCAG 2.2 AA cargada.'
       : location.pathname === '/'
         ? 'Página principal de HRA Citas V2 cargada.'
-        : 'Ruta no encontrada en HRA Citas V2.';
+        : location.pathname === '/catalogos'
+          ? 'Vista de establecimiento y catálogos activos del HRA cargada.'
+          : location.pathname === '/admin/catalogos'
+            ? 'Administración de establecimiento y catálogos del HRA cargada.'
+            : 'Ruta no encontrada en HRA Citas V2.';
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
@@ -58,26 +72,24 @@ export function Layout() {
 
           <nav aria-label="Navegación principal">
             <ul className="flex flex-wrap items-center gap-2">
-              {[...NAVIGATION_ITEMS, { to: '/login', label: sessionLabel, end: true }].map(
-                (item) => (
-                  <li key={item.to}>
-                    <NavLink
-                      to={item.to}
-                      end={item.end}
-                      className={({ isActive }) =>
-                        [
-                          'inline-flex min-h-11 items-center rounded-md px-3.5 py-2 text-sm font-medium',
-                          isActive
-                            ? 'bg-sky-900 text-white'
-                            : 'bg-white text-slate-800 hover:bg-slate-100 hover:text-slate-950',
-                        ].join(' ')
-                      }
-                    >
-                      {item.label}
-                    </NavLink>
-                  </li>
-                ),
-              )}
+              {navItems.map((item) => (
+                <li key={item.to}>
+                  <NavLink
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) =>
+                      [
+                        'inline-flex min-h-11 items-center rounded-md px-3.5 py-2 text-sm font-medium',
+                        isActive
+                          ? 'bg-sky-900 text-white'
+                          : 'bg-white text-slate-800 hover:bg-slate-100 hover:text-slate-950',
+                      ].join(' ')
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                </li>
+              ))}
             </ul>
           </nav>
         </div>

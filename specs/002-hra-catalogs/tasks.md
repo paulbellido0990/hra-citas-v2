@@ -175,13 +175,13 @@ y operación completa en `/admin/catalogos`.
 
 ### Tests for User Story 5 ⚠️
 
-- [ ] T018 [US5] Ampliar `apps/api/tests/integration/spec002-catalogs.integration.test.ts` (sección US5) con matriz de seguridad y trazabilidad (`unauthenticated` `401`, `MFA_PENDING` `401`, `PACIENTE` y `ADMISION_HRA` `403` en escritura, CSRF inválido `403`, ráfaga concurrente idempotente con `Idempotency-Key` + conflicto `409`, rollback con auditoría `DENIED` independiente y verificación de las 9 nuevas acciones vía `GET /api/v1/admin/audit-logs`) (depende de `T016`; `FR-011`–`FR-013`, `SC-004`, `SC-005`)
-- [ ] T019 [P] [US5] Implementar pruebas contractuales OpenAPI 3.1 (Ajv 2020) verificando respuestas exitosas, cabeceras `X-Correlation-Id`/`Cache-Control` y errores de las 14 operaciones contra `specs/002-hra-catalogs/contracts/catalogs-openapi.yaml` en `apps/api/tests/contract/catalogs-openapi.contract.test.ts` (depende de `T016`; `FR-001`–`FR-014`, `SC-001`–`SC-006`)
+- [X] T018 [US5] Ampliar `apps/api/tests/integration/spec002-catalogs.integration.test.ts` (sección US5) con matriz de seguridad y trazabilidad (`unauthenticated` `401`, `MFA_PENDING` `401`, `PACIENTE` y `ADMISION_HRA` `403` en escritura, CSRF inválido `403`, ráfaga concurrente idempotente con `Idempotency-Key` + conflicto `409`, rollback con auditoría `DENIED` independiente y verificación de las 9 nuevas acciones vía `GET /api/v1/admin/audit-logs`) (depende de `T016`; `FR-011`–`FR-013`, `SC-004`, `SC-005`)
+- [X] T019 [P] [US5] Implementar pruebas contractuales OpenAPI 3.1 (Ajv 2020) verificando respuestas exitosas, cabeceras `X-Correlation-Id`/`Cache-Control` y errores de las 14 operaciones contra `specs/002-hra-catalogs/contracts/catalogs-openapi.yaml` en `apps/api/tests/contract/catalogs-openapi.contract.test.ts` (depende de `T016`; `FR-001`–`FR-014`, `SC-001`–`SC-006`)
 
 ### Implementation for User Story 5
 
-- [ ] T020 [P] [US5] Implementar la vista administrativa accesible WCAG 2.2 AA protegida con MFA (configuración del establecimiento HRA, alta/edición/desactivación/reactivación de especialidades y consultorios con envío de `Idempotency-Key`, manejo claro de errores/conflictos `409` y gestión de foco) en `apps/web/src/features/catalogs/AdminCatalogsPage.tsx` (depende de `T005`, `T016`; `FR-003`–`FR-009`, `FR-012`, `FR-015`, `SC-007`)
-- [ ] T021 [US5] Registrar las rutas `/catalogos` y `/admin/catalogos` en `apps/web/src/app/App.tsx` e incorporar enlaces condicionales accesibles y anuncios `aria-live` de ruta en `apps/web/src/app/Layout.tsx` preservando compatibilidad con las pruebas E2E de `SPEC-001` (depende de `T017`, `T020`; `FR-010`, `FR-015`, `SC-007`)
+- [X] T020 [P] [US5] Implementar la vista administrativa accesible WCAG 2.2 AA protegida con MFA (configuración del establecimiento HRA, alta/edición/desactivación/reactivación de especialidades y consultorios con envío de `Idempotency-Key`, manejo claro de errores/conflictos `409` y gestión de foco) en `apps/web/src/features/catalogs/AdminCatalogsPage.tsx` (depende de `T005`, `T016`; `FR-003`–`FR-009`, `FR-012`, `FR-015`, `SC-007`)
+- [X] T021 [US5] Registrar las rutas `/catalogos` y `/admin/catalogos` en `apps/web/src/app/App.tsx` e incorporar enlaces condicionales accesibles y anuncios `aria-live` de ruta en `apps/web/src/app/Layout.tsx` preservando compatibilidad con las pruebas E2E de `SPEC-001` (depende de `T017`, `T020`; `FR-010`, `FR-015`, `SC-007`)
 
 **Checkpoint (`US1–US5`)**: Todas las historias de usuario de `SPEC-002` implementadas y
 cubiertas en backend, contratos y frontend.
