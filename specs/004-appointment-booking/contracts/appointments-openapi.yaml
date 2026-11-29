@@ -483,6 +483,46 @@ paths:
           "$ref": "#/components/responses/Error500"
         "503":
           "$ref": "#/components/responses/Error503"
+    get:
+      operationId: "listAdmissionAppointments"
+      description: "Listado de trabajo paginado limitado al ámbito vigente y con MFA. Devuelve la proyección mínima necesaria para registrar resultados."
+      x-permissions: ["appointment:record_outcome"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/Cursor"
+        -
+          "$ref": "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdmissionPage"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
   "/admin/appointments/{appointmentId}/impact-reschedule":
     post:
       operationId: "rescheduleImpactedAppointment"
@@ -558,6 +598,61 @@ paths:
           "application/json":
             schema:
               "$ref": "#/components/schemas/Outcome"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/admin/appointments/{appointmentId}/resolve-impact":
+    post:
+      operationId: "resolveOriginalAppointmentImpact"
+      description: "MFA y conformidad IMPACT_RESOLVE de alcance exacto. Conserva asignación, ocupación y ticket. Solo antes del inicio y sin causas activas."
+      x-permissions: ["appointment:resolve_impact"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ResolveImpact"
       responses:
         "200":
           description: "Resultado confirmado."
@@ -818,7 +913,7 @@ components:
         -
           type: "object"
           additionalProperties: false
-          required: ["purpose","employeeAccountId","appointmentId","sourceAssignmentId","impactId","targetSlotId","expectedVersion","modality","confirmed"]
+          required: ["purpose","employeeAccountId","appointmentId","sourceAssignmentId","targetSlotId","expectedVersion","modality","confirmed","impactId"]
           properties:
             purpose:
               const: "IMPACT_RESCHEDULE"
@@ -828,9 +923,6 @@ components:
             appointmentId:
               type: "string"
               format: "uuid"
-            impactId:
-              type: string
-              format: uuid
             sourceAssignmentId:
               type: "string"
               format: "uuid"
@@ -846,6 +938,44 @@ components:
               enum: ["SIS","PARTICULAR"]
             confirmed:
               const: true
+            impactId:
+              type: "string"
+              format: "uuid"
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["purpose","employeeAccountId","appointmentId","sourceAssignmentId","targetSlotId","expectedVersion","modality","confirmed","impactIds"]
+          properties:
+            purpose:
+              const: "IMPACT_RESOLVE"
+            employeeAccountId:
+              type: "string"
+              format: "uuid"
+            appointmentId:
+              type: "string"
+              format: "uuid"
+            sourceAssignmentId:
+              type: "string"
+              format: "uuid"
+            targetSlotId:
+              type: "string"
+              format: "uuid"
+            expectedVersion:
+              type: "integer"
+              minimum: 1
+              maximum: 2147483647
+            modality:
+              type: "string"
+              enum: ["SIS","PARTICULAR"]
+            confirmed:
+              const: true
+            impactIds:
+              type: "array"
+              minItems: 1
+              uniqueItems: true
+              items:
+                type: "string"
+                format: "uuid"
     GrantIssued:
       type: "object"
       additionalProperties: false
@@ -856,7 +986,7 @@ components:
           format: "uuid"
         purpose:
           type: "string"
-          enum: ["BOOK","IMPACT_RESCHEDULE"]
+          enum: ["BOOK","IMPACT_RESCHEDULE","IMPACT_RESOLVE"]
         targetSlotId:
           type: "string"
           format: "uuid"
@@ -879,7 +1009,7 @@ components:
           format: "uuid"
         purpose:
           type: "string"
-          enum: ["BOOK","IMPACT_RESCHEDULE"]
+          enum: ["BOOK","IMPACT_RESCHEDULE","IMPACT_RESOLVE"]
         targetSlotId:
           type: "string"
           format: "uuid"
@@ -1066,7 +1196,7 @@ components:
           maximum: 2147483647
         outcome:
           type: "string"
-          enum: ["CONFIRMED","CANCELLED","RESCHEDULED","ATTENDED","NO_SHOW"]
+          enum: ["CONFIRMED","CANCELLED","RESCHEDULED","ATTENDED","NO_SHOW","IMPACT_RESOLVED"]
     Page:
       type: "object"
       additionalProperties: false
@@ -1092,6 +1222,58 @@ components:
                 code:
                   not:
                     const: "SLOT_UNAVAILABLE"
+    ResolveImpact:
+      type: "object"
+      additionalProperties: false
+      required: ["grantId","expectedVersion","reasonCode","confirmed"]
+      properties:
+        grantId:
+          type: "string"
+          format: "uuid"
+        expectedVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        reasonCode:
+          type: "string"
+          enum: ["PATIENT_REQUEST","SCHEDULE_IMPACT","ATTENDANCE_CONFIRMED","ABSENCE_CONFIRMED","OTHER_ADMINISTRATIVE"]
+        confirmed:
+          const: true
+    AdmissionPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","nextCursor"]
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            additionalProperties: false
+            required: ["appointmentId","version","slotId","startsAt","endsAt","specialty","impactPending"]
+            properties:
+              appointmentId:
+                type: "string"
+                format: "uuid"
+              version:
+                type: "integer"
+                minimum: 1
+                maximum: 2147483647
+              slotId:
+                type: "string"
+                format: "uuid"
+              startsAt:
+                type: "string"
+                format: "date-time"
+              endsAt:
+                type: "string"
+                format: "date-time"
+              specialty:
+                type: "string"
+              impactPending:
+                type: "boolean"
+        nextCursor:
+          type: ["string","null"]
+          maxLength: 1024
   responses:
     Error400:
       description: "Entrada inválida o falta el identificador de idempotencia."

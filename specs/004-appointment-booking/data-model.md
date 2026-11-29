@@ -60,10 +60,10 @@ destructivas sobre historia. Los registros sintéticos siguen protegidos.
 | `AssistanceGrant.patientId` | UUID FK, derivado del vínculo del titular. |
 | `AssistanceGrant.holderAccountId` | UUID FK de cuenta titular. |
 | `AssistanceGrant.employeeAccountId` | UUID FK del destinatario Admisión, distinto del titular. |
-| `AssistanceGrant.purpose` | BOOK o IMPACT_RESCHEDULE. |
-| `AssistanceGrant.appointmentId` | UUID FK de cita propia, requerido solo para IMPACT_RESCHEDULE. |
-| `AssistanceGrant.sourceAssignmentId` | UUID FK de asignación de la cita, requerido solo para IMPACT_RESCHEDULE. |
-| `AssistanceGrant.expectedVersion` | entero positivo, requerido solo para IMPACT_RESCHEDULE. |
+| `AssistanceGrant.purpose` | BOOK, IMPACT_RESCHEDULE o IMPACT_RESOLVE. |
+| `AssistanceGrant.appointmentId` | UUID FK de cita propia, requerido para IMPACT_RESCHEDULE e IMPACT_RESOLVE. |
+| `AssistanceGrant.sourceAssignmentId` | UUID FK de asignación de la cita, requerido para IMPACT_RESCHEDULE e IMPACT_RESOLVE. |
+| `AssistanceGrant.expectedVersion` | entero positivo, requerido para IMPACT_RESCHEDULE e IMPACT_RESOLVE. |
 | `AssistanceGrant.targetSlotId` | UUID FK del cupo exacto. |
 | `AssistanceGrant.modality` | SIS o PARTICULAR, fijada en la autorización. |
 | `AssistanceGrant.confirmedAt` | instante explícito del titular. |
@@ -104,6 +104,13 @@ destructivas sobre historia. Los registros sintéticos siguen protegidos.
 | `BookingReceipt.recordedAt` | instante de éxito, inmutable. |
 
 ## Invariantes físicas y proyecciones
+
+- **GrantImpact.** Relación de una autorización IMPACT_RESOLVE con cada
+  afectación específica de la asignación original. Clave compuesta
+  `GrantImpact.grantId` y `GrantImpact.impactId`, ambos UUID y FK.
+  Conservar conjunto no vacío e inmutable. Su coincidencia exacta se comprueba
+  al confirmar. H02 cierra incidencias con justificación auditable sin
+  crear asignación, ocupación o ticket de sustitución.
 
 - `Occupancy` solo existe para el estado confirmado. Índice único de cupo y
   de paciente/especialidad/fecha local. Exclusión `btree_gist` por paciente

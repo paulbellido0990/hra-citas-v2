@@ -11,6 +11,13 @@
 | D-07 · Coordinación | Reutilizar el orden de SPEC-001 y bloqueo singleton de SPEC-003. Medir cola, latencia, tiempos de adquisición e intercalaciones. Pruebas físicas con roles/conexiones distintos. | Bloqueos independientes en catálogos/citas o dependencia de memoria de una réplica. |
 | D-08 · Contratos y datos | OpenAPI 3.1.1, aditivo. Los 49 endpoints integrados se validan en HTTP y sus esquemas previos se preservan. Los nuevos errores son estables y minimizados. | Remodelar autorización, catálogo o rutas de programación. |
 
+H01 separa tiempo de confirmación y condición atendible. H02 autoriza una
+conformidad específica para mantener el cupo original, distinta de moverlo.
+H03 emplea el ámbito de agenda existente para el listado de resultados,
+sin concesiones genéricas. H04 contrasta el orden con
+`idempotency.middleware.ts`, `transactional-authz.ts`,
+`catalogs.routes.ts` y `scheduling-transaction.ts`.
+
 La ventana de la autorización y la cadencia del barrido son parámetros
 técnicos de DEMO. No alteran el corte ordinario de cancelación y
 reprogramación ni la decisión de atención. La concesión institucional,

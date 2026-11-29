@@ -132,6 +132,37 @@ continuación dentro de un mismo límite. Cada cita debe haber estado
 confirmada con inicio estrictamente futuro al iniciar el vacío de vigencia.
 La revisión de historia se hace incluso si la cita fue movida posteriormente.
 
+### H01–H04 — Precisiones de implementación
+
+- H01. Separar la relación de condiciones intrínsecas de la ventana temporal
+  de oferta. Para resultado administrativo, comprobar publicación,
+  asignación original, recursos, cobertura y causas de afectación aplicables
+  al intervalo. Evaluar la política de atención al inicio o antes si la cita
+  aún es futura. El horizonte de captación, `startsAt > now` y la ocupación
+  propia no son filtros de resultado. El reloj de la escritura impone
+  por separado `now >= startsAt` para atención y `now >= endsAt` para ausencia.
+- H02. Introducir `appointment:resolve_impact` exclusivamente para Admisión.
+  Conformidad `IMPACT_RESOLVE` con asignación original, versión y conjunto
+  ordenado no vacío de incidencias. Verificar que coincide exactamente con
+  las incidencias abiertas de la asignación y que no hay causas vigentes ni
+  fronteras temporales por conciliar. Excluir la ocupación propia y no
+  liberar supresiones de oferta al resolver. Una sola transacción consume
+  la autorización, actualiza afectaciones y versión, expide el evento, el
+  recibo y la auditoría. Conserva cita, asignación, ocupación y ticket. En
+  el inicio o después se deniega. El replay usa el mismo control de objeto.
+- H03. Añadir listado paginado de trabajo para resultados, limitado por
+  `OutcomeScope` y `appointment:record_outcome`, MFA y agenda del cupo actual.
+  Los trámites de reserva o resolución se obtienen solo por autorización
+  destinada al empleado mediante la interfaz, sin ampliar el listado general.
+  El listado reduce datos y no sustituye la revalidación transaccional.
+- H04. El middleware real toma el advisory lock antes de `authorize`. La
+  autorización bloquea cuentas ordenadas, sesión y grants antes del singleton
+  HRA. Catálogos y programación adquieren este singleton antes de tocar el
+  dominio y solo revalidan filas previamente bloqueadas. Las citas respetan
+  el mismo orden y no adquieren una cuenta tardíamente. Probar ambas
+  intercalaciones, revocación previa de permiso y sesión durante esperas,
+  expiración del reloj y rollback con dos identidades y conexiones reales.
+
 ### Contrato y verificación
 
 El [contrato](contracts/appointments-openapi.yaml) agrega reserva propia,

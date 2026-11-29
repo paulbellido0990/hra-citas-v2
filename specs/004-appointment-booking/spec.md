@@ -35,7 +35,7 @@ y el objeto del trámite.
 | Rol | Capacidades del incremento |
 | --- | --- |
 | PACIENTE | Disponibilidad, reserva propia, historial y ticket propios, cancelación y reprogramación propias. Puede autorizar y retirar un trámite asistido propio. |
-| ADMISION_HRA | Disponibilidad, reserva asistida para un trámite acreditado, reprogramación por afectación con conformidad expresa y registro autorizado de resultados administrativos. Las tres escrituras tienen permisos separados y exigen MFA. |
+| ADMISION_HRA | Disponibilidad, reserva asistida para un trámite acreditado, reprogramación por afectación con conformidad expresa y registro autorizado de resultados administrativos. Puede resolver una afectación conservando el cupo original conforme a H02. Las escrituras tienen permisos separados y exigen MFA. |
 | ADMIN_SEGURIDAD | Disponibilidad y auditoría autorizada con proyección mínima. Carece de acceso administrativo a citas de terceros por defecto. |
 
 Los permisos integrados de SPEC-001–003 se conservan. La autoridad
@@ -72,6 +72,29 @@ administrativa sobre citas exige el permiso de acción y su alcance de objeto.
   del mismo cupo, cero errores inesperados, cero duplicados y cero exposición
   de datos ajenos. Contrastar las respuestas con la persistencia final.
 
+
+### Precisiones autorizadas H01–H04
+
+- **H01.** Distinguir disponibilidad futura de condición atendible. Una cita
+  confirmada no deja de ser atendible por alcanzar el inicio. Atención exige
+  reloj igual o posterior al inicio y no asistencia igual o posterior al fin,
+  con la condición de atención y sin afectación sin resolver.
+- **H02.** Antes del inicio, Admisión con MFA y permiso independiente de
+  reprogramación puede resolver expresamente afectaciones de una cita
+  confirmada conservando el cupo. La conformidad del titular se vincula al
+  empleado, cita, versión, asignación original y conjunto de afectaciones.
+  Verificar dentro de la operación que el cupo es atendible, que la propia
+  ocupación no cuenta como impedimento y que no quedan causas activas.
+  Preservar cita, asignación, ocupación y ticket, consumir una sola vez la
+  conformidad y consolidar la auditoría. La recuperación de elegibilidad no
+  resuelve incidencias automáticamente.
+- **H03.** El empleado con MFA y permiso vigente dispone de una vista mínima
+  de sus agendas y citas asignadas para actuaciones expresamente autorizadas.
+  Selecciona desde la vista la cita o el trámite otorgado por el titular.
+  Un UUID ingresado fuera del trámite no concede acceso.
+- **H04.** Conservar la autorización al confirmar o devolver un replay y
+  acreditar ambos órdenes de llegada, revocación durante esperas y rollback
+  frente a escrituras de agenda y catálogo.
 
 ## User Scenarios & Testing *(mandatory)*
 

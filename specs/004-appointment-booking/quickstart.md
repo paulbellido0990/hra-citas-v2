@@ -26,6 +26,19 @@
 | E. Concurrencia, integridad y regresión | Carreras por especialidad/fecha, solapamientos, cambio de destino, retiro de permisos, 100 solicitudes HTTP/k6, contraste SQL, 49 operaciones previas y nuevas. | P05, SC-002, SC-006, SC-008 |
 | F. Accesibilidad | Recorrer A–D por teclado donde correspondan acciones de UI. Revisar inicio, vacío, conflicto, error, éxito, ticket e incidencia con axe-core y manualmente con lector, foco, contraste y reflujo a 320 CSS px y escritorio. | AC-024–AC-026, SC-007 |
 
+## Precisiones H01–H04
+
+- Probar inicio y fin exactos, instantes inmediatamente anteriores y
+  posteriores, cita atendible fuera de la oferta, y causas activas.
+- Restaurar la condición del cupo sin cerrar la incidencia. Resolver
+  manualmente con conformidad específica y verificar identidad persistida.
+  Rechazar versión desactualizada, incidencia de más o de menos, causa
+  activa, fecha de inicio alcanzada y autorización retirada o consumida.
+- Desde la vista de Admisión seleccionar una cita permitida, registrar
+  atención o no asistencia y comprobar ausencia de agendas ajenas.
+- Forzar ambos órdenes de llegada con la barrera SQL. Verificar revocación
+  antes de resolver, rollback con conformidad sin consumir, y cero deadlocks.
+
 ## Contienda física de 100 solicitudes
 
 1. Aprovisionar 100 pacientes y 100 registros/vínculos distintos, modalidad
