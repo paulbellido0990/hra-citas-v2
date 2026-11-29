@@ -193,8 +193,8 @@ cubiertas en backend, contratos y frontend.
 **Purpose**: Validar de extremo a extremo la experiencia accesible WCAG 2.2 AA, los
 escenarios A–E de `quickstart.md` y la ausencia total de regresiones sobre `SPEC-001`.
 
-- [ ] T022 Implementar pruebas E2E y auditoría WCAG 2.2 AA (`@axe-core/playwright`, navegación por teclado, foco visible, consulta activa en `/catalogos`, gestión administrativa MFA en `/admin/catalogos`, bloqueo de desactivación con consultorios activos y verificación de eventos en `/admin/audit-logs`) en `apps/web/tests/e2e/spec002-catalogs.spec.ts` (depende de `T003`, `T021`; `FR-013`, `FR-015`, `SC-005`, `SC-007`)
-- [ ] T023 Ejecutar la validación completa de `specs/002-hra-catalogs/quickstart.md` (Escenarios A–E): `npm run db:generate`, `npm run db:migrate`, doble `npm run db:seed:synthetic`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm test` (verificando todas las pruebas de `SPEC-001` y `SPEC-002`) y `npm run test:e2e`, confirmando `0` regresiones y `0` violaciones WCAG 2.2 AA (depende de `T018`, `T019`, `T022`; `SC-001`–`SC-007`)
+- [X] T022 Implementar pruebas E2E y auditoría WCAG 2.2 AA (`@axe-core/playwright`, navegación por teclado, foco visible, consulta activa en `/catalogos`, gestión administrativa MFA en `/admin/catalogos`, bloqueo de desactivación con consultorios activos y verificación de eventos en `/admin/audit-logs`) en `apps/web/tests/e2e/spec002-catalogs.spec.ts` (depende de `T003`, `T021`; `FR-013`, `FR-015`, `SC-005`, `SC-007`)
+- [X] T023 Ejecutar la validación completa de `specs/002-hra-catalogs/quickstart.md` (Escenarios A–E): `npm run db:generate`, `npm run db:migrate`, doble `npm run db:seed:synthetic`, `npm run lint`, `npm run typecheck`, `npm run build`, `npm test` (verificando todas las pruebas de `SPEC-001` y `SPEC-002`) y `npm run test:e2e`, confirmando `0` regresiones y `0` violaciones WCAG 2.2 AA (depende de `T018`, `T019`, `T022`; `SC-001`–`SC-007`)
 
 ---
 
