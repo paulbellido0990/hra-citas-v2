@@ -117,7 +117,15 @@ La primera campaña falló los umbrales. La observación inicial contaba solo
 esperas directas y mantuvo el bloqueo artificial durante cinco segundos.
 La campaña aprobada observó la cadena completa de PostgreSQL.
 
-Playwright verificó el flujo propio de la oferta al ticket, interacción por
-teclado, axe-core y reflujo a 320 px. La evaluación manual de SC-007 y el
-escenario F continúan pendientes. Se mantiene el riesgo transitivo de Effect
-ya registrado en las especificaciones anteriores.
+Playwright verificó el flujo propio de la oferta al ticket, reprogramación y
+cancelación. También verificó la conformidad expresa para conservar el cupo
+original y el trámite en Admisión. Las pruebas incluyeron teclado, axe-core y
+reflujo a 320 px. Se ejercitaron por HTTP las 14 operaciones de citas y las
+49 operaciones contractuales anteriores.
+
+Siguen pendientes la revisión humana de SC-007 y el escenario F, la cobertura
+completa de todos los límites y fallos del barrido y el cierre de las tareas
+que requieren esa evidencia. Se mantiene el riesgo transitivo de Effect
+via `@prisma/config` y `prisma`. Tanto la auditoría completa de npm como la
+auditoría con `--omit=dev` devolvieron tres hallazgos de severidad alta en
+esa cadena. No se cambiaron versiones.

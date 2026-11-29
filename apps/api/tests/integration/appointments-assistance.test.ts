@@ -77,3 +77,86 @@ it('limits a synthetic booking grant to the admitted employee and consumes it on
     await db.dispose();
   }
 }, 35_000);
+
+it('serializes own and assisted booking, preserves consent on failed audit and rejects expired grants', async () => {
+  const db = await createAppointmentsTestDatabase();
+  try {
+    const { admission, patient, other, path, clock } = await publishedAppointmentFixture(db);
+    const { items } = (await patient.get(path).expect(200)).body;
+    async function grant(holder: typeof patient, slot: string) {
+      return (
+        await holder
+          .send(
+            'post',
+            '/appointments/assistance-grants',
+            {
+              purpose: 'BOOK',
+              targetSlotId: slot,
+              modality: 'SIS',
+              employeeAccountId: admission.account.id,
+              confirmed: true,
+            },
+            randomUUID(),
+          )
+          .expect(201)
+      ).body.id as string;
+    }
+    const competing = await grant(patient, items[0].id);
+    const sql = await db.connect();
+    await sql.query(`
+      CREATE FUNCTION reject_assisted_test_write() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action='APPOINTMENT_CONFIRMED' AND NEW.outcome='SUCCESS' THEN
+          RAISE EXCEPTION 'synthetic audit failure';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      CREATE TRIGGER reject_assisted_test_write BEFORE INSERT ON security_audit_logs
+        FOR EACH ROW EXECUTE FUNCTION reject_assisted_test_write()
+    `);
+    await admission
+      .send('post', '/admin/appointments', { grantId: competing, confirmed: true }, randomUUID())
+      .expect(500);
+    expect(
+      (await db.db.prisma.assistanceGrant.findUniqueOrThrow({ where: { id: competing } }))
+        .consumedAt,
+    ).toBeNull();
+    expect(await db.db.prisma.appointmentOccupancy.count()).toBe(0);
+    await sql.query('DROP TRIGGER reject_assisted_test_write ON security_audit_logs');
+    const [own, assisted] = await Promise.all([
+      patient.send(
+        'post',
+        '/appointments',
+        { targetSlotId: items[0].id, modality: 'SIS', confirmed: true },
+        randomUUID(),
+      ),
+      admission.send(
+        'post',
+        '/admin/appointments',
+        { grantId: competing, confirmed: true },
+        randomUUID(),
+      ),
+    ]);
+    expect([own.status, assisted.status].sort()).toEqual([201, 409]);
+    expect(await db.db.prisma.appointmentOccupancy.count()).toBe(1);
+    expect(
+      Boolean(
+        (await db.db.prisma.assistanceGrant.findUniqueOrThrow({ where: { id: competing } }))
+          .consumedAt,
+      ),
+    ).toBe(assisted.status === 201);
+    const expiring = await grant(other, items[1].id);
+    clock.set('2026-12-01T12:15:00Z');
+    await db.db.prisma.session.updateMany({
+      where: { accountId: admission.account.id },
+      data: { idleExpiresAt: new Date('2026-12-01T12:30:00Z') },
+    });
+    await admission.refreshCsrf();
+    await admission
+      .send('post', '/admin/appointments', { grantId: expiring, confirmed: true }, randomUUID())
+      .expect(404);
+  } finally {
+    await db.dispose();
+  }
+}, 35_000);

@@ -80,3 +80,72 @@ it('keeps identity and history on a move, protects ownership and releases the sl
     await db.dispose();
   }
 }, 35_000);
+
+it('rolls back an unsuccessful move and admits only one holder mutation before the cutoff', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const { patient, path, clock } = await publishedAppointmentFixture(f);
+    const slots = (await patient.get(path).expect(200)).body.items;
+    const a = (
+      await patient
+        .send(
+          'post',
+          '/appointments',
+          {
+            targetSlotId: slots[0].id,
+            modality: 'SIS',
+            confirmed: true,
+          },
+          randomUUID(),
+        )
+        .expect(201)
+    ).body;
+    const base = '/appointments/' + a.appointmentId;
+    const move = {
+      targetSlotId: slots[1].id,
+      expectedVersion: 1,
+      confirmed: true,
+      reasonCode: 'PATIENT_REQUEST',
+    };
+    const cancel = { expectedVersion: 1, confirmed: true };
+    const sql = await f.connect();
+    await sql.query(`
+      CREATE FUNCTION reject_appointment_move_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action='APPOINTMENT_RESCHEDULED' AND NEW.outcome='SUCCESS' THEN
+          RAISE EXCEPTION 'synthetic move audit failure';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      CREATE TRIGGER reject_appointment_move_audit BEFORE INSERT ON security_audit_logs
+        FOR EACH ROW EXECUTE FUNCTION reject_appointment_move_audit()
+    `);
+    await patient.send('post', base + '/reschedule', move, randomUUID()).expect(500);
+    const original = await f.db.prisma.appointmentOccupancy.findUniqueOrThrow({
+      where: { appointmentId: a.appointmentId },
+    });
+    expect(original.assignmentId).toBe(a.assignmentId);
+    expect(await f.db.prisma.appointmentAssignment.count()).toBe(1);
+    await sql.query('DROP TRIGGER reject_appointment_move_audit ON security_audit_logs');
+
+    clock.set('2026-12-01T12:59:59.999Z');
+    await f.db.prisma.session.updateMany({
+      where: { accountId: patient.account.id },
+      data: { idleExpiresAt: new Date('2026-12-01T13:15:00Z') },
+    });
+    await patient.refreshCsrf();
+    const [moved, cancelled] = await Promise.all([
+      patient.send('post', base + '/reschedule', move, randomUUID()),
+      patient.send('post', base + '/cancel', cancel, randomUUID()),
+    ]);
+    expect([moved.status, cancelled.status].sort()).toEqual([200, 409]);
+    const loser = moved.status === 409 ? moved : cancelled;
+    expect(loser.body.code).toBe('VERSION_CONFLICT');
+    expect(
+      (await f.db.prisma.appointment.findUniqueOrThrow({ where: { id: a.appointmentId } })).version,
+    ).toBe(2);
+  } finally {
+    await f.dispose();
+  }
+}, 35_000);
