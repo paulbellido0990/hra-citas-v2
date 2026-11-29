@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import type { Prisma } from '../../generated/prisma/client.js';
+import type { AuditAction, Prisma } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import {
   idempotencyMiddleware,
@@ -12,24 +12,91 @@ import {
   type AuthenticatedRequest,
   type AuthzMiddlewareDependencies,
 } from '../access-control/authz.middleware.js';
-import { ESTABLISHMENT_MANAGE, ESTABLISHMENT_READ } from '../access-control/rbac-policy.js';
+import {
+  CATALOG_MANAGE,
+  ESTABLISHMENT_MANAGE,
+  ESTABLISHMENT_READ,
+  type PermissionPair,
+} from '../access-control/rbac-policy.js';
 import {
   authorizeInTransaction,
   rethrowWithAccessAudit,
   type AccessActor,
 } from '../access-control/transactional-authz.js';
-import { parseCatalogInput, updateEstablishmentSchema } from './catalog-validation.js';
+import {
+  adminSpecialtiesQuerySchema,
+  catalogUuidSchema,
+  createSpecialtySchema,
+  parseCatalogInput,
+  updateEstablishmentSchema,
+  updateSpecialtySchema,
+} from './catalog-validation.js';
 import type { EstablishmentService } from './establishment.service.js';
+import type { SpecialtyService } from './specialty.service.js';
 
 export interface CatalogsRouterDependencies {
   authzDeps: AuthzMiddlewareDependencies;
   establishmentService: EstablishmentService;
+  specialtyService: SpecialtyService;
   clock: () => Date;
 }
 
 export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
-  const { authzDeps, establishmentService, clock } = deps;
+  const { authzDeps, establishmentService, specialtyService, clock } = deps;
   const router = Router();
+
+  function adminMutation(options: {
+    operation: string;
+    permission: PermissionPair;
+    auditAction: AuditAction;
+    status: 200 | 201;
+    getTargetId?: (req: Request) => string;
+    execute: (
+      tx: Prisma.TransactionClient,
+      actor: AccessActor,
+      req: Request,
+    ) => Promise<Prisma.InputJsonObject>;
+  }) {
+    return [
+      requireSession(authzDeps, { touchActivity: false }),
+      requirePermission(authzDeps, options.permission.resource, options.permission.action),
+      requireMfa(authzDeps),
+      idempotencyMiddleware({
+        prisma: authzDeps.prisma,
+        operation: options.operation,
+        clock,
+      }),
+      async (req: Request, res: Response): Promise<void> => {
+        const idemReq = req as IdempotentRequest;
+        const actor: AccessActor = { session: idemReq.authSession!, ipAddress: req.ip };
+        let targetId: string | undefined;
+        try {
+          targetId = options.getTargetId?.(req);
+          const result = await idemReq.idempotency!.executeAtomic<Prisma.InputJsonObject>(
+            async (tx) => {
+              const body = await options.execute(tx, actor, req);
+              return { status: options.status, body };
+            },
+            async (tx) => {
+              await authorizeInTransaction(tx, actor, options.permission, clock, {
+                requireMfa: true,
+              });
+            },
+          );
+          res.set('Cache-Control', 'no-store').status(result.status).json(result.body);
+        } catch (error) {
+          await rethrowWithAccessAudit(
+            authzDeps.auditRepository,
+            actor,
+            options.permission.resource,
+            error,
+            options.auditAction,
+            targetId,
+          );
+        }
+      },
+    ];
+  }
 
   const denyProhibitedMutation =
     (resource: string, reasonCode: string, message: string) =>
@@ -133,6 +200,105 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
       ESTABLISHMENT_MANAGE.resource,
       'ESTABLISHMENT_DELETE_FORBIDDEN',
       'El establecimiento único HRA no puede eliminarse.',
+    ),
+  );
+
+  router.get(
+    '/admin/specialties',
+    requireSession(authzDeps),
+    requirePermission(authzDeps, CATALOG_MANAGE.resource, CATALOG_MANAGE.action),
+    requireMfa(authzDeps),
+    async (req, res) => {
+      const actor: AccessActor = {
+        session: (req as AuthenticatedRequest).authSession!,
+        ipAddress: req.ip,
+      };
+      try {
+        const query = parseCatalogInput(adminSpecialtiesQuerySchema, req.query);
+        const page = await specialtyService.listAdmin(actor, query);
+        res.set('Cache-Control', 'no-store').status(200).json(page);
+      } catch (error) {
+        await rethrowWithAccessAudit(
+          authzDeps.auditRepository,
+          actor,
+          CATALOG_MANAGE.resource,
+          error,
+        );
+      }
+    },
+  );
+
+  router.post(
+    '/admin/specialties',
+    ...adminMutation({
+      operation: 'createSpecialty',
+      permission: CATALOG_MANAGE,
+      auditAction: 'SPECIALTY_CREATED',
+      status: 201,
+      execute: async (tx, actor, req) => {
+        const input = parseCatalogInput(createSpecialtySchema, req.body);
+        const created = await specialtyService.create(tx, actor, input);
+        return created as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.patch(
+    '/admin/specialties/:specialtyId',
+    ...adminMutation({
+      operation: 'updateSpecialty',
+      permission: CATALOG_MANAGE,
+      auditAction: 'SPECIALTY_UPDATED',
+      status: 200,
+      getTargetId: (req) => parseCatalogInput(catalogUuidSchema, req.params.specialtyId),
+      execute: async (tx, actor, req) => {
+        const specialtyId = parseCatalogInput(catalogUuidSchema, req.params.specialtyId);
+        const input = parseCatalogInput(updateSpecialtySchema, req.body);
+        const updated = await specialtyService.update(tx, actor, specialtyId, input);
+        return updated as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.post(
+    '/admin/specialties/:specialtyId/deactivate',
+    ...adminMutation({
+      operation: 'deactivateSpecialty',
+      permission: CATALOG_MANAGE,
+      auditAction: 'SPECIALTY_DEACTIVATED',
+      status: 200,
+      getTargetId: (req) => parseCatalogInput(catalogUuidSchema, req.params.specialtyId),
+      execute: async (tx, actor, req) => {
+        const specialtyId = parseCatalogInput(catalogUuidSchema, req.params.specialtyId);
+        const updated = await specialtyService.deactivate(tx, actor, specialtyId);
+        return updated as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.post(
+    '/admin/specialties/:specialtyId/reactivate',
+    ...adminMutation({
+      operation: 'reactivateSpecialty',
+      permission: CATALOG_MANAGE,
+      auditAction: 'SPECIALTY_REACTIVATED',
+      status: 200,
+      getTargetId: (req) => parseCatalogInput(catalogUuidSchema, req.params.specialtyId),
+      execute: async (tx, actor, req) => {
+        const specialtyId = parseCatalogInput(catalogUuidSchema, req.params.specialtyId);
+        const updated = await specialtyService.reactivate(tx, actor, specialtyId);
+        return updated as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.delete(
+    '/admin/specialties/:specialtyId',
+    requireSession(authzDeps, { touchActivity: false }),
+    denyProhibitedMutation(
+      CATALOG_MANAGE.resource,
+      'SPECIALTY_PHYSICAL_DELETE_FORBIDDEN',
+      'Las especialidades solo admiten desactivación lógica.',
     ),
   );
 

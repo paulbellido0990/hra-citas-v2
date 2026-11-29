@@ -281,4 +281,170 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
       /hra_establishment cannot be deleted/,
     );
   });
+
+  it('US2: manages specialties with normalized uniqueness (including concurrent & inactive), cursor pagination, active-room deactivation block (U1), and anti-DELETE', async () => {
+    const admin = await createActorSession({
+      prefix: 'us2-adm',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+
+    // Create specialty with lowercase + extra spaces (C1 normalization)
+    const createCorr = randomUUID();
+    const createRes = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('X-Correlation-Id', createCorr)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({
+        code: '  card-syn  ',
+        name: '  Cardiología   Sintética  ',
+        description: '  Evaluación administrativa cardiovascular sintética  ',
+      });
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.code).toBe('CARD-SYN');
+    expect(createRes.body.name).toBe('Cardiología Sintética');
+    expect(createRes.body.isActive).toBe(true);
+    expect(createRes.body.deactivatedAt).toBeNull();
+    const specialtyId = createRes.body.id as string;
+
+    // Duplicate code/name with case & whitespace variations -> 409
+    const dupCode = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({ code: 'card-syn', name: 'Nombre Distinto Sintético' });
+    expect(dupCode.status).toBe(409);
+    expect(dupCode.body.code).toBe('DUPLICATE_CATALOG_CODE');
+
+    const dupName = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({ code: 'OTRO-SYN', name: '  cardiología  sintética ' });
+    expect(dupName.status).toBe(409);
+    expect(dupName.body.code).toBe('DUPLICATE_CATALOG_NAME');
+
+    // Concurrent duplicate inserts -> exactly 1 succeeds (201), 1 conflicts (409)
+    const raceCode = `RACE-${randomBytes(3).toString('hex').toUpperCase()}`;
+    const raceRes = await Promise.all([
+      request(app)
+        .post('/api/v1/admin/specialties')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin.cookieHeader)
+        .set('X-CSRF-Token', admin.csrfToken)
+        .send({ code: raceCode, name: `Especialidad Carrera ${raceCode}` }),
+      request(app)
+        .post('/api/v1/admin/specialties')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin.cookieHeader)
+        .set('X-CSRF-Token', admin.csrfToken)
+        .send({ code: raceCode.toLowerCase(), name: `especialidad   carrera  ${raceCode}` }),
+    ]);
+    expect(raceRes.map((r) => r.status).sort()).toEqual([201, 409]);
+
+    // Update specialty
+    const patchRes = await request(app)
+      .patch(`/api/v1/admin/specialties/${specialtyId}`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({ description: 'Descripción actualizada sintética' });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.description).toBe('Descripción actualizada sintética');
+
+    // U1: Seeded MED-GEN has active seeded consultation rooms -> deactivation MUST be blocked (409)
+    const medGen = await db.prisma.specialty.findFirstOrThrow({
+      where: { codeNormalized: 'MED-GEN' },
+    });
+    const blockedDeact = await request(app)
+      .post(`/api/v1/admin/specialties/${medGen.id}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken);
+    expect(blockedDeact.status).toBe(409);
+    expect(blockedDeact.body.code).toBe('SPECIALTY_HAS_ACTIVE_ROOMS');
+
+    // Deactivate specialty without active rooms -> 200, isActive=false, deactivatedAt!=null
+    const deactRes = await request(app)
+      .post(`/api/v1/admin/specialties/${specialtyId}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken);
+    expect(deactRes.status).toBe(200);
+    expect(deactRes.body.isActive).toBe(false);
+    expect(deactRes.body.deactivatedAt).not.toBeNull();
+
+    // Uniqueness still holds against deactivated specialties
+    const dupInactive = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken)
+      .send({ code: 'CARD-SYN', name: 'Cardiología Alterna' });
+    expect(dupInactive.status).toBe(409);
+
+    // Cursor pagination & status filter on /admin/specialties
+    const page1 = await request(app)
+      .get('/api/v1/admin/specialties?status=ALL&limit=2')
+      .set('Cookie', admin.cookieHeader);
+    expect(page1.status).toBe(200);
+    expect(page1.body.items).toHaveLength(2);
+    expect(page1.body.nextCursor).toBeTruthy();
+
+    const page2 = await request(app)
+      .get(`/api/v1/admin/specialties?status=ALL&limit=2&cursor=${page1.body.nextCursor}`)
+      .set('Cookie', admin.cookieHeader);
+    expect(page2.status).toBe(200);
+    expect(page2.body.items.length).toBeGreaterThanOrEqual(1);
+    expect(page2.body.items[0].id).not.toBe(page1.body.items[0].id);
+
+    const badCursor = await request(app)
+      .get(`/api/v1/admin/specialties?cursor=${randomUUID()}`)
+      .set('Cookie', admin.cookieHeader);
+    expect(badCursor.status).toBe(400);
+    expect(badCursor.body.code).toBe('INVALID_CURSOR');
+
+    // Reactivate specialty -> 200, isActive=true, deactivatedAt=null
+    const reactRes = await request(app)
+      .post(`/api/v1/admin/specialties/${specialtyId}/reactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken);
+    expect(reactRes.status).toBe(200);
+    expect(reactRes.body.isActive).toBe(true);
+    expect(reactRes.body.deactivatedAt).toBeNull();
+
+    // Physical DELETE via HTTP and SQL blocked
+    const deleteDenied = await request(app)
+      .delete(`/api/v1/admin/specialties/${specialtyId}`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin.cookieHeader)
+      .set('X-CSRF-Token', admin.csrfToken);
+    expect(deleteDenied.status).toBe(403);
+
+    await expect(
+      db.pool.query('DELETE FROM specialties WHERE id = $1::uuid', [specialtyId]),
+    ).rejects.toThrow(/specialties uses logical deactivation only/);
+
+    // Verify all 4 SPECIALTY_* audit actions recorded
+    const specAudits = await db.prisma.securityAuditLog.findMany({
+      where: {
+        targetId: specialtyId,
+        action: {
+          in: [
+            AuditAction.SPECIALTY_CREATED,
+            AuditAction.SPECIALTY_UPDATED,
+            AuditAction.SPECIALTY_DEACTIVATED,
+            AuditAction.SPECIALTY_REACTIVATED,
+          ],
+        },
+        outcome: AuditOutcome.SUCCESS,
+      },
+    });
+    expect(new Set(specAudits.map((a) => a.action)).size).toBe(4);
+  });
 });

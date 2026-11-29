@@ -15,6 +15,7 @@ import { createHospitalRecordsRouter } from './modules/hospital-records/hospital
 import { HospitalRecordsService } from './modules/hospital-records/hospital-records.service.js';
 import { createCatalogsRouter } from './modules/catalogs/catalogs.routes.js';
 import { EstablishmentService } from './modules/catalogs/establishment.service.js';
+import { SpecialtyService } from './modules/catalogs/specialty.service.js';
 import { createAdminMfaRouter } from './modules/access-control/admin-mfa.routes.js';
 import { createMfaRouter } from './modules/auth/mfa.routes.js';
 import { MfaService } from './modules/auth/mfa.service.js';
@@ -233,7 +234,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
-  apiRouter.use(createCatalogsRouter({ authzDeps, establishmentService, clock }));
+  const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
+  apiRouter.use(createCatalogsRouter({ authzDeps, establishmentService, specialtyService, clock }));
   if (options.mountApiRoutes) {
     options.mountApiRoutes(apiRouter, services);
   }
