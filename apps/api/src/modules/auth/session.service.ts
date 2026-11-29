@@ -682,9 +682,21 @@ export class SessionService {
     const targetStatus =
       reason === 'USER_LOGOUT' ? SessionStatus.LOGGED_OUT : SessionStatus.REVOKED;
 
+    const record = await db.session.findUnique({
+      where: whereUnique,
+      select: { id: true, accountId: true, authLevel: true, ipAddress: true },
+    });
+    if (!record) return { revoked: false, sessionId: null, accountId: null };
+
+    // Standalone logout follows the same parent-before-session order as login.
+    const actor = actorAccountId ?? record.accountId;
+    await db.$queryRaw`SELECT id FROM digital_accounts
+      WHERE id IN (${record.accountId}::uuid, ${actor}::uuid)
+      ORDER BY id FOR UPDATE`;
     const updated = await db.session.updateMany({
       where: {
         ...whereUnique,
+        accountId: record.accountId,
         status: SessionStatus.ACTIVE,
       },
       data: {
@@ -694,25 +706,15 @@ export class SessionService {
       },
     });
 
-    const record = await db.session.findUnique({
-      where: whereUnique,
-      select: { id: true, accountId: true, authLevel: true, ipAddress: true },
-    });
-
-    if (updated.count !== 1 || !record) {
-      return {
-        revoked: false,
-        sessionId: record?.id ?? null,
-        accountId: record?.accountId ?? null,
-      };
+    if (updated.count !== 1) {
+      return { revoked: false, sessionId: record.id, accountId: record.accountId };
     }
-
     await this.auditRepository.recordSuccessInTransaction(db, {
       action:
         reason === 'USER_LOGOUT' ? AuditAction.SESSION_LOGGED_OUT : AuditAction.SESSIONS_REVOKED,
       targetResource: 'session',
       targetId: record.id,
-      actorAccountId: actorAccountId ?? record.accountId,
+      actorAccountId: actor,
       reasonCode: reason,
       ipAddress: normalizeIpAddress(ipAddress ?? record.ipAddress),
       correlationId,

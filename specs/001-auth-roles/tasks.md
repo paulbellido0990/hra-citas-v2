@@ -98,14 +98,14 @@ description: "Lista de tareas ejecutables para SPEC-001 — Acceso seguro y role
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T022 [P] [US2] Crear pruebas unitarias de cálculo de expiración por inactividad/absoluta, rotación de cookies y reglas de `login.service` en `apps/api/tests/unit/session-lifecycle.unit.test.ts`
-- [ ] T023 [P] [US2] Crear pruebas de contrato, integración y seguridad (Supertest + PostgreSQL) para `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` y `GET /api/v1/auth/me` (rechazo de cuenta `PENDING_VERIFICATION`, mensajes genéricos sin enumeración, rechazo de DNI-solo, CSRF post-rotación `403`, invalidación inmediata tras logout, expiración con reloj controlado y umbral antiabuso `5`) en `apps/api/tests/integration/us2-auth-sessions.integration.test.ts`
+- [X] T022 [P] [US2] Crear pruebas unitarias de cálculo de expiración por inactividad/absoluta, rotación de cookies y reglas de `login.service` en `apps/api/tests/unit/session-lifecycle.unit.test.ts`
+- [X] T023 [P] [US2] Crear pruebas de contrato, integración y seguridad (Supertest + PostgreSQL) para `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` y `GET /api/v1/auth/me` (rechazo de cuenta `PENDING_VERIFICATION`, mensajes genéricos sin enumeración, rechazo de DNI-solo, CSRF post-rotación `403`, invalidación inmediata tras logout, expiración con reloj controlado y umbral antiabuso `5`) en `apps/api/tests/integration/us2-auth-sessions.integration.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] Implementar autenticación primaria en `apps/api/src/modules/auth/login.service.ts` (consumiendo `session.service.ts` de `T013` para emitir `STANDARD` o `MFA_PENDING` según `roles.is_privileged`), citando `data-model.md` para `digital_accounts.email`, `digital_accounts.password_hash`, `digital_accounts.status`, `digital_accounts.mfa_status`, `roles.is_privileged`, `sessions.auth_level` y `sessions.status`
-- [ ] T025 [US2] Exponer `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` y `GET /api/v1/auth/me` en `apps/api/src/modules/auth/session.routes.ts` e integrarlas en `apps/api/src/app.ts`
-- [ ] T026 [US2] Implementar vista de inicio de sesión, contexto de sesión con renovación automática de `X-CSRF-Token` tras login/logout y cierre explícito en `apps/web/src/features/auth/LoginPage.tsx`, `apps/web/src/app/AuthContext.tsx` y `apps/web/src/app/App.tsx`, más prueba E2E y WCAG 2.2 AA en `apps/web/tests/e2e/us2-auth-sessions.spec.ts`
+- [X] T024 [US2] Implementar autenticación primaria en `apps/api/src/modules/auth/login.service.ts` (consumiendo `session.service.ts` de `T013` para emitir `STANDARD` o `MFA_PENDING` según `roles.is_privileged`), citando `data-model.md` para `digital_accounts.email`, `digital_accounts.password_hash`, `digital_accounts.status`, `digital_accounts.mfa_status`, `roles.is_privileged`, `sessions.auth_level` y `sessions.status`
+- [X] T025 [US2] Exponer `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` y `GET /api/v1/auth/me` en `apps/api/src/modules/auth/session.routes.ts` e integrarlas en `apps/api/src/app.ts`
+- [X] T026 [US2] Implementar vista de inicio de sesión, contexto de sesión con renovación automática de `X-CSRF-Token` tras login/logout y cierre explícito en `apps/web/src/features/auth/LoginPage.tsx`, `apps/web/src/app/AuthContext.tsx` y `apps/web/src/app/App.tsx`, más prueba E2E y WCAG 2.2 AA en `apps/web/tests/e2e/us2-auth-sessions.spec.ts`
 
 **Checkpoint MVP (`US1 + US2`)**: Primer MVP autenticable funcional de punta a punta (registro verificado, inicio/cierre de sesión, expiración, CSRF ligado a sesión y antiabuso).
 

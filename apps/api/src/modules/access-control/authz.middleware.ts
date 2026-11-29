@@ -24,6 +24,7 @@ export interface RequireSessionOptions {
    * Por defecto es false (denegación por defecto de pre-sesiones MFA en rutas protegidas).
    */
   allowMfaPending?: boolean;
+  touchActivity?: boolean;
 }
 
 export type AuthenticatedRequest = Request & {
@@ -31,7 +32,7 @@ export type AuthenticatedRequest = Request & {
   activeCsrfSessionId?: string;
 };
 
-function readCookieValue(req: Request, cookieName: string): string | undefined {
+export function readCookieValue(req: Request, cookieName: string): string | undefined {
   const cookies = req.cookies as Record<string, unknown> | undefined;
   const value = cookies?.[cookieName];
   return typeof value === 'string' && value.length > 0 ? value : undefined;
@@ -113,7 +114,7 @@ export function requireSession(
 
     const validated = await deps.sessionService.validateSession({
       rawToken,
-      touchActivity: true,
+      touchActivity: options.touchActivity ?? true,
       ipAddress: req.ip ?? null,
       correlationId: resolveCorrelationId(),
     });

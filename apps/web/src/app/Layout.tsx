@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 
+import { useAuth } from './AuthContext';
+
 interface NavigationItem {
   to: string;
   label: string;
@@ -14,6 +16,11 @@ const NAVIGATION_ITEMS: ReadonlyArray<NavigationItem> = [
 
 export function Layout() {
   const location = useLocation();
+  const { state } = useAuth();
+  const sessionLabel =
+    state.status === 'authenticated' || state.status === 'mfa-pending'
+      ? 'Mi sesión'
+      : 'Iniciar sesión';
   const mainRef = useRef<HTMLElement>(null);
   const previousPathnameRef = useRef(location.pathname);
 
@@ -51,24 +58,26 @@ export function Layout() {
 
           <nav aria-label="Navegación principal">
             <ul className="flex flex-wrap items-center gap-2">
-              {NAVIGATION_ITEMS.map((item) => (
-                <li key={item.to}>
-                  <NavLink
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      [
-                        'inline-flex min-h-11 items-center rounded-md px-3.5 py-2 text-sm font-medium',
-                        isActive
-                          ? 'bg-sky-900 text-white'
-                          : 'bg-white text-slate-800 hover:bg-slate-100 hover:text-slate-950',
-                      ].join(' ')
-                    }
-                  >
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
+              {[...NAVIGATION_ITEMS, { to: '/login', label: sessionLabel, end: true }].map(
+                (item) => (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      end={item.end}
+                      className={({ isActive }) =>
+                        [
+                          'inline-flex min-h-11 items-center rounded-md px-3.5 py-2 text-sm font-medium',
+                          isActive
+                            ? 'bg-sky-900 text-white'
+                            : 'bg-white text-slate-800 hover:bg-slate-100 hover:text-slate-950',
+                        ].join(' ')
+                      }
+                    >
+                      {item.label}
+                    </NavLink>
+                  </li>
+                ),
+              )}
             </ul>
           </nav>
         </div>

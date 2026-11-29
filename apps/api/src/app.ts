@@ -15,6 +15,8 @@ import {
   createRegistrationRouter,
 } from './modules/auth/registration.routes.js';
 import { RegistrationService } from './modules/auth/registration.service.js';
+import { LoginService } from './modules/auth/login.service.js';
+import { auditMalformedLoginJson, createSessionRouter } from './modules/auth/session.routes.js';
 import { createCsrfRouter } from './modules/auth/csrf.routes.js';
 import { createSessionService, type SessionService } from './modules/auth/session.service.js';
 import type { DatabaseContext } from './shared/db/prisma.js';
@@ -154,8 +156,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     contactDelivery,
     logger,
   );
+  const login = new LoginService(db.prisma, sessionService, auditRepository, abuseProtection);
   app.use(express.json({ limit: '64kb' }));
   app.use(auditMalformedRegistrationJson(registration));
+  app.use(auditMalformedLoginJson(login));
 
   app.get('/health', (_req, res) => {
     res.status(200).json({
@@ -180,6 +184,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
 
+  apiRouter.use(createSessionRouter(login, authzDeps, csrf.cookieNames, env));
   if (options.mountApiRoutes) {
     options.mountApiRoutes(apiRouter, services);
   }
