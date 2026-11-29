@@ -35,9 +35,15 @@ test('SPEC-004 confirms a reservation from live offer and opens its ticket at 32
       await page.getByRole('combobox', { name: 'Modalidad', exact: true }).selectOption('SIS');
       await page.getByLabel('Confirmo la reserva del cupo seleccionado').check();
       const submit = page.getByRole('button', { name: 'Confirmar reserva', exact: true });
+      await page.keyboard.press('Tab');
+      await verifyAppointmentVisuals(page, [
+        { role: 'heading', name: 'Confirmar reserva', mode: 'text' },
+        { role: 'button', name: 'Confirmar reserva', mode: 'focus' },
+      ]);
       await submit.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByText('Cita confirmada.', { exact: true })).toBeVisible();
+      await verifyAppointmentVisuals(page, [{ role: 'status', mode: 'text' }]);
       await page.getByRole('link', { name: 'Ver ticket' }).click();
       await page.getByRole('button', { name: 'Consultar ticket' }).click();
       await expect(page.getByText('Ticket vigente', { exact: true })).toBeVisible();
@@ -49,7 +55,9 @@ test('SPEC-004 confirms a reservation from live offer and opens its ticket at 32
         320,
       );
       await page.setViewportSize({ width: 1280, height: 720 });
-      await expect(page.getByRole('heading', { name: 'Ticket de cita' })).toBeVisible();
+      await verifyAppointmentVisuals(page, [
+        { role: 'heading', name: 'Ticket de cita', mode: 'text' },
+      ]);
       await page.goto('/disponibilidad');
       await page.getByLabel('Fecha', { exact: true }).fill('2026-12-01');
       await page.getByRole('button', { name: 'Consultar disponibilidad' }).click();
@@ -164,6 +172,10 @@ test('SPEC-004 resolves an impact through holder consent and the scoped Admissio
       const work = await staff.newPage();
       await bindAppointmentBrowser(work, admission.cookie, address.port);
       await work.goto('/admin/citas');
+      await work.getByRole('textbox', { name: 'Referencia de la conformidad' }).fill(randomUUID());
+      await work.getByRole('button', { name: 'Consultar trámite asignado' }).press('Enter');
+      await expect(work.getByRole('alert')).toContainText('El trámite no está disponible');
+      await verifyAppointmentVisuals(work, [{ role: 'alert', mode: 'text' }]);
       await work.getByRole('textbox', { name: 'Referencia de la conformidad' }).fill(grant);
       await work.getByRole('button', { name: 'Consultar trámite asignado' }).click();
       await expect(
@@ -257,3 +269,82 @@ test('SPEC-004 confirms a booking delegated to the selected Admission employee',
     await database.dispose();
   }
 });
+
+async function verifyAppointmentVisuals(
+  page: Page,
+  samples: Array<{
+    role: 'button' | 'heading' | 'status' | 'alert';
+    name?: string;
+    mode: 'text' | 'focus';
+  }>,
+) {
+  for (const sample of samples) {
+    const locator = sample.name
+      ? page.getByRole(sample.role, { name: sample.name, exact: true })
+      : page.locator('main').getByRole(sample.role);
+    await expect(locator).toBeVisible();
+    if (sample.mode === 'focus') {
+      await locator.focus();
+      await expect(locator).toBeFocused();
+    }
+    const result = await locator.evaluate((element, mode) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const pixel = canvas.getContext('2d', { willReadFrequently: true })!;
+      function rgba(color: string) {
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+        return Array.from(pixel.getImageData(0, 0, 1, 1).data);
+      }
+      let behind: Element | null = mode === 'focus' ? element.parentElement : element;
+      while (behind && rgba(getComputedStyle(behind).backgroundColor)[3] !== 255)
+        behind = behind.parentElement;
+      if (!behind) throw new Error('Expected opaque background');
+      const style = getComputedStyle(element);
+      function luminance(color: string) {
+        const values = rgba(color);
+        if (values[3] !== 255) throw new Error('Expected opaque foreground');
+        return [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+          const s = values[i]! / 255;
+          return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+        }, 0);
+      }
+      const fg = luminance(mode === 'focus' ? style.outlineColor : style.color);
+      const bg = luminance(getComputedStyle(behind).backgroundColor);
+      return {
+        ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
+        visible: element.matches(':focus-visible') && style.outlineStyle !== 'none',
+      };
+    }, sample.mode);
+    expect(result.ratio).toBeGreaterThanOrEqual(sample.mode === 'focus' ? 3 : 4.5);
+    if (sample.mode === 'focus') expect(result.visible).toBe(true);
+    console.info(
+      'SPEC-004 contraste ' +
+        (sample.name ?? sample.role) +
+        ' ' +
+        sample.mode +
+        ' ' +
+        result.ratio.toFixed(2) +
+        ':1',
+    );
+  }
+  const geometry = await page.evaluate(() => ({
+    viewport: innerWidth,
+    scroll: document.documentElement.scrollWidth,
+    overflow: [
+      ...document.querySelectorAll('main button,main a,main input,main select,main [role="alert"]'),
+    ].filter((el) => {
+      const b = el.getBoundingClientRect();
+      return b.width > 0 && (b.left < 0 || b.right > innerWidth + 0.5);
+    }).length,
+  }));
+  expect(geometry.overflow).toBe(0);
+  expect(geometry.scroll).toBeLessThanOrEqual(geometry.viewport);
+  const violations = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(
+    violations.violations.map(({ id, nodes }) => ({ id, targets: nodes.map((n) => n.target) })),
+  ).toEqual([]);
+}

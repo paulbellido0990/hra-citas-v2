@@ -63,7 +63,7 @@ function OwnList() {
               {a.impactPending && ' · Afectación pendiente'}
             </p>
             <Link
-              className="text-sky-900 underline"
+              className="inline-flex min-h-11 items-center text-sky-900 underline"
               to={`/mis-citas/${a.appointmentId}/tickets/${a.ticketId}`}
             >
               Consultar ticket de {a.specialty} del {a.localDate}
@@ -124,7 +124,7 @@ function TicketView() {
           </p>
         </div>
       )}
-      <Link className="text-sky-900 underline" to="/mis-citas">
+      <Link className="inline-flex min-h-11 items-center text-sky-900 underline" to="/mis-citas">
         Volver a mis citas
       </Link>
     </section>

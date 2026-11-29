@@ -75,7 +75,7 @@ export function AppointmentImpactPanel({
         <div className={panel}>
           <form onSubmit={(e) => void mutate(e, 'cancel')} className="space-y-3">
             <Label title="Confirmo que quiero cancelar esta cita">
-              <input type="checkbox" required />
+              <input type="checkbox" className="size-6" required />
             </Label>
             <button className={button} disabled={feedback.busy}>
               Cancelar cita
@@ -161,7 +161,7 @@ export function AppointmentImpactPanel({
                 ) : (
                   <form onSubmit={(e) => void mutate(e, 'reschedule')} className="space-y-3">
                     <Label title="Confirmo el cambio al cupo seleccionado">
-                      <input type="checkbox" required />
+                      <input type="checkbox" className="size-6" required />
                     </Label>
                     <button className={button} disabled={feedback.busy}>
                       Reprogramar cita

@@ -62,11 +62,11 @@ export function AssistanceConsentForm({
           </Label>
           {requireDemoTerms && (
             <Label title="Entiendo que la reserva asistida particular es una simulación sin pago">
-              <input type="checkbox" required />
+              <input type="checkbox" className="size-6" required />
             </Label>
           )}
           <Label title="Otorgo mi conformidad expresa para el trámite indicado">
-            <input type="checkbox" required />
+            <input type="checkbox" className="size-6" required />
           </Label>
           <button className={button} disabled={feedback.busy}>
             Autorizar a Admisión

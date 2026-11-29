@@ -101,7 +101,7 @@ function WorkList() {
             ]}
           />
           <Label title="Confirmo el resultado para la cita seleccionada">
-            <input type="checkbox" required />
+            <input type="checkbox" className="size-6" required />
           </Label>
           <button className={button} disabled={feedback.busy}>
             Registrar resultado

@@ -94,7 +94,7 @@ export function AssistedBookingPage() {
           {grant.eligibility === 'ELIGIBLE' ? (
             <>
               <Label title="Confirmo la operación del trámite mostrado">
-                <input type="checkbox" required />
+                <input type="checkbox" className="size-6" required />
               </Label>
               <button className={button} disabled={feedback.busy}>
                 Confirmar trámite
@@ -105,7 +105,10 @@ export function AssistedBookingPage() {
           )}
         </form>
       )}
-      <Link className="text-sky-900 underline" to="/disponibilidad">
+      <Link
+        className="inline-flex min-h-11 items-center text-sky-900 underline"
+        to="/disponibilidad"
+      >
         Consultar disponibilidad
       </Link>
     </section>

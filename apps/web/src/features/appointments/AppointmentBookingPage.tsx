@@ -57,10 +57,10 @@ function Booking() {
             ]}
           />
           <Label title="Entiendo que la modalidad particular es una simulación sin pago">
-            <input name="demo" type="checkbox" />
+            <input name="demo" type="checkbox" className="size-6" />
           </Label>
           <Label title="Confirmo la reserva del cupo seleccionado">
-            <input name="confirmed" type="checkbox" required />
+            <input name="confirmed" type="checkbox" className="size-6" required />
           </Label>
           <button className={button} disabled={feedback.busy}>
             Confirmar reserva
@@ -99,7 +99,10 @@ function Booking() {
         </Link>
       )}
       <p>
-        <Link className="text-sky-900 underline" to="/disponibilidad">
+        <Link
+          className="inline-flex min-h-11 items-center text-sky-900 underline"
+          to="/disponibilidad"
+        >
           Volver a disponibilidad
         </Link>
       </p>
