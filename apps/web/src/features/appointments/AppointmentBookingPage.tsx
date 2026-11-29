@@ -19,6 +19,7 @@ function Booking() {
   const [query] = useSearchParams();
   const slotId = query.get('cupo') ?? '';
   const [result, setResult] = useState<Result>();
+  const [assistedModality, setAssistedModality] = useState('SIS');
   const feedback = useFeedback();
   const previous = useRef<{ intent: string; key: string } | null>(null);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -69,10 +70,24 @@ function Booking() {
       <Feedback {...feedback} />
       {slotId && !result && (
         <details className="space-y-3">
-          <summary className="cursor-pointer font-semibold">Solicitar reserva asistida SIS</summary>
-          <AssistanceConsentForm
-            payload={{ purpose: 'BOOK', targetSlotId: slotId, modality: 'SIS' }}
+          <summary className="cursor-pointer font-semibold">Solicitar reserva asistida</summary>
+          <Select
+            name="assistedModality"
+            title="Modalidad de reserva asistida"
+            value={assistedModality}
+            onChange={setAssistedModality}
+            options={[
+              ['SIS', 'SIS sintético'],
+              ['PARTICULAR', 'Particular sintético'],
+            ]}
           />
+          {assistedModality && (
+            <AssistanceConsentForm
+              key={assistedModality}
+              requireDemoTerms={assistedModality === 'PARTICULAR'}
+              payload={{ purpose: 'BOOK', targetSlotId: slotId, modality: assistedModality }}
+            />
+          )}
         </details>
       )}
       {result && (

@@ -8,7 +8,13 @@ import {
   useFeedback,
 } from '../medical-schedules/SchedulingControls';
 
-export function AssistanceConsentForm({ payload }: { payload: Record<string, unknown> }) {
+export function AssistanceConsentForm({
+  payload,
+  requireDemoTerms = false,
+}: {
+  payload: Record<string, unknown>;
+  requireDemoTerms?: boolean;
+}) {
   const [reference, setReference] = useState('');
   const feedback = useFeedback();
   async function issue(event: FormEvent<HTMLFormElement>) {
@@ -19,6 +25,7 @@ export function AssistanceConsentForm({ payload }: { payload: Record<string, unk
         ...payload,
         employeeAccountId,
         confirmed: true,
+        ...(requireDemoTerms ? { acceptsDemoTerms: true } : {}),
       });
       setReference(grant.id);
     }, 'Conformidad emitida.');
@@ -53,6 +60,11 @@ export function AssistanceConsentForm({ payload }: { payload: Record<string, unk
           <Label title="Referencia del empleado asignado">
             <input name="employee" className={field} required maxLength={36} />
           </Label>
+          {requireDemoTerms && (
+            <Label title="Entiendo que la reserva asistida particular es una simulación sin pago">
+              <input type="checkbox" required />
+            </Label>
+          )}
           <Label title="Otorgo mi conformidad expresa para el trámite indicado">
             <input type="checkbox" required />
           </Label>
