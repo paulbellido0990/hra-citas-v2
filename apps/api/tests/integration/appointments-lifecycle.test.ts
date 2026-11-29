@@ -149,3 +149,69 @@ it('rolls back an unsuccessful move and admits only one holder mutation before t
     await f.dispose();
   }
 }, 35_000);
+
+it('preserves one destination under concurrent moves and protects a foreign cursor', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const { patient, other, path, clock } = await publishedAppointmentFixture(f, 3);
+    const slots = (await patient.get(path).expect(200)).body.items;
+    const a = (
+      await patient
+        .send(
+          'post',
+          '/appointments',
+          {
+            targetSlotId: slots[0].id,
+            modality: 'SIS',
+            confirmed: true,
+          },
+          randomUUID(),
+        )
+        .expect(201)
+    ).body;
+    await other.get('/appointments?cursor=' + a.appointmentId).expect(404);
+    const root = '/appointments/' + a.appointmentId;
+    const attempt = (targetSlotId: string, key: string) =>
+      patient.send(
+        'post',
+        root + '/reschedule',
+        {
+          targetSlotId,
+          expectedVersion: 1,
+          confirmed: true,
+          reasonCode: 'PATIENT_REQUEST',
+        },
+        key,
+      );
+    const keys = [randomUUID(), randomUUID()];
+    const [left, right] = await Promise.all([
+      attempt(slots[1].id, keys[0]!),
+      attempt(slots[2].id, keys[1]!),
+    ]);
+    expect([left.status, right.status].sort()).toEqual([200, 409]);
+    const winner = left.status === 200 ? left : right;
+    const key = left.status === 200 ? keys[0]! : keys[1]!;
+    const occupied = await f.db.prisma.appointmentOccupancy.findUniqueOrThrow({
+      where: { appointmentId: a.appointmentId },
+    });
+    expect(occupied.assignmentId).toBe(winner.body.assignmentId);
+    expect((await attempt(occupied.slotId, key).expect(200)).body).toEqual(winner.body);
+    const exactly = occupied.startsAt.getTime();
+    for (const at of [exactly, exactly + 1]) {
+      const now = new Date(at);
+      clock.set(now.toISOString());
+      await f.db.prisma.session.updateMany({
+        where: { accountId: patient.account.id },
+        data: { idleExpiresAt: new Date(at + 60_000) },
+      });
+      await patient.refreshCsrf();
+      const abort = await patient
+        .send('post', root + '/cancel', { expectedVersion: 2, confirmed: true }, randomUUID())
+        .expect(409);
+      expect(abort.body.code).toBe('APPOINTMENT_ALREADY_STARTED');
+    }
+    expect(await f.db.prisma.appointmentOccupancy.count()).toBe(1);
+  } finally {
+    await f.dispose();
+  }
+}, 35_000);

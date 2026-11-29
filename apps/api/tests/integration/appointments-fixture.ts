@@ -20,6 +20,7 @@ export function createAppointmentsTestDatabase() {
 
 export async function publishedAppointmentFixture(
   f: Awaited<ReturnType<typeof createAppointmentsTestDatabase>>,
+  capacity = 2,
 ) {
   const clock = schedulingClock('2026-12-01T12:00:00Z');
   f.deploy();
@@ -94,7 +95,7 @@ export async function publishedAppointmentFixture(
         roomId: room.id,
         startLocal: '08:00',
         endLocal: '09:00',
-        capacity: 2,
+        capacity,
       })
       .expect(201)
   ).body;

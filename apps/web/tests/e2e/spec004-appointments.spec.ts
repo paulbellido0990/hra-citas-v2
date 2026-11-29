@@ -197,3 +197,63 @@ test('SPEC-004 resolves an impact through holder consent and the scoped Admissio
     await database.dispose();
   }
 });
+
+test('SPEC-004 confirms a booking delegated to the selected Admission employee', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const database = await createAppointmentsTestDatabase();
+  try {
+    const { app, patient, admission, path } = await publishedAppointmentFixture(database);
+    const { items } = (await patient.get(path).expect(200)).body;
+    const server = app.app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const staff = await browser.newContext();
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing TEST binding');
+      await bindAppointmentBrowser(page, patient.cookie, address.port);
+      await page.goto('/reservar?cupo=' + items[0].id);
+      await page.getByText('Solicitar reserva asistida', { exact: true }).click();
+      await page
+        .getByRole('textbox', { name: 'Referencia del empleado asignado' })
+        .fill(admission.account.id);
+      await page
+        .getByRole('checkbox', { name: 'Otorgo mi conformidad expresa para el trámite indicado' })
+        .check();
+      await page.getByRole('button', { name: 'Autorizar a Admisión' }).press('Enter');
+      await expect(page.getByText('Conformidad emitida.', { exact: true })).toBeVisible();
+      const reference = await page.locator('main code').innerText();
+
+      const work = await staff.newPage();
+      await bindAppointmentBrowser(work, admission.cookie, address.port);
+      await work.goto('/admin/citas');
+      await work.getByRole('textbox', { name: 'Referencia de la conformidad' }).fill(reference);
+      await work.getByRole('button', { name: 'Consultar trámite asignado' }).press('Enter');
+      await expect(work.getByText('Reserva asistida', { exact: true })).toBeVisible();
+      await work
+        .getByRole('checkbox', { name: 'Confirmo la operación del trámite mostrado' })
+        .check();
+      await work.getByRole('button', { name: 'Confirmar trámite' }).press('Enter');
+      await expect(work.getByText('Trámite confirmado.', { exact: true })).toBeVisible();
+
+      await page.goto('/mis-citas');
+      await page.getByRole('button', { name: 'Consultar mis citas' }).press('Enter');
+      await expect(page.getByText('Confirmada', { exact: true })).toBeVisible();
+      await expect(page.getByRole('link', { name: /Consultar ticket/ })).toBeVisible();
+      expect(await database.db.prisma.appointment.count({ where: { channel: 'ASSISTED' } })).toBe(
+        1,
+      );
+    } finally {
+      await staff.close();
+      await page.close();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+      await app.drainBackgroundWork();
+    }
+  } finally {
+    await database.dispose();
+  }
+});
