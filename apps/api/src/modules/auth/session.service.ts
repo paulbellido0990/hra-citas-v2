@@ -808,7 +808,8 @@ export class SessionService {
           action: AuditAction.SESSIONS_REVOKED,
           targetResource: 'session',
           targetId: input.accountId,
-          actorAccountId: input.actorAccountId ?? input.accountId,
+          actorAccountId:
+            input.actorAccountId === undefined ? input.accountId : input.actorAccountId,
           reasonCode: input.reason,
           ipAddress: normalizeIpAddress(input.ipAddress),
           correlationId,

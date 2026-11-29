@@ -1,4 +1,7 @@
 import { Link, Route, Routes } from 'react-router';
+import { MfaEnrollPage } from '../features/mfa/MfaEnrollPage';
+import { MfaVerifyPage } from '../features/mfa/MfaVerifyPage';
+import { MfaResetPanel } from '../features/admin-security/MfaResetPanel';
 import { LoginPage } from '../features/auth/LoginPage';
 import { AuthProvider } from './AuthContext';
 import { RegisterPage } from '../features/auth/RegisterPage';
@@ -128,6 +131,9 @@ export function App() {
         <Route element={<Layout />}>
           <Route index element={<ShellHomePage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/mfa/enroll" element={<MfaEnrollPage />} />
+          <Route path="/mfa/verify" element={<MfaVerifyPage />} />
+          <Route path="/admin/mfa-reset" element={<MfaResetPanel />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/verify-contact" element={<VerifyContactPage />} />
           <Route path="/accesibilidad" element={<AccessibilityInfoPage />} />

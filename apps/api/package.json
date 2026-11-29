@@ -8,6 +8,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
+    "bootstrap:admin": "tsx src/cli/bootstrap-admin.ts",
+    "reset:admin-mfa": "tsx src/cli/reset-admin-mfa.ts",
     "db:seed:synthetic": "tsx prisma/seeds/synthetic.seed.ts",
     "typecheck": "npm run db:generate && tsc --noEmit",
     "build": "npm run db:generate && tsc -p tsconfig.build.json",

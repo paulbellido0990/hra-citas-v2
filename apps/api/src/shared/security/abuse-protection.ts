@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import type { Pool } from 'pg';
 import { RateLimiterPostgres, RateLimiterRes } from 'rate-limiter-flexible';
 import type { AppEnv } from '../../config/env.js';
-import { AuditAction, AuditOutcome } from '../../generated/prisma/client.js';
+import { AuditAction, AuditOutcome, type Prisma } from '../../generated/prisma/client.js';
 import type { AuditRepository } from '../../modules/audit/audit.repository.js';
 import { resolveCorrelationId } from '../observability/correlation.js';
 
@@ -40,8 +40,13 @@ export interface AbuseBlockStatus {
 }
 
 export interface AbuseProtectionStore {
-  isBlocked(policy: AbusePolicyName, subjectKey: string): Promise<AbuseBlockStatus>;
-  consumeAttempt(input: AbuseCheckInput): Promise<AbuseCheckResult>;
+  isBlocked(
+    policy: AbusePolicyName,
+    subjectKey: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<AbuseBlockStatus>;
+  // For transactional calls, the caller records non-success evidence after the transaction ends.
+  consumeAttempt(input: AbuseCheckInput, tx?: Prisma.TransactionClient): Promise<AbuseCheckResult>;
   reset(policy: AbusePolicyName, subjectKey: string): Promise<void>;
 }
 
@@ -104,6 +109,45 @@ export function deriveOpaqueLimiterKey(
   return `${policy}:${digest}`;
 }
 
+function transactionQueryClient(tx: Prisma.TransactionClient) {
+  return {
+    async query({ text, values = [] }: { text: string; values?: (number | string | null)[] }) {
+      // RateLimiterPostgres supplies fixed SQL and separate parameters.
+      const rows = await tx.$queryRawUnsafe<{ points: number; expire: bigint | null }[]>(
+        text,
+        ...values,
+      );
+      // Match pg's millisecond value as consumed by RateLimiterPostgres arithmetic.
+      return {
+        rowCount: rows.length,
+        rows: rows.map((row) => ({
+          ...row,
+          expire: row.expire === null ? null : Number(row.expire),
+        })),
+      };
+    },
+  };
+}
+
+function createLimiter(
+  config: AbusePolicyConfig,
+  storeClient: Pool | ReturnType<typeof transactionQueryClient>,
+  clearExpiredByTimeout: boolean,
+): RateLimiterPostgres {
+  return new RateLimiterPostgres({
+    storeClient,
+    storeType: 'pool',
+    tableName: 'rate_limits',
+    tableCreated: true,
+    clearExpiredByTimeout,
+    keyPrefix: '',
+    // The threshold itself crosses the limit, starting blockDuration.
+    points: config.threshold - 1,
+    duration: config.windowMinutes * 60,
+    blockDuration: config.blockMinutes * 60,
+  });
+}
+
 export interface PostgresAbuseProtectionOptions {
   pool: Pool;
   auditRepository: AuditRepository;
@@ -128,27 +172,25 @@ export class PostgresAbuseProtectionStore implements AbuseProtectionStore {
       if (config.threshold < 2) {
         throw new Error(`El umbral antiabuso de ${name} debe ser >= 2.`);
       }
-      // En rate-limiter-flexible, points = threshold - 1 garantiza de forma atómica
-      // que el intento que ALCANZA el umbral (intento #threshold) activa blockDuration
-      // y es bloqueado de inmediato conforme a SPEC-001 (FR-006, SC-007).
-      const limiter = new RateLimiterPostgres({
-        storeClient: options.pool,
-        tableName: 'rate_limits',
-        tableCreated: true,
-        keyPrefix: '',
-        points: config.threshold - 1,
-        duration: config.windowMinutes * 60,
-        blockDuration: config.blockMinutes * 60,
-      });
-      return [name, limiter] as const;
+      return [name, createLimiter(config, options.pool, true)] as const;
     });
 
     this.limiters = Object.fromEntries(entries) as Record<AbusePolicyName, RateLimiterPostgres>;
   }
 
-  async isBlocked(policy: AbusePolicyName, subjectKey: string): Promise<AbuseBlockStatus> {
+  private limiterFor(policy: AbusePolicyName, tx?: Prisma.TransactionClient): RateLimiterPostgres {
+    return tx
+      ? createLimiter(this.policies[policy], transactionQueryClient(tx), false)
+      : this.limiters[policy];
+  }
+
+  async isBlocked(
+    policy: AbusePolicyName,
+    subjectKey: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<AbuseBlockStatus> {
     const config = this.policies[policy];
-    const limiter = this.limiters[policy];
+    const limiter = this.limiterFor(policy, tx);
     const opaqueKey = deriveOpaqueLimiterKey(policy, subjectKey, this.hmacSecret);
     const current = await limiter.get(opaqueKey);
 
@@ -162,9 +204,12 @@ export class PostgresAbuseProtectionStore implements AbuseProtectionStore {
     return { blocked: false };
   }
 
-  async consumeAttempt(input: AbuseCheckInput): Promise<AbuseCheckResult> {
+  async consumeAttempt(
+    input: AbuseCheckInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<AbuseCheckResult> {
     const config = this.policies[input.policy];
-    const limiter = this.limiters[input.policy];
+    const limiter = this.limiterFor(input.policy, tx);
     const opaqueKey = deriveOpaqueLimiterKey(input.policy, input.subjectKey, this.hmacSecret);
 
     try {
@@ -179,22 +224,23 @@ export class PostgresAbuseProtectionStore implements AbuseProtectionStore {
         const retryAfterSeconds = Math.max(1, Math.ceil(rejected.msBeforeNext / 1000));
         const attempts = Math.min(1000, Math.max(config.threshold, rejected.consumedPoints));
 
-        await this.auditRepository.recordNonSuccessIndependent({
-          action: AuditAction.ABUSE_LIMIT_TRIGGERED,
-          targetResource: config.targetResource,
-          outcome: AuditOutcome.BLOCKED,
-          reasonCode: 'ABUSE_THRESHOLD_REACHED',
-          actorAccountId: input.actorAccountId ?? null,
-          ipAddress: input.ipAddress ?? null,
-          correlationId: resolveCorrelationId(input.correlationId),
-          metadata: {
-            scope: config.auditScope,
-            attempt: attempts,
-            threshold: config.threshold,
-            windowMinutes: config.windowMinutes,
-            blockMinutes: config.blockMinutes,
-          },
-        });
+        if (!tx)
+          await this.auditRepository.recordNonSuccessIndependent({
+            action: AuditAction.ABUSE_LIMIT_TRIGGERED,
+            targetResource: config.targetResource,
+            outcome: AuditOutcome.BLOCKED,
+            reasonCode: 'ABUSE_THRESHOLD_REACHED',
+            actorAccountId: input.actorAccountId ?? null,
+            ipAddress: input.ipAddress ?? null,
+            correlationId: resolveCorrelationId(input.correlationId),
+            metadata: {
+              scope: config.auditScope,
+              attempt: attempts,
+              threshold: config.threshold,
+              windowMinutes: config.windowMinutes,
+              blockMinutes: config.blockMinutes,
+            },
+          });
 
         return {
           allowed: false,
