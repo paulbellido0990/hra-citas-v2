@@ -24,13 +24,17 @@ import {
   type AccessActor,
 } from '../access-control/transactional-authz.js';
 import {
+  adminRoomsQuerySchema,
   adminSpecialtiesQuerySchema,
   catalogUuidSchema,
+  createConsultationRoomSchema,
   createSpecialtySchema,
   parseCatalogInput,
+  updateConsultationRoomSchema,
   updateEstablishmentSchema,
   updateSpecialtySchema,
 } from './catalog-validation.js';
+import type { ConsultationRoomService } from './consultation-room.service.js';
 import type { EstablishmentService } from './establishment.service.js';
 import type { SpecialtyService } from './specialty.service.js';
 
@@ -38,11 +42,13 @@ export interface CatalogsRouterDependencies {
   authzDeps: AuthzMiddlewareDependencies;
   establishmentService: EstablishmentService;
   specialtyService: SpecialtyService;
+  consultationRoomService: ConsultationRoomService;
   clock: () => Date;
 }
 
 export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
-  const { authzDeps, establishmentService, specialtyService, clock } = deps;
+  const { authzDeps, establishmentService, specialtyService, consultationRoomService, clock } =
+    deps;
   const router = Router();
 
   function adminMutation(options: {
@@ -299,6 +305,105 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
       CATALOG_MANAGE.resource,
       'SPECIALTY_PHYSICAL_DELETE_FORBIDDEN',
       'Las especialidades solo admiten desactivación lógica.',
+    ),
+  );
+
+  router.get(
+    '/admin/consultation-rooms',
+    requireSession(authzDeps),
+    requirePermission(authzDeps, CATALOG_MANAGE.resource, CATALOG_MANAGE.action),
+    requireMfa(authzDeps),
+    async (req, res) => {
+      const actor: AccessActor = {
+        session: (req as AuthenticatedRequest).authSession!,
+        ipAddress: req.ip,
+      };
+      try {
+        const query = parseCatalogInput(adminRoomsQuerySchema, req.query);
+        const page = await consultationRoomService.listAdmin(actor, query);
+        res.set('Cache-Control', 'no-store').status(200).json(page);
+      } catch (error) {
+        await rethrowWithAccessAudit(
+          authzDeps.auditRepository,
+          actor,
+          CATALOG_MANAGE.resource,
+          error,
+        );
+      }
+    },
+  );
+
+  router.post(
+    '/admin/consultation-rooms',
+    ...adminMutation({
+      operation: 'createConsultationRoom',
+      permission: CATALOG_MANAGE,
+      auditAction: 'CONSULTATION_ROOM_CREATED',
+      status: 201,
+      execute: async (tx, actor, req) => {
+        const input = parseCatalogInput(createConsultationRoomSchema, req.body);
+        const created = await consultationRoomService.create(tx, actor, input);
+        return created as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.patch(
+    '/admin/consultation-rooms/:roomId',
+    ...adminMutation({
+      operation: 'updateConsultationRoom',
+      permission: CATALOG_MANAGE,
+      auditAction: 'CONSULTATION_ROOM_UPDATED',
+      status: 200,
+      getTargetId: (req) => parseCatalogInput(catalogUuidSchema, req.params.roomId),
+      execute: async (tx, actor, req) => {
+        const roomId = parseCatalogInput(catalogUuidSchema, req.params.roomId);
+        const input = parseCatalogInput(updateConsultationRoomSchema, req.body);
+        const updated = await consultationRoomService.update(tx, actor, roomId, input);
+        return updated as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.post(
+    '/admin/consultation-rooms/:roomId/deactivate',
+    ...adminMutation({
+      operation: 'deactivateConsultationRoom',
+      permission: CATALOG_MANAGE,
+      auditAction: 'CONSULTATION_ROOM_DEACTIVATED',
+      status: 200,
+      getTargetId: (req) => parseCatalogInput(catalogUuidSchema, req.params.roomId),
+      execute: async (tx, actor, req) => {
+        const roomId = parseCatalogInput(catalogUuidSchema, req.params.roomId);
+        const updated = await consultationRoomService.deactivate(tx, actor, roomId);
+        return updated as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.post(
+    '/admin/consultation-rooms/:roomId/reactivate',
+    ...adminMutation({
+      operation: 'reactivateConsultationRoom',
+      permission: CATALOG_MANAGE,
+      auditAction: 'CONSULTATION_ROOM_REACTIVATED',
+      status: 200,
+      getTargetId: (req) => parseCatalogInput(catalogUuidSchema, req.params.roomId),
+      execute: async (tx, actor, req) => {
+        const roomId = parseCatalogInput(catalogUuidSchema, req.params.roomId);
+        const updated = await consultationRoomService.reactivate(tx, actor, roomId);
+        return updated as unknown as Prisma.InputJsonObject;
+      },
+    }),
+  );
+
+  router.delete(
+    '/admin/consultation-rooms/:roomId',
+    requireSession(authzDeps, { touchActivity: false }),
+    denyProhibitedMutation(
+      CATALOG_MANAGE.resource,
+      'CONSULTATION_ROOM_PHYSICAL_DELETE_FORBIDDEN',
+      'Los consultorios solo admiten desactivación lógica.',
     ),
   );
 

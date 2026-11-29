@@ -4,7 +4,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { Client } from 'pg';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { seedSyntheticData } from '../../prisma/seeds/synthetic.seed.js';
 import { createApp, type AppServices } from '../../src/app.js';
 import { parseEnv } from '../../src/config/env.js';
@@ -447,4 +447,507 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
     });
     expect(new Set(specAudits.map((a) => a.action)).size).toBe(4);
   });
+
+  it('US3: manages consultation rooms with normalized uniqueness, active-specialty integrity, anti-DELETE, audit, and deterministic PostgreSQL lock-barrier concurrency races', async () => {
+    const admin1 = await createActorSession({
+      prefix: 'us3-adm1',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+    const admin2 = await createActorSession({
+      prefix: 'us3-adm2',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+
+    const assertZeroOrphanActiveRooms = async () => {
+      const { rows } = await db.pool.query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count
+         FROM consultation_rooms r
+         JOIN specialties s ON s.id = r.specialty_id
+         WHERE r.is_active = true AND s.is_active = false`,
+      );
+      expect(rows[0]?.count).toBe(0);
+    };
+
+    // Create two synthetic specialties for US3 testing
+    const specARes = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({ code: 'DERM-SYN', name: 'Dermatología Sintética' });
+    expect(specARes.status).toBe(201);
+    const specAId = specARes.body.id as string;
+
+    const specBRes = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({ code: 'OFT-SYN', name: 'Oftalmología Sintética' });
+    expect(specBRes.status).toBe(201);
+    const specBId = specBRes.body.id as string;
+
+    // 1. Create consultation room under active specialty A -> 201
+    const createRoomRes = await request(app)
+      .post('/api/v1/admin/consultation-rooms')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({
+        specialtyId: specAId,
+        code: '  cons-301  ',
+        name: 'Consultorio 301 Dermatología',
+        internalLocation: 'Pabellón Sintético C, Piso 3',
+      });
+    expect(createRoomRes.status).toBe(201);
+    expect(createRoomRes.headers['cache-control']).toBe('no-store');
+    expect(createRoomRes.body.code).toBe('CONS-301');
+    expect(createRoomRes.body.specialtyId).toBe(specAId);
+    expect(createRoomRes.body.specialtyCode).toBe('DERM-SYN');
+    expect(createRoomRes.body.specialtyName).toBe('Dermatología Sintética');
+    expect(createRoomRes.body.isActive).toBe(true);
+    const roomId = createRoomRes.body.id as string;
+
+    // 2. Normalized uniqueness (case/accent/space) on code and name -> 409
+    const dupCodeRes = await request(app)
+      .post('/api/v1/admin/consultation-rooms')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({
+        specialtyId: specAId,
+        code: 'cons-301',
+        name: 'Consultorio 301 Alterno',
+        internalLocation: 'Pabellón Sintético C, Piso 3',
+      });
+    expect(dupCodeRes.status).toBe(409);
+    expect(dupCodeRes.body.code).toBe('DUPLICATE_CATALOG_CODE');
+
+    const dupNameRes = await request(app)
+      .post('/api/v1/admin/consultation-rooms')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({
+        specialtyId: specAId,
+        code: 'CONS-302',
+        name: '  consultorio   301  dermatología  ',
+        internalLocation: 'Pabellón Sintético C, Piso 3',
+      });
+    expect(dupNameRes.status).toBe(409);
+    expect(dupNameRes.body.code).toBe('DUPLICATE_CATALOG_NAME');
+
+    // Concurrent create with same code -> exactly one 201 and one 409
+    const [concRoom1, concRoom2] = await Promise.all([
+      request(app)
+        .post('/api/v1/admin/consultation-rooms')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin1.cookieHeader)
+        .set('X-CSRF-Token', admin1.csrfToken)
+        .send({
+          specialtyId: specAId,
+          code: 'CONS-CONC-303',
+          name: 'Consultorio Concurrente 303',
+          internalLocation: 'Pabellón Sintético C, Piso 3',
+        }),
+      request(app)
+        .post('/api/v1/admin/consultation-rooms')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin2.cookieHeader)
+        .set('X-CSRF-Token', admin2.csrfToken)
+        .send({
+          specialtyId: specAId,
+          code: 'cons-conc-303',
+          name: 'Consultorio Concurrente 303 Alt',
+          internalLocation: 'Pabellón Sintético C, Piso 3',
+        }),
+    ]);
+    expect([concRoom1.status, concRoom2.status].sort()).toEqual([201, 409]);
+
+    // Nonexistent specialty -> 404
+    const missingSpecRes = await request(app)
+      .post('/api/v1/admin/consultation-rooms')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({
+        specialtyId: randomUUID(),
+        code: 'CONS-MISS-404',
+        name: 'Consultorio Sin Especialidad',
+        internalLocation: 'Pabellón Sintético C',
+      });
+    expect(missingSpecRes.status).toBe(404);
+
+    // 3. Reassign room to specialty B & update location -> 200
+    const patchRoomRes = await request(app)
+      .patch(`/api/v1/admin/consultation-rooms/${roomId}`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({
+        specialtyId: specBId,
+        internalLocation: 'Pabellón Sintético D, Piso 2',
+      });
+    expect(patchRoomRes.status).toBe(200);
+    expect(patchRoomRes.body.specialtyId).toBe(specBId);
+    expect(patchRoomRes.body.specialtyCode).toBe('OFT-SYN');
+    expect(patchRoomRes.body.internalLocation).toBe('Pabellón Sintético D, Piso 2');
+
+    // 4. Admin list filtering + cursor pagination + invalid cursor 400
+    const adminRoomsPage1 = await request(app)
+      .get('/api/v1/admin/consultation-rooms?status=ALL&limit=2')
+      .set('Cookie', admin1.cookieHeader);
+    expect(adminRoomsPage1.status).toBe(200);
+    expect(adminRoomsPage1.body.items).toHaveLength(2);
+    expect(adminRoomsPage1.body.nextCursor).toBeTruthy();
+
+    const adminRoomsPage2 = await request(app)
+      .get(
+        `/api/v1/admin/consultation-rooms?status=ALL&limit=2&cursor=${adminRoomsPage1.body.nextCursor}`,
+      )
+      .set('Cookie', admin1.cookieHeader);
+    expect(adminRoomsPage2.status).toBe(200);
+    expect(adminRoomsPage2.body.items.length).toBeGreaterThanOrEqual(1);
+    expect(adminRoomsPage2.body.items[0].id).not.toBe(adminRoomsPage1.body.items[0].id);
+
+    const badRoomCursor = await request(app)
+      .get(`/api/v1/admin/consultation-rooms?cursor=${randomUUID()}`)
+      .set('Cookie', admin1.cookieHeader);
+    expect(badRoomCursor.status).toBe(400);
+    expect(badRoomCursor.body.code).toBe('INVALID_CURSOR');
+
+    // 5. Deactivate room, then deactivate specialty B -> both succeed
+    const deactRoomRes = await request(app)
+      .post(`/api/v1/admin/consultation-rooms/${roomId}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken);
+    expect(deactRoomRes.status).toBe(200);
+    expect(deactRoomRes.body.isActive).toBe(false);
+    expect(deactRoomRes.body.deactivatedAt).not.toBeNull();
+
+    // Uniqueness still holds against deactivated room
+    const dupInactiveRoom = await request(app)
+      .post('/api/v1/admin/consultation-rooms')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({
+        specialtyId: specBId,
+        code: 'CONS-301',
+        name: 'Consultorio 301 Nuevo',
+        internalLocation: 'Pabellón Sintético D',
+      });
+    expect(dupInactiveRoom.status).toBe(409);
+
+    // Deactivate specialty B (now 0 active rooms) -> 200
+    const deactSpecB = await request(app)
+      .post(`/api/v1/admin/specialties/${specBId}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken);
+    expect(deactSpecB.status).toBe(200);
+
+    // Create room under inactive specialty B -> 409 SPECIALTY_INACTIVE
+    const createUnderInactive = await request(app)
+      .post('/api/v1/admin/consultation-rooms')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({
+        specialtyId: specBId,
+        code: 'CONS-INACT-1',
+        name: 'Consultorio Sobre Inactiva',
+        internalLocation: 'Pabellón Sintético D',
+      });
+    expect(createUnderInactive.status).toBe(409);
+    expect(createUnderInactive.body.code).toBe('SPECIALTY_INACTIVE');
+
+    // Reactivate room while specialty B is inactive -> 409 SPECIALTY_INACTIVE
+    const reactivateBlocked = await request(app)
+      .post(`/api/v1/admin/consultation-rooms/${roomId}/reactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken);
+    expect(reactivateBlocked.status).toBe(409);
+    expect(reactivateBlocked.body.code).toBe('SPECIALTY_INACTIVE');
+
+    // Reactivate specialty B, then reactivate room -> 200
+    await request(app)
+      .post(`/api/v1/admin/specialties/${specBId}/reactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .expect(200);
+
+    const reactRoomRes = await request(app)
+      .post(`/api/v1/admin/consultation-rooms/${roomId}/reactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken);
+    expect(reactRoomRes.status).toBe(200);
+    expect(reactRoomRes.body.isActive).toBe(true);
+    expect(reactRoomRes.body.deactivatedAt).toBeNull();
+
+    // Physical DELETE via HTTP and SQL blocked
+    const delRoomHttp = await request(app)
+      .delete(`/api/v1/admin/consultation-rooms/${roomId}`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken);
+    expect(delRoomHttp.status).toBe(403);
+
+    await expect(
+      db.pool.query('DELETE FROM consultation_rooms WHERE id = $1::uuid', [roomId]),
+    ).rejects.toThrow(/consultation_rooms uses logical deactivation only/);
+
+    // Verify all 4 CONSULTATION_ROOM_* audit actions recorded
+    const roomAudits = await db.prisma.securityAuditLog.findMany({
+      where: {
+        targetId: roomId,
+        action: {
+          in: [
+            AuditAction.CONSULTATION_ROOM_CREATED,
+            AuditAction.CONSULTATION_ROOM_UPDATED,
+            AuditAction.CONSULTATION_ROOM_DEACTIVATED,
+            AuditAction.CONSULTATION_ROOM_REACTIVATED,
+          ],
+        },
+        outcome: AuditOutcome.SUCCESS,
+      },
+    });
+    expect(new Set(roomAudits.map((a) => a.action)).size).toBe(4);
+
+    // 6. Deterministic PostgreSQL lock-barrier concurrency races (pg_stat_activity)
+    // Create a fresh specialty S_RACE with zero rooms
+    const raceSpec1Res = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({ code: 'RACE-S1', name: 'Especialidad Carrera Uno' })
+      .expect(201);
+    const raceSpec1Id = raceSpec1Res.body.id as string;
+
+    const raceSpec2Res = await request(app)
+      .post('/api/v1/admin/specialties')
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .send({ code: 'RACE-S2', name: 'Especialidad Carrera Dos' })
+      .expect(201);
+    const raceSpec2Id = raceSpec2Res.body.id as string;
+
+    // Helper: hold FOR UPDATE on specialty row, launch two competing requests, wait for both
+    // to block on PostgreSQL Lock on `specialties`, then release the barrier.
+    async function runSpecialtyLockBarrierRace(
+      lockSpecialtyId: string,
+      reqA: () => PromiseLike<request.Response>,
+      reqB: () => PromiseLike<request.Response>,
+    ): Promise<[request.Response, request.Response]> {
+      const locker = await db.pool.connect();
+      let promiseA: Promise<request.Response> | undefined;
+      let promiseB: Promise<request.Response> | undefined;
+      try {
+        await locker.query('BEGIN');
+        await locker.query('SELECT id FROM specialties WHERE id = $1::uuid FOR UPDATE', [
+          lockSpecialtyId,
+        ]);
+        // Supertest Test objects are lazy thenables; attach .then() immediately to dispatch HTTP requests.
+        promiseA = Promise.resolve(reqA());
+        promiseB = Promise.resolve(reqB());
+
+        await vi.waitFor(
+          async () => {
+            const { rows } = await db.pool.query<{ waiting: number }>(
+              `SELECT COUNT(*)::int AS waiting
+               FROM pg_stat_activity
+               WHERE datname = current_database()
+                 AND wait_event_type = 'Lock'
+                 AND query LIKE '%FROM specialties%'`,
+            );
+            expect(rows[0]?.waiting).toBeGreaterThanOrEqual(2);
+          },
+          { timeout: 5000 },
+        );
+
+        await locker.query('ROLLBACK');
+        const [resA, resB] = await Promise.all([promiseA, promiseB]);
+        return [resA, resB];
+      } finally {
+        try {
+          await locker.query('ROLLBACK');
+        } finally {
+          locker.release();
+          if (promiseA || promiseB) {
+            await Promise.allSettled([promiseA, promiseB].filter(Boolean));
+          }
+        }
+      }
+    }
+
+    // Race 1: deactivateSpecialty(S1) vs createConsultationRoom(S1)
+    const [race1Deact, race1Create] = await runSpecialtyLockBarrierRace(
+      raceSpec1Id,
+      () =>
+        request(app)
+          .post(`/api/v1/admin/specialties/${raceSpec1Id}/deactivate`)
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', admin1.cookieHeader)
+          .set('X-CSRF-Token', admin1.csrfToken),
+      () =>
+        request(app)
+          .post('/api/v1/admin/consultation-rooms')
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', admin2.cookieHeader)
+          .set('X-CSRF-Token', admin2.csrfToken)
+          .send({
+            specialtyId: raceSpec1Id,
+            code: 'CONS-RACE-1',
+            name: 'Consultorio Carrera Uno',
+            internalLocation: 'Pabellón Carrera 1',
+          }),
+    );
+    expect(
+      (race1Deact.status === 200 &&
+        race1Create.status === 409 &&
+        race1Create.body.code === 'SPECIALTY_INACTIVE') ||
+        (race1Create.status === 201 &&
+          race1Deact.status === 409 &&
+          race1Deact.body.code === 'SPECIALTY_HAS_ACTIVE_ROOMS'),
+    ).toBe(true);
+    await assertZeroOrphanActiveRooms();
+
+    // Ensure raceSpec1 is active and has one inactive room for Race 2
+    if (race1Deact.status === 200) {
+      await request(app)
+        .post(`/api/v1/admin/specialties/${raceSpec1Id}/reactivate`)
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin1.cookieHeader)
+        .set('X-CSRF-Token', admin1.csrfToken)
+        .expect(200);
+    }
+    const raceRoomId =
+      race1Create.status === 201
+        ? (race1Create.body.id as string)
+        : (
+            await request(app)
+              .post('/api/v1/admin/consultation-rooms')
+              .set('Origin', ALLOWED_WEB_ORIGIN)
+              .set('Cookie', admin1.cookieHeader)
+              .set('X-CSRF-Token', admin1.csrfToken)
+              .send({
+                specialtyId: raceSpec1Id,
+                code: 'CONS-RACE-1B',
+                name: 'Consultorio Carrera Uno B',
+                internalLocation: 'Pabellón Carrera 1',
+              })
+              .expect(201)
+          ).body.id;
+
+    await request(app)
+      .post(`/api/v1/admin/consultation-rooms/${raceRoomId}/deactivate`)
+      .set('Origin', ALLOWED_WEB_ORIGIN)
+      .set('Cookie', admin1.cookieHeader)
+      .set('X-CSRF-Token', admin1.csrfToken)
+      .expect(200);
+
+    // Race 2: deactivateSpecialty(S1) vs reactivateConsultationRoom(raceRoomId)
+    const [race2Deact, race2React] = await runSpecialtyLockBarrierRace(
+      raceSpec1Id,
+      () =>
+        request(app)
+          .post(`/api/v1/admin/specialties/${raceSpec1Id}/deactivate`)
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', admin1.cookieHeader)
+          .set('X-CSRF-Token', admin1.csrfToken),
+      () =>
+        request(app)
+          .post(`/api/v1/admin/consultation-rooms/${raceRoomId}/reactivate`)
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', admin2.cookieHeader)
+          .set('X-CSRF-Token', admin2.csrfToken),
+    );
+    expect(
+      (race2Deact.status === 200 &&
+        race2React.status === 409 &&
+        race2React.body.code === 'SPECIALTY_INACTIVE') ||
+        (race2React.status === 200 &&
+          race2Deact.status === 409 &&
+          race2Deact.body.code === 'SPECIALTY_HAS_ACTIVE_ROOMS'),
+    ).toBe(true);
+    await assertZeroOrphanActiveRooms();
+
+    // Prepare active room under active S1, and active S2 with 0 rooms, for Race 3
+    if (race2Deact.status === 200) {
+      await request(app)
+        .post(`/api/v1/admin/specialties/${raceSpec1Id}/reactivate`)
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin1.cookieHeader)
+        .set('X-CSRF-Token', admin1.csrfToken)
+        .expect(200);
+      await request(app)
+        .post(`/api/v1/admin/consultation-rooms/${raceRoomId}/reactivate`)
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin1.cookieHeader)
+        .set('X-CSRF-Token', admin1.csrfToken)
+        .expect(200);
+    }
+
+    // Race 3: deactivateSpecialty(S2) vs updateConsultationRoom(raceRoomId -> S2)
+    const [race3Deact, race3Move] = await runSpecialtyLockBarrierRace(
+      raceSpec2Id,
+      () =>
+        request(app)
+          .post(`/api/v1/admin/specialties/${raceSpec2Id}/deactivate`)
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', admin1.cookieHeader)
+          .set('X-CSRF-Token', admin1.csrfToken),
+      () =>
+        request(app)
+          .patch(`/api/v1/admin/consultation-rooms/${raceRoomId}`)
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', admin2.cookieHeader)
+          .set('X-CSRF-Token', admin2.csrfToken)
+          .send({ specialtyId: raceSpec2Id }),
+    );
+    expect(
+      (race3Deact.status === 200 &&
+        race3Move.status === 409 &&
+        race3Move.body.code === 'SPECIALTY_INACTIVE') ||
+        (race3Move.status === 200 &&
+          race3Deact.status === 409 &&
+          race3Deact.body.code === 'SPECIALTY_HAS_ACTIVE_ROOMS'),
+    ).toBe(true);
+    await assertZeroOrphanActiveRooms();
+
+    // Race 4: Concurrent opposite-direction reassignments of raceRoomId (zero deadlocks via sorted UUID locks)
+    if (race3Deact.status === 200) {
+      await request(app)
+        .post(`/api/v1/admin/specialties/${raceSpec2Id}/reactivate`)
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin1.cookieHeader)
+        .set('X-CSRF-Token', admin1.csrfToken)
+        .expect(200);
+    }
+    const [move1, move2] = await Promise.all([
+      request(app)
+        .patch(`/api/v1/admin/consultation-rooms/${raceRoomId}`)
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin1.cookieHeader)
+        .set('X-CSRF-Token', admin1.csrfToken)
+        .send({ specialtyId: raceSpec1Id }),
+      request(app)
+        .patch(`/api/v1/admin/consultation-rooms/${raceRoomId}`)
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', admin2.cookieHeader)
+        .set('X-CSRF-Token', admin2.csrfToken)
+        .send({ specialtyId: raceSpec2Id }),
+    ]);
+    expect(move1.status).toBe(200);
+    expect(move2.status).toBe(200);
+    await assertZeroOrphanActiveRooms();
+  }, 20_000);
 });
