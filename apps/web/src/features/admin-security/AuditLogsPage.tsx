@@ -29,6 +29,18 @@ const actions = [
   'HOSPITAL_RECORD_LINKED',
   'AUDIT_LOG_QUERIED',
   'BOOTSTRAP_ADMIN_CREATED',
+  'PHYSICIAN_CREATED',
+  'PHYSICIAN_UPDATED',
+  'PHYSICIAN_AVAILABILITY_UPDATED',
+  'SCHEDULING_POLICY_UPDATED',
+  'SCHEDULE_PREPARED',
+  'SCHEDULE_EDITED',
+  'SCHEDULE_CAPACITY_UPDATED',
+  'SCHEDULE_PUBLISHED',
+  'SCHEDULE_WITHDRAWN',
+  'SCHEDULE_RESUMED',
+  'SCHEDULE_EXCEPTION_CREATED',
+  'SCHEDULE_EXCEPTION_ENDED',
   'ESTABLISHMENT_UPDATED',
   'SPECIALTY_CREATED',
   'SPECIALTY_UPDATED',
@@ -196,6 +208,15 @@ function AuditSearch() {
                 className="min-w-0 rounded-lg border border-slate-300 bg-white p-4"
               >
                 <h3 className="font-semibold break-all">{entry.action}</h3>
+                {entry.outcome === 'SUCCESS' &&
+                  /^(SCHEDULE_|SCHEDULING_POLICY_|PHYSICIAN_)/.test(entry.action) && (
+                    <Link
+                      className="inline-flex min-h-11 items-center text-sky-900 underline"
+                      to={'/admin/programacion/auditoria/' + entry.id}
+                    >
+                      Ver evidencia de programación
+                    </Link>
+                  )}
                 <dl className="mt-2 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                   <div>
                     <dt>Fecha y hora local</dt>

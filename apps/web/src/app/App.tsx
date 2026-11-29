@@ -14,6 +14,12 @@ import { AuthProvider } from './AuthContext';
 import { RegisterPage } from '../features/auth/RegisterPage';
 import { VerifyContactPage } from '../features/auth/VerifyContactPage';
 import { Layout } from './Layout';
+import { AvailabilityPage } from '../features/medical-schedules/AvailabilityPage';
+import {
+  SchedulingAdminPage,
+  SchedulingPolicyPage,
+  SchedulingAuditPage,
+} from '../features/medical-schedules/SchedulingAdminPage';
 
 function ShellHomePage() {
   return (
@@ -144,6 +150,10 @@ export function App() {
           <Route path="/admin/account-access" element={<AccountAccessPage />} />
           <Route path="/admin/catalogos" element={<AdminCatalogsPage />} />
           <Route path="/catalogos" element={<ActiveCatalogsPage />} />
+          <Route path="/disponibilidad" element={<AvailabilityPage />} />
+          <Route path="/admin/programacion" element={<SchedulingAdminPage />} />
+          <Route path="/admin/programacion/politica" element={<SchedulingPolicyPage />} />
+          <Route path="/admin/programacion/auditoria/:eventId" element={<SchedulingAuditPage />} />
           <Route path="/my-hospital-record" element={<MyHospitalRecordPage />} />
           <Route path="/mfa/enroll" element={<MfaEnrollPage />} />
           <Route path="/mfa/verify" element={<MfaVerifyPage />} />

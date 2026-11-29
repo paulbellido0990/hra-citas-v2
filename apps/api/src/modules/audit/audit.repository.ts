@@ -26,6 +26,7 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
       'rbac',
       'audit',
       'catalog',
+      'scheduling',
     ])
     .optional(),
   attempt: z.number().int().min(1).max(1000).optional(),
@@ -58,8 +59,19 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
     .max(10)
     .optional(),
   resultCount: z.number().int().min(0).max(1000).optional(),
+  capacityBefore: z.number().int().nonnegative().optional(),
+  capacityAfter: z.number().int().nonnegative().optional(),
+  policyBeforeId: z.uuid().optional(),
+  policyAfterId: z.uuid().optional(),
   idempotencyReplayed: z.boolean().optional(),
 });
+
+const schedulingOnlyMetadata = new Set([
+  'capacityBefore',
+  'capacityAfter',
+  'policyBeforeId',
+  'policyAfterId',
+]);
 
 export type AllowedAuditMetadata = z.infer<typeof ALLOWED_AUDIT_METADATA_SCHEMA>;
 
@@ -99,6 +111,7 @@ export function sanitizeAuditMetadata(metadata?: Record<string, unknown>): Prism
   // (texto libre, datos personales, credenciales, tokens, secretos u objetos arbitrarios).
   const candidate: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(metadata)) {
+    if (schedulingOnlyMetadata.has(key) && metadata.scope !== 'scheduling') continue;
     if (ALLOWED_AUDIT_METADATA_KEYS.has(key) && value !== undefined) {
       candidate[key] = value;
     }
