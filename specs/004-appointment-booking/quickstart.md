@@ -76,15 +76,48 @@ SPEC-003 A–F, pruebas físicas y k6. Comparar códigos, cabeceras, cuerpos,
 estados y regresión de 18 + 14 + 17 operaciones existentes. Registrar ambiente,
 browser y lector con sus versiones, dimensiones, hallazgos y remedios. La
 revisión humana es una condición de SC-007 y queda pendiente hasta realizarla.
-Todas las pruebas de esta guía están previstas.
+Los escenarios describen las comprobaciones requeridas; los resultados de este corte se registran abajo.
 
-Comandos previstos una vez implementado el arnés. El archivo de escenario solo
-acepta el perfil TEST acreditado y se ejecuta dentro de la red aislada.
+El oráculo inicia el API y una base TEST efímera, genera los participantes sintéticos y cierra sus recursos al terminar. Definir `HRA_K6_BINARY` con la ruta al ejecutable oficial de k6.
 
 ```powershell
 npm run test --workspace apps/api
 npm run test:e2e
 powershell -NoProfile -File scripts/dev/verify-spec001.ps1
-k6 run apps/api/tests/load/appointment-single-slot.k6.js
+node --import tsx apps/api/tests/integration/appointments-load-oracle.ts
 git diff --check
 ```
+
+
+## Evidencia automatizada de implementación
+
+Laboratorio del 29 de noviembre de 2026, hora de Lima. PostgreSQL local en
+5433 con bases efímeras `hra_test_appointments_*`, datos sintéticos y
+conexiones independientes. Las migraciones históricas 0001–0004 conservaron
+sus checksums. Se probaron despliegue limpio, actualización con datos
+existentes, doble semilla y las restricciones SQL de cupo, día, solapamiento
+e historial. Las regresiones comprobaron el recibo después de 25 horas,
+el rollback ante fallo de auditoría y el retiro del permiso durante un
+replay bloqueado en PostgreSQL.
+
+| Precisión | Evidencia automatizada |
+| --- | --- |
+| H01 | La atención se rechaza 1 ms antes del inicio y se admite al inicio. La ausencia se rechaza 1 ms antes del fin y se admite al fin. |
+| H02 | Causa activa, otro titular, permiso retirado, fallo de auditoría y límite de inicio. Dos solicitudes con claves distintas producen un solo cambio. El mismo resultado se puede recuperar con la clave original. Se conservan asignación, ocupación y ticket. |
+| H03 | Listado por agenda de ámbito explícito con MFA, proyección mínima y paginación. Se verifica la denegación de permisos sobre citas ajenas. |
+| H04 | Barrera SQL en el singleton HRA con ambas intercalaciones reserva/bloqueo. Revocación mientras el replay espera el lock de idempotencia. Verificación de rollback con auditoría independiente. |
+
+La campaña de k6 2.3.0 utilizó 100 cuentas sintéticas distintas y un solo
+cupo. Resultado HTTP: una confirmación, 99 conflictos `SLOT_UNAVAILABLE`,
+cero filtraciones de campos y cero errores inesperados. El oráculo SQL
+encontró exactamente una asignación, ocupación, ticket, recibo y evento de
+auditoría de éxito. Se observaron diez transacciones en la cadena de espera
+y 662 ms hasta liberar la barrera. El percentil 95 HTTP observado fue 4.92 s.
+La primera campaña falló los umbrales. La observación inicial contaba solo
+esperas directas y mantuvo el bloqueo artificial durante cinco segundos.
+La campaña aprobada observó la cadena completa de PostgreSQL.
+
+Playwright verificó el flujo propio de la oferta al ticket, interacción por
+teclado, axe-core y reflujo a 320 px. La evaluación manual de SC-007 y el
+escenario F continúan pendientes. Se mantiene el riesgo transitivo de Effect
+ya registrado en las especificaciones anteriores.

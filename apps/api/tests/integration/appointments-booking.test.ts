@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { schedulingOrigin } from './scheduling-http-fixture.js';
 import { expect, it } from 'vitest';
 import { expectAppointmentResponse } from '../contract/appointments-openapi-contract.js';
 import {
@@ -10,7 +11,7 @@ import {
 it('confirms a synthetic patient, removes the slot from the offer and isolates the ticket', async () => {
   const f = await createAppointmentsTestDatabase();
   try {
-    const { patient, other, path, app } = await publishedAppointmentFixture(f);
+    const { patient, other, path, app, clock } = await publishedAppointmentFixture(f);
     const offer = await patient.get(path).expect(200);
     expect(offer.body.total).toBe(2);
     const input = { targetSlotId: offer.body.items[0].id, modality: 'SIS', confirmed: true };
@@ -146,6 +147,35 @@ it('confirms a synthetic patient, removes the slot from the offer and isolates t
       AND p.resource='appointment' AND p.action='book_own'
     `);
     await patient.send('post', '/appointments', input, key).expect(403);
+    const assignmentRole = await f.db.prisma.role.findUniqueOrThrow({
+      where: { code: 'PACIENTE' },
+    });
+    const selectedPermission = await f.db.prisma.permission.findUniqueOrThrow({
+      where: { resource_action: { resource: 'appointment', action: 'book_own' } },
+    });
+    await f.db.prisma.rolePermission.create({
+      data: { roleId: assignmentRole.id, permissionId: selectedPermission.id },
+    });
+    clock.set('2026-12-02T13:00:00Z');
+    const session = await app.services.sessionService.createSession({
+      accountId: patient.account.id,
+      authLevel: 'STANDARD',
+    });
+    const sid = 'hra_sid=' + session.rawToken;
+    const agent = request(app.app);
+    const csrf = await agent.get('/api/v1/auth/csrf-token').set('Cookie', sid).expect(200);
+    const headers = csrf.headers['set-cookie'] as unknown as string[];
+    const csrfCookie = headers.find((entry) => entry.startsWith('hra_csrf='))!.split(';')[0]!;
+    const late = await agent
+      .post('/api/v1/appointments')
+      .set('Cookie', [sid, csrfCookie])
+      .set('Origin', schedulingOrigin)
+      .set('X-CSRF-Token', String(csrf.body.csrfToken))
+      .set('Idempotency-Key', key)
+      .send(input)
+      .expect(201);
+    expect(late.headers['idempotency-replayed']).toBe('true');
+    expect(late.body).toEqual(confirmed.body);
   } finally {
     await f.dispose();
   }
