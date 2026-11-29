@@ -89,9 +89,11 @@ function Availability() {
         </h2>
         <p role="status">
           {offer
-            ? offer.total
-              ? `${offer.total} cupos disponibles.`
-              : 'No hay cupos para estos filtros.'
+            ? offer.total === 1
+              ? '1 cupo disponible.'
+              : offer.total
+                ? `${offer.total} cupos disponibles.`
+                : 'No hay cupos para estos filtros.'
             : 'Selecciona los filtros y consulta la disponibilidad.'}
         </p>
         {offer && (

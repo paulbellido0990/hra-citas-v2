@@ -79,14 +79,14 @@ Aplicar P01–P04 de [plan.md](plan.md#precisiones-de-implementación-aprobadas)
 **Prueba independiente.** Completar consulta, publicación y bloqueo por teclado y probar lector de pantalla.
 
 - [X] T027 [US6] Crear prueba E2E de los recorridos clave con datos sintéticos. Capturar teclado, foco, contraste, estados anunciados, error/vacío y reflujo 320 px. Obtener evidencia roja por aserción antes de corregir un defecto en `apps/web/tests/e2e/spec003-scheduling.spec.ts` (AC-024–AC-026, SC-007). Depende de T011, T016, T021, T024, T026.
-- [ ] T028 [US6] Ajustar solo fallos de accesibilidad reproducidos en vistas de SPEC-003. Reejecutar E2E y dejar evidencia manual con lector de pantalla, teclado, contraste y reflujo según el escenario F en `apps/web/src/features/medical-schedules/` (AC-024–AC-026, SC-007). Depende de T027.
+- [X] T028 [US6] Ajustar solo fallos de accesibilidad reproducidos en vistas de SPEC-003. Reejecutar E2E y dejar evidencia manual con lector de pantalla, teclado, contraste y reflujo según el escenario F en `apps/web/src/features/medical-schedules/` (AC-024–AC-026, SC-007). Depende de T027.
 
 ## Phase 9: Polish — Cierre transversal
 
 **Prueba independiente.** Acreditar los criterios y la conservación de SPEC-001/002.
 
-- [ ] T029 Verificar las 17 operaciones con HTTP real. Comparar todos los esquemas y headers, denegaciones 400/401/403/409 según contrato y correspondencia por operación. Ejecutar A–F del quickstart con evidencia de SC-001–SC-007 en `apps/api/tests/contract/schedules-openapi.contract.test.ts` (SC-001–SC-007). Depende de T010, T015, T020, T023, T026, T028.
-- [ ] T030 Ejecutar el verificador existente, la suite SPEC-002 con escenarios A–E y la suite SPEC-003. Acreditar formato, lint, tipos, compilación y diff limpio. Revisar migración limpia y sobre base poblada, auditoría y resultados de PostgreSQL reales. Registrar hallazgos y limitaciones de accesibilidad en `scripts/dev/verify-spec001.ps1` (SC-001–SC-007). Depende de T029.
+- [X] T029 Verificar las 17 operaciones con HTTP real. Comparar todos los esquemas y headers, denegaciones 400/401/403/409 según contrato y correspondencia por operación. Ejecutar A–F del quickstart con evidencia de SC-001–SC-007 en `apps/api/tests/contract/schedules-openapi.contract.test.ts` (SC-001–SC-007). Depende de T010, T015, T020, T023, T026, T028.
+- [X] T030 Ejecutar el verificador existente, la suite SPEC-002 con escenarios A–E y la suite SPEC-003. Acreditar formato, lint, tipos, compilación y diff limpio. Revisar migración limpia y sobre base poblada, auditoría y resultados de PostgreSQL reales. Registrar hallazgos y limitaciones de accesibilidad en `scripts/dev/verify-spec001.ps1` (SC-001–SC-007). Depende de T029.
 
 ## Dependencias y ejecución paralela
 

@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createApp } from '../../../api/src/app.js';
 import { parseEnv } from '../../../api/src/config/env.js';
 import { seedSyntheticData } from '../../../api/prisma/seeds/synthetic.seed.js';
@@ -14,6 +14,87 @@ import {
 } from '../../../api/tests/integration/scheduling-http-fixture.js';
 
 const frontendApi = new URL(process.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:4000/api/v1');
+
+type Contrast = 'text' | 'border' | 'fill' | 'focus';
+async function measureContrast(control: Locator, name: string, kind: Contrast = 'text') {
+  await expect(control).toBeVisible();
+  const measured = await control.evaluate((node, kind) => {
+    // Chromium converts computed colors, including Tailwind OKLCH, to sRGB.
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const pixel = canvas.getContext('2d', { willReadFrequently: true })!;
+    function rgba(color: string) {
+      pixel.clearRect(0, 0, 1, 1);
+      pixel.fillStyle = color;
+      pixel.fillRect(0, 0, 1, 1);
+      return Array.from(pixel.getImageData(0, 0, 1, 1).data);
+    }
+    function behind(element: Element | null) {
+      for (; element; element = element.parentElement) {
+        const background = getComputedStyle(element).backgroundColor;
+        if (rgba(background)[3] === 255) return background;
+      }
+      throw new Error('Expected an opaque background for a scheduling control.');
+    }
+    const style = getComputedStyle(node);
+    const foreground =
+      kind === 'focus'
+        ? style.outlineColor
+        : kind === 'border'
+          ? style.borderTopColor
+          : kind === 'fill'
+            ? style.backgroundColor
+            : style.color;
+    const background = behind(kind === 'text' ? node : node.parentElement);
+    function luminance(color: string) {
+      const [r, g, b, alpha] = rgba(color);
+      if (alpha !== 255) throw new Error('Expected an opaque color for this contrast sample.');
+      const linear = [r!, g!, b!].map((v) => {
+        const srgb = v / 255;
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      });
+      return linear[0]! * 0.2126 + linear[1]! * 0.7152 + linear[2]! * 0.0722;
+    }
+    const a = luminance(foreground),
+      b = luminance(background);
+    return { foreground, background, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+  }, kind);
+  console.info(
+    'COM-045 contraste ' +
+      name +
+      ': ' +
+      measured.ratio.toFixed(2) +
+      ':1 (' +
+      measured.foreground +
+      ' / ' +
+      measured.background +
+      ')',
+  );
+  expect(measured.ratio, name).toBeGreaterThanOrEqual(kind === 'text' ? 4.5 : 3);
+}
+
+async function checkReflow(page: Page, state: string) {
+  const widths = await page.evaluate(() => ({
+    viewport: innerWidth,
+    height: innerHeight,
+    document: document.documentElement.scrollWidth,
+    main: document.querySelector('main')!.scrollWidth,
+    clipped: [
+      ...document.querySelectorAll(
+        'main input, main select, main button, main a, main [role="status"], main [role="alert"]',
+      ),
+    ]
+      .filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && (box.left < -0.5 || box.right > innerWidth + 0.5);
+      })
+      .map((node) => node.getAttribute('name') ?? node.textContent?.trim()),
+  }));
+  console.info('COM-045 reflujo ' + state + ' ' + JSON.stringify(widths));
+  expect(widths, state).toMatchObject({ viewport: 320, height: 720, clipped: [] });
+  expect(widths.document, state).toBeLessThanOrEqual(widths.viewport);
+  expect(widths.main, state).toBeLessThanOrEqual(widths.viewport);
+}
 
 async function keyboardActivate(page: Page, name: string) {
   const control = page.getByRole('button', { name, exact: true });
@@ -33,6 +114,7 @@ async function keyboardActivate(page: Page, name: string) {
       );
     }),
   ).toBe(true);
+  await measureContrast(control, name + ' foco', 'focus');
   await page.keyboard.press('Enter');
 }
 
@@ -55,6 +137,7 @@ test('SPEC-003 automated keyboard publication, filtered availability and blockin
   const clock = schedulingClock('2026-12-01T12:00:00Z');
   try {
     database.deploy();
+    console.info('COM-045 navegador Chromium ' + browser.version());
     const prisma = database.db.prisma;
     await seedSyntheticData(prisma);
     await prisma.schedulingPolicyRevision.updateMany({
@@ -155,10 +238,32 @@ test('SPEC-003 automated keyboard publication, filtered availability and blockin
       await keyboardActivate(offer, 'Consultar disponibilidad');
       await expect(offer.getByText('No hay cupos para estos filtros.')).toBeVisible();
       await expect(offer.getByRole('heading', { name: 'Cupos publicados' })).toBeFocused();
+      await checkReflow(offer, 'consulta vacía');
+      await measureContrast(offer.getByText('No hay cupos para estos filtros.'), 'estado vacío');
+      await measureContrast(offer.getByLabel('Fecha', { exact: true }), 'campo fecha', 'border');
+      await measureContrast(
+        offer.getByRole('combobox', { name: /Especialidad/ }),
+        'selector de especialidad',
+        'border',
+      );
+      await measureContrast(
+        offer.getByLabel('Identificador del médico (opcional)'),
+        'texto de campo',
+      );
+      await checkReflow(page, 'publicación');
 
       await page
         .getByLabel('Motivo para agenda del ' + date + ' a las 08:00')
         .selectOption('SCHEDULE_CORRECTION');
+      await measureContrast(
+        page.getByRole('button', { name: 'Publicar agenda' }),
+        'texto de publicación',
+      );
+      await measureContrast(
+        page.getByRole('button', { name: 'Publicar agenda' }),
+        'botón publicar',
+        'fill',
+      );
       await keyboardActivate(page, 'Publicar agenda');
       await expect(page.getByRole('status').filter({ hasText: 'Agenda publicada.' })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Agendas registradas' })).toBeFocused({
@@ -166,7 +271,17 @@ test('SPEC-003 automated keyboard publication, filtered availability and blockin
       });
       await keyboardActivate(offer, 'Consultar disponibilidad');
       await expect(offer.getByText('Médico sintético E2E')).toBeVisible();
+      await expect(offer.getByRole('status').filter({ hasText: '1 cupo disponible.' })).toBeVisible(
+        { timeout: 1500 },
+      );
       await checkAccessibility(offer);
+      await checkReflow(offer, 'consulta con resultados');
+      await measureContrast(offer.getByText('1 cupo disponible.', { exact: true }), 'resultado');
+      await measureContrast(offer.getByText('Médico sintético E2E'), 'texto de cupo');
+      await measureContrast(
+        page.getByText('Agenda publicada.', { exact: true }),
+        'confirmación de publicación',
+      );
 
       const exceptions = page
         .locator('section')
@@ -178,12 +293,34 @@ test('SPEC-003 automated keyboard publication, filtered availability and blockin
       await exceptions.getByLabel('Hora de inicio').fill('08:00');
       await exceptions.getByLabel('Hora de fin').fill('08:20');
       await exceptions.getByLabel('Motivo del bloqueo').selectOption('ABSENCE');
+      await measureContrast(
+        exceptions.getByLabel('Motivo del bloqueo'),
+        'borde motivo de bloqueo',
+        'border',
+      );
+      await measureContrast(
+        exceptions.getByRole('button', { name: 'Registrar bloqueo' }),
+        'texto de bloqueo',
+      );
+      await exceptions.getByLabel('Hora de fin').fill('08:00');
+      await keyboardActivate(page, 'Registrar bloqueo');
+      await expect(exceptions.getByRole('alert')).toContainText(
+        'El final debe ser posterior al inicio',
+      );
+      await measureContrast(exceptions.getByRole('alert'), 'error de intervalo');
+      await checkReflow(page, 'bloqueo con error');
+      await exceptions.getByLabel('Hora de fin').fill('08:20');
       await keyboardActivate(page, 'Registrar bloqueo');
       await expect(
         page.getByRole('status').filter({ hasText: 'Bloqueo registrado.' }),
       ).toBeVisible();
       await keyboardActivate(offer, 'Consultar disponibilidad');
       await expect(offer.getByText('No hay cupos para estos filtros.')).toBeVisible();
+      await measureContrast(
+        page.getByText('Bloqueo registrado.', { exact: true }),
+        'confirmación de bloqueo',
+      );
+      await checkReflow(page, 'bloqueo confirmado');
       await checkAccessibility(page);
     } finally {
       await visitor.close();

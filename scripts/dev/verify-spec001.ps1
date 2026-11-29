@@ -151,6 +151,25 @@ try {
     Write-Evidence 'SC-009' @($a11y)
     Write-Host 'Manual accessibility review and human timing were not run by this verifier.'
 
+    $schedulingContract = 'enforces capacity and policy boundaries, preserves slot identity and reopens only by express action'
+    $schedulingPreparation = 'serializes both arrival orders for physician overlap, room overlap and accumulated shift capacity'
+    $schedulingBrowser = 'SPEC-003 automated keyboard publication, filtered availability and blocking at 320 px'
+
+    Write-Host "`n== SPEC-003 quickstart (automated evidence) =="
+    Write-Evidence 'A' @('creates, lists and edits physicians through live HRA authorization and rejects unsafe variants',
+        'migrates a populated SPEC-002 database and preserves historical migrations, rows and grants')
+    Write-Evidence 'B' @($schedulingPreparation,
+        'uses Lima calendar boundaries and excludes the first day outside the horizon',
+        'adds SPEC-003 on a clean database with physical exclusion on each resource')
+    Write-Evidence 'C (17 HTTP operations)' @($schedulingContract)
+    Write-Evidence 'D' @($schedulingPreparation,
+        'keeps occupancy and suppresses each slot once when blockers race publication, capacity changes and reactivation in either order')
+    Write-Evidence 'E' @($schedulingContract,
+        'extends DEMO grants by action while retaining prior permissions and denying cross-role actions',
+        'retains typed capacity and revision evidence in real append-only audit rows')
+    Write-Evidence 'F (automated portion only)' @($schedulingBrowser)
+    Write-Host 'For human evidence and observed limitations see specs/003-medical-schedules/quickstart.md (COM-045).'
+
     if ($findings.Count) {
         Write-Host "`n== Open findings =="
         $findings | ForEach-Object { Write-Host $_ }
