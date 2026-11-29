@@ -67,10 +67,25 @@ paths:
   /admin/scheduling/policy:
     get:
       operationId: getSchedulingPolicy
-      description: Operación administrativa con MFA verificado.
-      x-permission: policy:manage
+      description: >-
+        Vista full por defecto con policy:manage. La vista preparation requiere schedule:prepare,
+        MFA y date. Si la pol?tica no est? vigente, devuelve 503. No concede permisos de
+        modificaci?n.
+      x-permission: policy:manage (full), schedule:prepare (preparation)
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
+        - in: query
+          name: view
+          schema:
+            enum:
+              - full
+              - preparation
+            default: full
+        - in: query
+          name: date
+          schema:
+            type: string
+            format: date
       responses:
         '200':
           description: Resultado confirmado.
@@ -88,7 +103,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Policy'
+                oneOf:
+                  - $ref: '#/components/schemas/Policy'
+                  - $ref: '#/components/schemas/PreparationPolicy'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -1002,6 +1019,7 @@ components:
         - shifts
         - overrides
         - reasonCode
+        - effectiveUntil
       properties:
         expectedVersion:
           type: integer
@@ -1042,6 +1060,11 @@ components:
             - CAPACITY_ADJUSTMENT
             - SCHEDULE_CORRECTION
             - OTHER_ADMINISTRATIVE
+        effectiveUntil:
+          type:
+            - string
+            - 'null'
+          format: date-time
     Policy:
       type: object
       additionalProperties: false
@@ -1055,6 +1078,7 @@ components:
         - weekdays
         - shifts
         - overrides
+        - effectiveUntil
       properties:
         id:
           type: string
@@ -1092,6 +1116,11 @@ components:
           items:
             $ref: '#/components/schemas/CalendarOverride'
           minItems: 0
+        effectiveUntil:
+          type:
+            - string
+            - 'null'
+          format: date-time
     ShiftWindow:
       type: object
       additionalProperties: false
@@ -1756,3 +1785,58 @@ components:
             - string
             - 'null'
           format: uuid
+    PreparationPolicy:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+        - zone
+        - effectiveFrom
+        - effectiveUntil
+        - horizonDays
+        - slotMinutes
+        - weekdays
+        - shifts
+        - date
+        - override
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        zone:
+          type: string
+          const: America/Lima
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveUntil:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        horizonDays:
+          type: integer
+          minimum: 1
+        slotMinutes:
+          type: integer
+          minimum: 1
+        weekdays:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+          minItems: 1
+          uniqueItems: true
+        shifts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftWindow'
+          minItems: 1
+        date:
+          type: string
+          format: date
+        override:
+          oneOf:
+            - $ref: '#/components/schemas/CalendarOverride'
+            - type: 'null'

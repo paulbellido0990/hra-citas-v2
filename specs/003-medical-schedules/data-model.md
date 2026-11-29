@@ -11,7 +11,7 @@ del médico son ficticios y se validan con límites y control de caracteres.
 
 | Entidad | Campos normativos y restricciones |
 | --- | --- |
-| `PolicyRevision` | `id` UUID inmutable. `establishmentId` FK HRA. `version` positiva y única en el HRA. `zone` America/Lima en DEMO. `effectiveFrom` instante de activación monotónico. `horizonDays` y `slotMinutes` enteros positivos. `weekdays` conjunto de días ISO sin duplicados, 1–7. |
+| `PolicyRevision` | `id` UUID inmutable. `establishmentId` FK HRA. `version` positiva y única en el HRA. `zone` America/Lima en DEMO. `effectiveFrom` instante de activación monotónico. `effectiveUntil` es fin exclusivo opcional y posterior al inicio. `horizonDays` y `slotMinutes` enteros positivos. `weekdays` conjunto de días ISO sin duplicados, 1–7. |
 | `ShiftWindow` | `id` UUID. `policyId` FK de revisión. `code` único por revisión. `startLocal` y `endLocal` horas ordenadas dentro de una fecha. Los turnos de una revisión no se solapan. `maxCapacity` entero no negativo, acotado por la duración y los minutos del turno. |
 | `CalendarOverride` | `id` UUID. `policyId` FK. `localDate` única por revisión. `mode` CLOSED u OPEN. `shiftCodes` vacío para CLOSED y no vacío para OPEN, referenciado a ventanas de esa revisión. Conservar excepciones no modificadas al activar una nueva revisión. |
 | `Physician` | `id` UUID inmutable. `establishmentId` FK. `codeNormalized` único por HRA incluso inactivo. `displayName` nombre sintético. `isActive` estado lógico. `version` contador positivo de cambios a perfil, especialidades o disponibilidad. |
@@ -31,6 +31,8 @@ reglas entre filas con el protocolo de abajo. Indexar las FK usadas para localiz
 afectados y la consulta por fecha/instante, médico y especialidad. No usar CHECK
 contra un reloj cambiante o contra tablas ajenas. Restricciones de exclusión
 inmediatas, no diferidas. Mantener las migraciones históricas intactas.
+
+Las reglas P01–P04 de [plan.md](plan.md#precisiones-de-implementación-aprobadas) complementan este modelo.
 
 ## Transiciones y publicación
 

@@ -41,6 +41,33 @@ referenciar cuando se defina la reserva.
 Resultado documental favorable antes de investigar y después del diseño. La
 implementación deberá acreditar las restricciones físicas y la revisión de seguridad.
 
+## Precisiones de implementación aprobadas
+
+- **P01.** `GET /admin/scheduling/policy` conserva su vista completa por defecto.
+  Con `view=preparation` devuelve solo versión, vigencia, zona, duración, horizonte,
+  días, turnos y la excepción de la fecha consultada. Exige `schedule:prepare`,
+  sesión vigente y MFA. `policy:manage` sigue separado y se exige para la vista
+  completa y las escrituras. La lectura reducida pertenece a la misma operación.
+- **P02.** El tope es acumulado por médico, fecha civil en Lima y turno. Sumar la
+  capacidad de todas las agendas con ocupación vigente en ese grupo, aun si están
+  bloqueadas. En una revisión excluir la aportación previa de la misma agenda.
+  Verificar grupos anterior y nuevo bajo el singleton antes de escribir. Ninguna
+  agenda retirada consume el tope hasta reclamar ocupación.
+- **P03.** Una política es vigente en el intervalo `[effectiveFrom, effectiveUntil)`.
+  Un fin nulo es abierto. Cada activación cierra la anterior en el mismo instante.
+  La agenda conserva la versión original como procedencia. Solo la revisión actual
+  de la agenda es candidata y requiere compatibilidad con la política vigente al
+  publicar, reanudar y consultar. Un vacío de vigencia retira oferta y bloquea
+  publicación. La activación posterior revisa las publicaciones afectadas por el
+  vacío y conserva la supresión hasta reanudación expresa. La política que reduce un
+  tope por debajo del total ocupado deja inelegible ese grupo hasta conciliación
+  administrativa y reanudación.
+- **P04.** El resultado automatizado de teclado, contraste y axe-core se registra
+  aparte. T027 acredita la regresión automatizada. T028, T029 y T030 conservan su
+  dependencia de la revisión manual real y SC-007 queda pendiente si falta esa
+  evidencia. Los escenarios y criterios de `spec.md` conservan su texto.
+
+
 ## Project Structure
 
 ### Documentation (this feature)
