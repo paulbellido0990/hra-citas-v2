@@ -1,0 +1,160 @@
+import { z } from 'zod';
+import {
+  AccountStatus,
+  AuditOutcome,
+  AuthLevel,
+  MfaStatus,
+  RoleCode,
+  type AuditAction,
+  type Prisma,
+  type PrismaClient,
+  type SecurityAuditLog,
+} from '../../generated/prisma/client.js';
+import { getCorrelationId, isValidUuidV4 } from '../../shared/observability/correlation.js';
+
+export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
+  channel: z.enum(['synthetic_email', 'cli', 'web', 'api']).optional(),
+  scope: z
+    .enum(['register', 'verify_contact', 'login', 'mfa', 'recovery', 'session', 'rbac', 'audit'])
+    .optional(),
+  attempt: z.number().int().min(1).max(1000).optional(),
+  threshold: z.number().int().min(1).max(1000).optional(),
+  windowMinutes: z.number().int().min(1).max(1440).optional(),
+  blockMinutes: z.number().int().min(1).max(1440).optional(),
+  revokedCount: z.number().int().min(0).max(10000).optional(),
+  roleCodes: z.array(z.nativeEnum(RoleCode)).max(3).optional(),
+  statusFrom: z.nativeEnum(AccountStatus).optional(),
+  statusTo: z.nativeEnum(AccountStatus).optional(),
+  mfaStatusFrom: z.nativeEnum(MfaStatus).optional(),
+  mfaStatusTo: z.nativeEnum(MfaStatus).optional(),
+  authLevel: z.nativeEnum(AuthLevel).optional(),
+  filterFields: z
+    .array(
+      z.enum([
+        'from',
+        'to',
+        'actorAccountId',
+        'action',
+        'outcome',
+        'correlationId',
+        'cursor',
+        'limit',
+      ]),
+    )
+    .max(10)
+    .optional(),
+  resultCount: z.number().int().min(0).max(1000).optional(),
+  idempotencyReplayed: z.boolean().optional(),
+});
+
+export type AllowedAuditMetadata = z.infer<typeof ALLOWED_AUDIT_METADATA_SCHEMA>;
+
+export const ALLOWED_AUDIT_METADATA_KEYS = new Set<string>(
+  Object.keys(ALLOWED_AUDIT_METADATA_SCHEMA.shape),
+);
+
+export type AuditOutcomeNonSuccess =
+  typeof AuditOutcome.FAILED | typeof AuditOutcome.DENIED | typeof AuditOutcome.BLOCKED;
+
+export interface AuditEventInput {
+  action: AuditAction;
+  targetResource: string;
+  outcome: AuditOutcome;
+  actorAccountId?: string | null;
+  targetId?: string | null;
+  reasonCode?: string | null;
+  ipAddress?: string | null;
+  correlationId?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AuditSuccessInput extends Omit<AuditEventInput, 'outcome'> {
+  outcome?: typeof AuditOutcome.SUCCESS;
+}
+
+export interface AuditNonSuccessInput extends Omit<AuditEventInput, 'outcome'> {
+  outcome: AuditOutcomeNonSuccess;
+}
+
+export function sanitizeAuditMetadata(metadata?: Record<string, unknown>): Prisma.InputJsonObject {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return {};
+  }
+
+  // Lista blanca explícita: descarta cualquier clave fuera del esquema aprobado
+  // (texto libre, datos personales, credenciales, tokens, secretos u objetos arbitrarios).
+  const candidate: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(metadata)) {
+    if (ALLOWED_AUDIT_METADATA_KEYS.has(key) && value !== undefined) {
+      candidate[key] = value;
+    }
+  }
+
+  const parsed = ALLOWED_AUDIT_METADATA_SCHEMA.parse(candidate);
+  return parsed as Prisma.InputJsonObject;
+}
+
+function resolveRequiredCorrelationId(explicit?: string): string {
+  const candidate = explicit ?? getCorrelationId();
+  if (!isValidUuidV4(candidate)) {
+    throw new Error(
+      'AuditRepository requiere un correlationId UUIDv4 válido (explícito o en AsyncLocalStorage).',
+    );
+  }
+  return candidate.trim().toLowerCase();
+}
+
+export class AuditRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async recordSuccessInTransaction(
+    tx: Prisma.TransactionClient,
+    input: AuditSuccessInput,
+  ): Promise<SecurityAuditLog> {
+    const correlationId = resolveRequiredCorrelationId(input.correlationId);
+    const metadata = sanitizeAuditMetadata(input.metadata);
+
+    return tx.securityAuditLog.create({
+      data: {
+        correlationId,
+        actorAccountId: input.actorAccountId ?? null,
+        action: input.action,
+        targetResource: input.targetResource,
+        targetId: input.targetId ?? null,
+        outcome: AuditOutcome.SUCCESS,
+        reasonCode: input.reasonCode ?? null,
+        ipAddress: input.ipAddress ?? null,
+        metadata,
+      },
+    });
+  }
+
+  async recordNonSuccessIndependent(input: AuditNonSuccessInput): Promise<SecurityAuditLog> {
+    if (
+      input.outcome !== AuditOutcome.FAILED &&
+      input.outcome !== AuditOutcome.DENIED &&
+      input.outcome !== AuditOutcome.BLOCKED
+    ) {
+      throw new Error(
+        'recordNonSuccessIndependent solo acepta resultados FAILED, DENIED o BLOCKED.',
+      );
+    }
+
+    const correlationId = resolveRequiredCorrelationId(input.correlationId);
+    const metadata = sanitizeAuditMetadata(input.metadata);
+
+    return this.prisma.securityAuditLog.create({
+      data: {
+        correlationId,
+        actorAccountId: input.actorAccountId ?? null,
+        action: input.action,
+        targetResource: input.targetResource,
+        targetId: input.targetId ?? null,
+        outcome: input.outcome,
+        reasonCode: input.reasonCode ?? null,
+        ipAddress: input.ipAddress ?? null,
+        metadata,
+      },
+    });
+  }
+}
