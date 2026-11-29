@@ -252,71 +252,43 @@ export async function seedSyntheticData(prisma: PrismaClient): Promise<void> {
       create: SYNTHETIC_HRA_ESTABLISHMENT,
     });
 
-    const specialtyIds = new Map<string, string>();
-    for (const spec of SYNTHETIC_SPECIALTIES) {
-      const code = normalizeSeedCode(spec.code);
-      const name = spec.name.trim().replace(/\s+/g, ' ');
-      const nameNormalized = normalizeSeedName(name);
-      const existing = await tx.specialty.findFirst({
-        where: {
-          establishmentId: establishment.id,
-          OR: [{ codeNormalized: code }, { nameNormalized }],
-        },
-        select: { id: true },
-      });
-
-      const saved =
-        existing ??
-        (await tx.specialty.create({
-          data: {
-            establishmentId: establishment.id,
-            code,
-            codeNormalized: code,
-            name,
-            nameNormalized,
-            description: spec.description,
-            isActive: true,
-            deactivatedAt: null,
-            isSynthetic: true,
-          },
-          select: { id: true },
-        }));
-
-      specialtyIds.set(code, saved.id);
+    // Catalog seeds are installed atomically once. Rows cannot be physically deleted,
+    // so an existing catalog stays initialized even after all editable fields change.
+    // Serialize first-time seed runs on the singleton, without matching mutable names or codes.
+    await tx.$queryRaw`SELECT id FROM hra_establishment WHERE id = ${establishment.id}::uuid FOR UPDATE`;
+    if (
+      (await tx.specialty.count({ where: { establishmentId: establishment.id } })) > 0 ||
+      (await tx.consultationRoom.count({ where: { establishmentId: establishment.id } })) > 0
+    ) {
+      return;
     }
 
-    for (const room of SYNTHETIC_CONSULTATION_ROOMS) {
-      const specialtyId = specialtyIds.get(normalizeSeedCode(room.specialtyCode));
-      if (!specialtyId) {
-        continue;
-      }
-      const code = normalizeSeedCode(room.code);
-      const name = room.name.trim().replace(/\s+/g, ' ');
-      const nameNormalized = normalizeSeedName(name);
-      const existing = await tx.consultationRoom.findFirst({
-        where: {
+    const specialtyIds = new Map<string, string>();
+    for (const spec of SYNTHETIC_SPECIALTIES) {
+      const saved = await tx.specialty.create({
+        data: {
+          ...spec,
           establishmentId: establishment.id,
-          OR: [{ codeNormalized: code }, { nameNormalized }],
+          codeNormalized: normalizeSeedCode(spec.code),
+          nameNormalized: normalizeSeedName(spec.name),
         },
         select: { id: true },
       });
+      specialtyIds.set(spec.code, saved.id);
+    }
 
-      if (!existing) {
-        await tx.consultationRoom.create({
-          data: {
-            establishmentId: establishment.id,
-            specialtyId,
-            code,
-            codeNormalized: code,
-            name,
-            nameNormalized,
-            internalLocation: room.internalLocation,
-            isActive: true,
-            deactivatedAt: null,
-            isSynthetic: true,
-          },
-        });
-      }
+    for (const { specialtyCode, ...room } of SYNTHETIC_CONSULTATION_ROOMS) {
+      const specialtyId = specialtyIds.get(specialtyCode);
+      if (!specialtyId) throw new Error('Consultorio semilla sin especialidad semilla.');
+      await tx.consultationRoom.create({
+        data: {
+          ...room,
+          establishmentId: establishment.id,
+          specialtyId,
+          codeNormalized: normalizeSeedCode(room.code),
+          nameNormalized: normalizeSeedName(room.name),
+        },
+      });
     }
   });
 }

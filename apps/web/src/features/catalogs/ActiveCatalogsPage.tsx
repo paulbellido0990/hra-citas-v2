@@ -26,6 +26,9 @@ const secondaryButtonClass =
 function ActiveCatalogsContent() {
   const [establishment, setEstablishment] = useState<EstablishmentDto | null>(null);
   const [specialties, setSpecialties] = useState<SpecialtyDto[]>([]);
+  const [specialtyCursor, setSpecialtyCursor] = useState<string | null>(null);
+  const [loadingSpecialties, setLoadingSpecialties] = useState(false);
+  const specialtiesHeadingRef = useRef<HTMLHeadingElement>(null);
   const [rooms, setRooms] = useState<ConsultationRoomDto[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selectedSpecialtyId, setSelectedSpecialtyId] = useState('');
@@ -54,7 +57,11 @@ function ActiveCatalogsContent() {
           cursor: options.cursor,
           limit: 20,
         });
-        setRooms((prev) => (options.append ? [...prev, ...res.data.items] : res.data.items));
+        setRooms((prev) =>
+          options.append
+            ? [...prev, ...res.data.items.filter((item) => !prev.some(({ id }) => id === item.id))]
+            : res.data.items,
+        );
         setNextCursor(res.data.nextCursor);
         const count = res.data.items.length;
         setStatusMessage(
@@ -62,7 +69,7 @@ function ActiveCatalogsContent() {
             ? 'No se encontraron consultorios activos para el filtro seleccionado.'
             : `Se cargaron ${count} consultorios activos del HRA.`,
         );
-        if (options.focusResults) {
+        if (options.focusResults || (options.append && !res.data.nextCursor)) {
           roomsHeadingRef.current?.focus();
         }
       } catch (cause) {
@@ -92,6 +99,7 @@ function ActiveCatalogsContent() {
         if (cancelled) return;
         setEstablishment(estRes.data);
         setSpecialties(specRes.data.items);
+        setSpecialtyCursor(specRes.data.nextCursor);
         setRooms(roomRes.data.items);
         setNextCursor(roomRes.data.nextCursor);
         setStatusMessage(
@@ -115,6 +123,33 @@ function ActiveCatalogsContent() {
       cancelled = true;
     };
   }, []);
+
+  async function loadMoreSpecialties() {
+    if (!specialtyCursor || loadingSpecialties) return;
+    setLoadingSpecialties(true);
+    setError('');
+    try {
+      const { data } = await catalogsApi.listActiveSpecialties({
+        cursor: specialtyCursor,
+        limit: 100,
+      });
+      setSpecialties((current) => [
+        ...current,
+        ...data.items.filter((item) => !current.some(({ id }) => id === item.id)),
+      ]);
+      setSpecialtyCursor(data.nextCursor);
+      setStatusMessage(`Se cargaron ${data.items.length} especialidades activas del HRA.`);
+      if (!data.nextCursor) specialtiesHeadingRef.current?.focus();
+    } catch (cause) {
+      setError(
+        cause instanceof ApiClientError
+          ? cause.message
+          : 'No fue posible cargar más especialidades activas.',
+      );
+    } finally {
+      setLoadingSpecialties(false);
+    }
+  }
 
   function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -213,6 +248,8 @@ function ActiveCatalogsContent() {
           >
             <h2
               id="active-specialties-heading"
+              ref={specialtiesHeadingRef}
+              tabIndex={-1}
               className="text-xl font-bold tracking-tight text-slate-900"
             >
               Especialidades activas del HRA
@@ -236,6 +273,7 @@ function ActiveCatalogsContent() {
                       <button
                         type="button"
                         className={secondaryButtonClass}
+                        disabled={loadingRooms}
                         onClick={() => handleSpecialtySelect(spec.id)}
                         aria-pressed={selectedSpecialtyId === spec.id}
                       >
@@ -246,6 +284,16 @@ function ActiveCatalogsContent() {
                   </li>
                 ))}
               </ul>
+            )}
+            {specialtyCursor && (
+              <button
+                type="button"
+                className={secondaryButtonClass + ' mt-4'}
+                aria-disabled={loadingSpecialties}
+                onClick={() => void loadMoreSpecialties()}
+              >
+                Cargar más especialidades
+              </button>
             )}
           </section>
 
@@ -276,6 +324,7 @@ function ActiveCatalogsContent() {
                 <select
                   id="catalog-specialty-filter"
                   className={fieldClass}
+                  disabled={loadingRooms}
                   value={selectedSpecialtyId}
                   onChange={(e) => handleSpecialtySelect(e.target.value)}
                 >
@@ -335,7 +384,12 @@ function ActiveCatalogsContent() {
                 No hay consultorios activos disponibles para los criterios seleccionados.
               </p>
             ) : (
-              <div className="mt-4 overflow-x-auto">
+              <div
+                className="mt-4 overflow-x-auto"
+                role="region"
+                aria-label="Tabla de consultorios activos"
+                tabIndex={0}
+              >
                 <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                   <caption className="sr-only">
                     Listado de consultorios activos del Hospital Regional de Ayacucho

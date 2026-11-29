@@ -69,10 +69,19 @@ export const catalogDescriptionSchema = z
 
 export const catalogUuidSchema = z.uuid().transform((value) => value.toLowerCase());
 
+// NANPA reserves 555-0100 through 555-0199 as non-working fictional numbers.
+const syntheticPhone = /^\+1[ -]?[2-9]\d{2}[ -]?555[ -]?01\d{2}$/;
+const syntheticEmail = z
+  .email()
+  .refine((value) => /@(?:[^@.]+\.)*synthetic\.hra\.local$/i.test(value));
+
 export const updateEstablishmentSchema = z.strictObject({
   name: safeTextField(3, 160),
   address: safeTextField(5, 255),
-  contactChannel: safeTextField(5, 160),
+  contactChannel: safeTextField(5, 160).refine(
+    (value) => syntheticEmail.safeParse(value).success || syntheticPhone.test(value),
+    'Usa un correo institucional sintético o un número reservado para ficción.',
+  ),
   generalHours: safeTextField(5, 160),
   operationalStatus: z.enum(EstablishmentOperationalStatus),
 });

@@ -106,6 +106,12 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
   browser,
 }) => {
   test.setTimeout(90_000);
+  const timings: Record<string, number> = {};
+  function measure(name: string, start: number, budget: number) {
+    const elapsed = Math.round(performance.now() - start);
+    timings[name] = elapsed;
+    expect(elapsed, `SC-007 ${name} (ms)`).toBeLessThan(budget);
+  }
   const patientContext = await browser.newContext();
   const patientPage = await patientContext.newPage();
 
@@ -138,6 +144,7 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
     await expect(patientPage.getByRole('link', { name: 'Catálogos HRA' })).toBeVisible();
     await expect(patientPage.getByRole('link', { name: 'Administrar catálogos' })).toHaveCount(0);
 
+    const readStarted = performance.now();
     await patientPage.getByRole('link', { name: 'Catálogos HRA' }).click();
     await expect(patientPage).toHaveURL(/\/catalogos$/);
     await expect(
@@ -149,6 +156,7 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
     await expect(patientPage.getByText('HRA-SYN-EST-01')).toBeVisible();
     await expect(patientPage.getByText('Medicina General').first()).toBeVisible();
     await expect(patientPage.getByText('CONS-101')).toBeVisible();
+    measure('consulta activa', readStarted, 15_000);
 
     // Filtrar consultorios activos por especialidad Medicina General Sintética
     await patientPage
@@ -209,6 +217,7 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
     ).toBeVisible();
 
     // Crear especialidad sintética CARD-E2E
+    const specialtyCreateStarted = performance.now();
     await page.getByLabel('Código de especialidad').fill('card-e2e');
     await page.getByLabel('Nombre de especialidad').fill('Cardiología E2E Sintética');
     await page.getByLabel('Descripción breve (opcional)').fill('Prueba E2E SPEC-002');
@@ -217,8 +226,21 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
       page.getByText('Especialidad registrada en estado activo y auditada.'),
     ).toBeVisible();
     await expect(page.getByRole('cell', { name: 'CARD-E2E', exact: true })).toBeVisible();
+    measure('alta especialidad', specialtyCreateStarted, 60_000);
+    const specialtyUpdateStarted = performance.now();
+    await page
+      .getByRole('button', { name: 'Editar especialidad Cardiología E2E Sintética' })
+      .click();
+    await page.getByLabel('Descripción breve (opcional)').fill('Descripción sintética actualizada');
+    await page.getByRole('button', { name: 'Guardar cambios de especialidad' }).click();
+    await expect(
+      page.getByText('Especialidad actualizada y auditada correctamente.'),
+    ).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'CARD-E2E', exact: true })).toBeVisible();
+    measure('actualización especialidad', specialtyUpdateStarted, 60_000);
 
     // Crear consultorio sintético CONS-E2E-1 bajo CARD-E2E
+    const roomCreateStarted = performance.now();
     await page
       .getByLabel('Especialidad asociada (activa)')
       .selectOption({ label: 'Cardiología E2E Sintética (CARD-E2E)' });
@@ -230,6 +252,16 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
       page.getByText('Consultorio registrado en estado activo y auditado.'),
     ).toBeVisible();
     await expect(page.getByRole('cell', { name: 'CONS-E2E-1', exact: true })).toBeVisible();
+    measure('alta consultorio', roomCreateStarted, 60_000);
+    const roomUpdateStarted = performance.now();
+    await page
+      .getByRole('button', { name: 'Editar consultorio Consultorio Cardiología E2E' })
+      .click();
+    await page.getByLabel('Ubicación física interna').fill('Pabellón E2E, Piso 4');
+    await page.getByRole('button', { name: 'Guardar cambios de consultorio' }).click();
+    await expect(page.getByText('Consultorio actualizado y auditado correctamente.')).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'Pabellón E2E, Piso 4' })).toBeVisible();
+    measure('actualización consultorio', roomUpdateStarted, 60_000);
 
     // Intentar desactivar CARD-E2E mientras CONS-E2E-1 está activo -> alerta 409 enfocada
     await page
@@ -275,6 +307,69 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
       page.getByText('Consultorio "Consultorio Cardiología E2E" reactivado correctamente.'),
     ).toBeVisible();
 
+    // H04: records beyond the first 100 remain reachable in the tables and both selectors.
+    await database.query(`
+      INSERT INTO specialties (id,establishment_id,code,code_normalized,name,name_normalized,updated_at)
+      SELECT gen_random_uuid(), id, 'PG-S-' || seq, 'PG-S-' || seq,
+        'ZZZ Especialidad ' || seq, 'zzz especialidad ' || seq, now()
+      FROM hra_establishment CROSS JOIN (
+        SELECT lpad(n::text, 3, '0') AS seq FROM generate_series(1, 101) AS n
+      ) AS fixtures
+    `);
+    await database.query(`
+      INSERT INTO consultation_rooms
+        (id,establishment_id,specialty_id,code,code_normalized,name,name_normalized,internal_location,updated_at)
+      SELECT gen_random_uuid(), establishment_id, id, 'PG-R-' || seq, 'PG-R-' || seq,
+        'ZZZ Consultorio ' || seq, 'zzz consultorio ' || seq, 'Pabellón sintético', now()
+      FROM specialties CROSS JOIN (
+        SELECT lpad(n::text, 3, '0') AS seq FROM generate_series(1, 101) AS n
+      ) AS fixtures WHERE code = 'PG-S-101'
+    `);
+    const lateSpecialty = 'ZZZ Especialidad 101 (PG-S-101)';
+    await patientPage.goto('/catalogos');
+    const activeMore = patientPage.getByRole('button', {
+      name: 'Cargar más especialidades',
+      exact: true,
+    });
+    await expect(activeMore).toBeVisible({ timeout: 5_000 });
+    await activeMore.focus();
+    expect(await activeMore.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+    await patientPage.keyboard.press('Enter');
+    const publicSelect = patientPage.getByLabel('Filtrar por especialidad activa');
+    await expect(publicSelect.getByRole('option', { name: lateSpecialty })).toHaveCount(1);
+    await expect(
+      patientPage.getByRole('heading', { name: 'Especialidades activas del HRA' }),
+    ).toBeFocused();
+    await publicSelect.selectOption({ label: lateSpecialty });
+    await expect(patientPage.getByRole('cell', { name: 'PG-R-020', exact: true })).toBeVisible();
+    await patientPage.getByRole('button', { name: 'Cargar más consultorios', exact: true }).click();
+    await expect(patientPage.getByRole('cell', { name: 'PG-R-021', exact: true })).toBeVisible();
+    await expect(patientPage.getByRole('cell', { name: 'PG-R-020', exact: true })).toHaveCount(1);
+
+    await page.goto('/admin/catalogos');
+    await page.getByRole('button', { name: 'Cargar más especialidades', exact: true }).click();
+    await expect(page.getByRole('cell', { name: 'PG-S-101', exact: true })).toHaveCount(1);
+    await page.getByRole('button', { name: 'Cargar más consultorios', exact: true }).click();
+    await expect(page.getByRole('cell', { name: 'PG-R-101', exact: true })).toHaveCount(1);
+    await page.getByRole('button', { name: 'Editar consultorio ZZZ Consultorio 101' }).click();
+    const adminSelect = page.getByLabel('Especialidad asociada (activa)');
+    await expect(adminSelect.locator('option:checked')).toHaveText(/PG-S-101/);
+    await page.getByRole('button', { name: 'Cancelar edición' }).click();
+    const specialtySection = page.getByRole('region', { name: 'Especialidades del HRA' });
+    await specialtySection.getByLabel('Filtrar por estado').selectOption('INACTIVE');
+    await expect(specialtySection.getByRole('cell', { name: 'PG-S-101', exact: true })).toHaveCount(
+      0,
+    );
+    await page.getByRole('button', { name: 'Cargar más opciones de especialidad' }).press('Enter');
+    await expect(adminSelect.getByRole('option', { name: lateSpecialty })).toHaveCount(1);
+    await expect(adminSelect).toBeFocused();
+    await adminSelect.selectOption({ label: lateSpecialty });
+
+    expect(
+      (await new AxeBuilder({ page: patientPage }).withTags(wcagTags).analyze()).violations,
+    ).toEqual([]);
+    expect((await new AxeBuilder({ page }).withTags(wcagTags).analyze()).violations).toEqual([]);
+
     // Auditoría WCAG 2.2 AA en móvil (390x844) en /admin/catalogos
     await page.setViewportSize({ width: 390, height: 844 });
     expect((await new AxeBuilder({ page }).withTags(wcagTags).analyze()).violations).toEqual([]);
@@ -304,6 +399,7 @@ test('SPEC-002 E2E: active catalogs consultation, MFA catalog administration, de
       sessionStorageLength: window.sessionStorage.length,
     }));
     expect(storageCounts).toEqual({ localStorageLength: 0, sessionStorageLength: 0 });
+    console.log('SC-007 browser timings (ms): ' + JSON.stringify(timings));
   } finally {
     await patientContext.close();
   }

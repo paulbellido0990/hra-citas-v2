@@ -1345,4 +1345,129 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
       );
     }
   }, 20_000);
+
+  it('H01: preserves seed IDs and edits after renaming codes and names and deactivating a specialty', async () => {
+    const specialty = await db.prisma.specialty.findFirstOrThrow({ where: { code: 'MED-GEN' } });
+    const room = await db.prisma.consultationRoom.findFirstOrThrow({ where: { code: 'CONS-101' } });
+    const before = [await db.prisma.specialty.count(), await db.prisma.consultationRoom.count()];
+    const deactivatedAt = new Date(currentTimeMs);
+    await db.prisma.consultationRoom.updateMany({
+      where: { specialtyId: specialty.id },
+      data: { isActive: false, deactivatedAt },
+    });
+    const editedRoom = await db.prisma.consultationRoom.update({
+      where: { id: room.id },
+      data: {
+        code: 'REV-101',
+        codeNormalized: 'REV-101',
+        name: 'Consultorio editado',
+        nameNormalized: 'consultorio editado',
+        internalLocation: 'Pabellón sintético actualizado',
+      },
+    });
+    const editedSpecialty = await db.prisma.specialty.update({
+      where: { id: specialty.id },
+      data: {
+        code: 'REV-MED',
+        codeNormalized: 'REV-MED',
+        name: 'Especialidad editada',
+        nameNormalized: 'especialidad editada',
+        isActive: false,
+        deactivatedAt,
+      },
+    });
+
+    await seedSyntheticData(db.prisma);
+    await seedSyntheticData(db.prisma);
+
+    expect([await db.prisma.specialty.count(), await db.prisma.consultationRoom.count()]).toEqual(
+      before,
+    );
+    expect(await db.prisma.specialty.findUnique({ where: { id: specialty.id } })).toEqual(
+      editedSpecialty,
+    );
+    expect(await db.prisma.consultationRoom.findUnique({ where: { id: room.id } })).toEqual(
+      editedRoom,
+    );
+    expect(
+      await db.prisma.consultationRoom.count({
+        where: { isActive: true, specialty: { isActive: false } },
+      }),
+    ).toBe(0);
+  });
+
+  it('H02: audits prohibited deletes with canonical UUIDs or a null target only', async () => {
+    const actor = await createActorSession({
+      prefix: 'deny-delete-id',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+    const uuid = randomUUID();
+    for (const resource of ['specialties', 'consultation-rooms']) {
+      for (const entry of [
+        { input: uuid.toUpperCase(), target: uuid },
+        { input: 'invalid-id', target: null },
+        { input: 'x'.repeat(256), target: null },
+        { input: 'synthetic-confidential-fixture-' + randomUUID(), target: null },
+      ]) {
+        const correlationId = randomUUID();
+        await request(app)
+          .delete('/api/v1/admin/' + resource + '/' + entry.input)
+          .set('Origin', ALLOWED_WEB_ORIGIN)
+          .set('Cookie', actor.cookieHeader)
+          .set('X-CSRF-Token', actor.csrfToken)
+          .set('X-Correlation-Id', correlationId)
+          .expect(403);
+        const rows = await db.prisma.securityAuditLog.findMany({ where: { correlationId } });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          actorAccountId: actor.account.id,
+          action: AuditAction.AUTHORIZATION_DENIED,
+          outcome: AuditOutcome.DENIED,
+          targetId: entry.target,
+        });
+      }
+    }
+  });
+
+  it('H03: restricts institutional contacts to synthetic email and reserved fictional telephone numbers', async () => {
+    const actor = await createActorSession({
+      prefix: 'contact-policy',
+      roleCode: RoleCode.ADMIN_SEGURIDAD,
+      authLevel: AuthLevel.MFA_VERIFIED,
+    });
+    const original = await db.prisma.hraEstablishment.findUniqueOrThrow({
+      where: { singletonKey: 1 },
+    });
+    function put(contactChannel: string) {
+      return request(app)
+        .put('/api/v1/admin/establishment')
+        .set('Origin', ALLOWED_WEB_ORIGIN)
+        .set('Cookie', actor.cookieHeader)
+        .set('X-CSRF-Token', actor.csrfToken)
+        .send({
+          name: original.name,
+          address: original.address,
+          generalHours: original.generalHours,
+          operationalStatus: original.operationalStatus,
+          contactChannel,
+        });
+    }
+    for (const contact of [
+      'institution@outside.invalid',
+      'mesa@synthetic.hra.local.outside.invalid',
+      'mesa..ayuda@synthetic.hra.local',
+      'no es un contacto',
+      '+1 212-555-0200',
+      '+1--212-555-0100',
+    ]) {
+      await put(contact).expect(400);
+    }
+    expect(await db.prisma.hraEstablishment.findUnique({ where: { singletonKey: 1 } })).toEqual(
+      original,
+    );
+    await put('+1 212-555-0100').expect(200);
+    await put('mesa@qa.synthetic.hra.local').expect(200);
+    await put(original.contactChannel).expect(200);
+  });
 });

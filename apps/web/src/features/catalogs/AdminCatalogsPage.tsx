@@ -33,6 +33,9 @@ function AdminCatalogsPanel() {
   const [estStatus, setEstStatus] = useState<EstablishmentOperationalStatus>('OPERATIONAL');
 
   const [specialties, setSpecialties] = useState<SpecialtyDto[]>([]);
+  const [specialtyCursor, setSpecialtyCursor] = useState<string | null>(null);
+  const [activeSpecialties, setActiveSpecialties] = useState<SpecialtyDto[]>([]);
+  const [optionCursor, setOptionCursor] = useState<string | null>(null);
   const [specFilter, setSpecFilter] = useState<CatalogStatusFilter>('ALL');
   const [editingSpecialtyId, setEditingSpecialtyId] = useState<string | null>(null);
   const [specCode, setSpecCode] = useState('');
@@ -40,8 +43,9 @@ function AdminCatalogsPanel() {
   const [specDescription, setSpecDescription] = useState('');
 
   const [rooms, setRooms] = useState<ConsultationRoomDto[]>([]);
+  const [roomCursor, setRoomCursor] = useState<string | null>(null);
   const [roomFilter, setRoomFilter] = useState<CatalogStatusFilter>('ALL');
-  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
+  const [editingRoom, setEditingRoom] = useState<ConsultationRoomDto | null>(null);
   const [roomSpecialtyId, setRoomSpecialtyId] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [roomName, setRoomName] = useState('');
@@ -53,6 +57,9 @@ function AdminCatalogsPanel() {
   const [feedback, setFeedback] = useState('');
 
   const errorRef = useRef<HTMLDivElement>(null);
+  const specialtyHeadingRef = useRef<HTMLHeadingElement>(null);
+  const roomHeadingRef = useRef<HTMLHeadingElement>(null);
+  const specialtySelectRef = useRef<HTMLSelectElement>(null);
 
   const reportError = useCallback((cause: unknown, fallback: string) => {
     const message = cause instanceof ApiClientError ? cause.message : fallback;
@@ -64,11 +71,12 @@ function AdminCatalogsPanel() {
   }, []);
 
   const refreshCatalogs = useCallback(
-    async (nextSpecFilter = specFilter, nextRoomFilter = roomFilter) => {
-      const [estRes, specRes, roomRes] = await Promise.all([
+    async (nextSpecFilter: CatalogStatusFilter, nextRoomFilter: CatalogStatusFilter) => {
+      const [estRes, specRes, roomRes, optionsRes] = await Promise.all([
         catalogsApi.getEstablishment(),
         catalogsApi.listAdminSpecialties({ status: nextSpecFilter, limit: 100 }),
         catalogsApi.listAdminConsultationRooms({ status: nextRoomFilter, limit: 100 }),
+        catalogsApi.listActiveSpecialties({ limit: 100 }),
       ]);
       setEstablishment(estRes.data);
       setEstName(estRes.data.name);
@@ -77,15 +85,13 @@ function AdminCatalogsPanel() {
       setEstHours(estRes.data.generalHours);
       setEstStatus(estRes.data.operationalStatus);
       setSpecialties(specRes.data.items);
+      setSpecialtyCursor(specRes.data.nextCursor);
       setRooms(roomRes.data.items);
-      setRoomSpecialtyId((current) => {
-        if (current && specRes.data.items.some((s) => s.id === current && s.isActive)) {
-          return current;
-        }
-        return specRes.data.items.find((s) => s.isActive)?.id ?? '';
-      });
+      setRoomCursor(roomRes.data.nextCursor);
+      setActiveSpecialties(optionsRes.data.items);
+      setOptionCursor(optionsRes.data.nextCursor);
     },
-    [specFilter, roomFilter],
+    [],
   );
 
   useEffect(() => {
@@ -111,7 +117,11 @@ function AdminCatalogsPanel() {
     };
   }, [refreshCatalogs, reportError]);
 
-  const activeSpecialties = specialties.filter((spec) => spec.isActive);
+  const selectedRoomSpecialtyId = activeSpecialties.some(({ id }) => id === roomSpecialtyId)
+    ? roomSpecialtyId
+    : (editingRoom?.specialtyId ?? activeSpecialties[0]?.id ?? '');
+  const showAssignedSpecialty =
+    editingRoom && !activeSpecialties.some(({ id }) => id === editingRoom.specialtyId);
 
   async function handleEstablishmentSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -171,7 +181,7 @@ function AdminCatalogsPanel() {
       setSpecCode('');
       setSpecName('');
       setSpecDescription('');
-      await refreshCatalogs();
+      await refreshCatalogs(specFilter, roomFilter);
     } catch (cause) {
       reportError(cause, 'No fue posible guardar la especialidad del HRA.');
     } finally {
@@ -191,7 +201,7 @@ function AdminCatalogsPanel() {
         await catalogsApi.reactivateSpecialty(spec.id, createIdempotencyKey('ui-spec-react'));
         setFeedback(`Especialidad "${spec.name}" reactivada correctamente.`);
       }
-      await refreshCatalogs();
+      await refreshCatalogs(specFilter, roomFilter);
     } catch (cause) {
       reportError(cause, 'No fue posible cambiar el estado de la especialidad.');
     } finally {
@@ -205,11 +215,13 @@ function AdminCatalogsPanel() {
     setError('');
     setFeedback('');
     try {
-      if (editingRoomId) {
+      if (editingRoom) {
         await catalogsApi.updateConsultationRoom(
-          editingRoomId,
+          editingRoom.id,
           {
-            specialtyId: roomSpecialtyId,
+            ...(editingRoom.specialtyId === selectedRoomSpecialtyId
+              ? {}
+              : { specialtyId: selectedRoomSpecialtyId }),
             code: roomCode,
             name: roomName,
             internalLocation: roomLocation,
@@ -220,7 +232,7 @@ function AdminCatalogsPanel() {
       } else {
         await catalogsApi.createConsultationRoom(
           {
-            specialtyId: roomSpecialtyId,
+            specialtyId: selectedRoomSpecialtyId,
             code: roomCode,
             name: roomName,
             internalLocation: roomLocation,
@@ -229,11 +241,11 @@ function AdminCatalogsPanel() {
         );
         setFeedback('Consultorio registrado en estado activo y auditado.');
       }
-      setEditingRoomId(null);
+      setEditingRoom(null);
       setRoomCode('');
       setRoomName('');
       setRoomLocation('');
-      await refreshCatalogs();
+      await refreshCatalogs(specFilter, roomFilter);
     } catch (cause) {
       reportError(cause, 'No fue posible guardar el consultorio del HRA.');
     } finally {
@@ -259,7 +271,7 @@ function AdminCatalogsPanel() {
         );
         setFeedback(`Consultorio "${room.name}" reactivado correctamente.`);
       }
-      await refreshCatalogs();
+      await refreshCatalogs(specFilter, roomFilter);
     } catch (cause) {
       reportError(cause, 'No fue posible cambiar el estado del consultorio.');
     } finally {
@@ -268,11 +280,14 @@ function AdminCatalogsPanel() {
   }
 
   async function handleSpecFilterChange(next: CatalogStatusFilter) {
-    setSpecFilter(next);
+    if (busy) return;
     setBusy(true);
+    setError('');
     try {
       const res = await catalogsApi.listAdminSpecialties({ status: next, limit: 100 });
+      setSpecFilter(next);
       setSpecialties(res.data.items);
+      setSpecialtyCursor(res.data.nextCursor);
     } catch (cause) {
       reportError(cause, 'No fue posible filtrar las especialidades.');
     } finally {
@@ -281,16 +296,47 @@ function AdminCatalogsPanel() {
   }
 
   async function handleRoomFilterChange(next: CatalogStatusFilter) {
-    setRoomFilter(next);
+    if (busy) return;
     setBusy(true);
+    setError('');
     try {
       const res = await catalogsApi.listAdminConsultationRooms({ status: next, limit: 100 });
+      setRoomFilter(next);
       setRooms(res.data.items);
+      setRoomCursor(res.data.nextCursor);
     } catch (cause) {
       reportError(cause, 'No fue posible filtrar los consultorios.');
     } finally {
       setBusy(false);
     }
+  }
+
+  async function loadNextPage<T extends { id: string }>(
+    load: () => Promise<{ data: { items: T[]; nextCursor: string | null } }>,
+    append: (items: T[]) => void,
+    setCursor: (cursor: string | null) => void,
+    label: string,
+    focus: () => void,
+  ) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const { data } = await load();
+      append(data.items);
+      setCursor(data.nextCursor);
+      setFeedback(`Se cargaron ${data.items.length} ${label}.`);
+      if (!data.nextCursor) requestAnimationFrame(focus);
+    } catch (cause) {
+      reportError(cause, `No fue posible cargar más ${label}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function appendPage<T extends { id: string }>(current: T[], page: T[]) {
+    return [...current, ...page.filter((item) => !current.some(({ id }) => id === item.id))];
   }
 
   if (loading) {
@@ -431,7 +477,12 @@ function AdminCatalogsPanel() {
         className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
       >
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <h2 id="admin-specialties-heading" className="text-xl font-bold text-slate-900">
+          <h2
+            id="admin-specialties-heading"
+            ref={specialtyHeadingRef}
+            tabIndex={-1}
+            className="text-xl font-bold text-slate-900"
+          >
             Especialidades del HRA
           </h2>
           <div>
@@ -444,6 +495,7 @@ function AdminCatalogsPanel() {
             <select
               id="spec-status-filter"
               className={fieldClass}
+              disabled={busy}
               value={specFilter}
               onChange={(e) => void handleSpecFilterChange(e.target.value as CatalogStatusFilter)}
             >
@@ -527,7 +579,12 @@ function AdminCatalogsPanel() {
           </div>
         </form>
 
-        <div className="mt-4 overflow-x-auto">
+        <div
+          className="mt-4 overflow-x-auto"
+          role="region"
+          aria-label="Tabla administrativa de especialidades"
+          tabIndex={0}
+        >
           <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
             <caption className="sr-only">Listado administrativo de especialidades del HRA</caption>
             <thead className="bg-slate-50">
@@ -597,6 +654,29 @@ function AdminCatalogsPanel() {
             </tbody>
           </table>
         </div>
+        {specialtyCursor && (
+          <button
+            type="button"
+            className={secondaryButtonClass + ' mt-4'}
+            aria-disabled={busy}
+            onClick={() =>
+              void loadNextPage(
+                () =>
+                  catalogsApi.listAdminSpecialties({
+                    status: specFilter,
+                    limit: 100,
+                    cursor: specialtyCursor,
+                  }),
+                (items) => setSpecialties((current) => appendPage(current, items)),
+                setSpecialtyCursor,
+                'especialidades',
+                () => specialtyHeadingRef.current?.focus(),
+              )
+            }
+          >
+            Cargar más especialidades
+          </button>
+        )}
       </section>
 
       {/* 3. Administración de consultorios */}
@@ -605,7 +685,12 @@ function AdminCatalogsPanel() {
         className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs"
       >
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <h2 id="admin-rooms-heading" className="text-xl font-bold text-slate-900">
+          <h2
+            id="admin-rooms-heading"
+            ref={roomHeadingRef}
+            tabIndex={-1}
+            className="text-xl font-bold text-slate-900"
+          >
             Consultorios del HRA
           </h2>
           <div>
@@ -618,6 +703,7 @@ function AdminCatalogsPanel() {
             <select
               id="room-status-filter"
               className={fieldClass}
+              disabled={busy}
               value={roomFilter}
               onChange={(e) => void handleRoomFilterChange(e.target.value as CatalogStatusFilter)}
             >
@@ -633,7 +719,7 @@ function AdminCatalogsPanel() {
           className="mt-4 space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4"
         >
           <h3 className="text-base font-semibold text-slate-900">
-            {editingRoomId ? 'Editar consultorio' : 'Nuevo consultorio'}
+            {editingRoom ? 'Editar consultorio' : 'Nuevo consultorio'}
           </h3>
           <fieldset disabled={busy} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <legend className="sr-only">Formulario de consultorio del HRA</legend>
@@ -644,19 +730,43 @@ function AdminCatalogsPanel() {
               <select
                 id="room-specialty"
                 className={fieldClass}
-                value={roomSpecialtyId}
+                ref={specialtySelectRef}
+                value={selectedRoomSpecialtyId}
                 onChange={(e) => setRoomSpecialtyId(e.target.value)}
                 required
               >
                 <option value="" disabled>
                   Seleccione una especialidad activa
                 </option>
+                {showAssignedSpecialty && (
+                  <option value={editingRoom.specialtyId}>
+                    {editingRoom.specialtyName} ({editingRoom.specialtyCode}) — asignada
+                  </option>
+                )}
                 {activeSpecialties.map((spec) => (
                   <option key={spec.id} value={spec.id}>
                     {spec.name} ({spec.code})
                   </option>
                 ))}
               </select>
+              {optionCursor && (
+                <button
+                  type="button"
+                  className={secondaryButtonClass + ' mt-2'}
+                  aria-disabled={busy}
+                  onClick={() =>
+                    void loadNextPage(
+                      () => catalogsApi.listActiveSpecialties({ limit: 100, cursor: optionCursor }),
+                      (items) => setActiveSpecialties((current) => appendPage(current, items)),
+                      setOptionCursor,
+                      'opciones de especialidad',
+                      () => specialtySelectRef.current?.focus(),
+                    )
+                  }
+                >
+                  Cargar más opciones de especialidad
+                </button>
+              )}
             </div>
             <div>
               <label htmlFor="room-code" className="block text-sm font-medium text-slate-900">
@@ -708,16 +818,16 @@ function AdminCatalogsPanel() {
             <button
               type="submit"
               className={primaryButtonClass}
-              disabled={busy || !roomSpecialtyId}
+              disabled={busy || !selectedRoomSpecialtyId}
             >
-              {editingRoomId ? 'Guardar cambios de consultorio' : 'Crear consultorio'}
+              {editingRoom ? 'Guardar cambios de consultorio' : 'Crear consultorio'}
             </button>
-            {editingRoomId && (
+            {editingRoom && (
               <button
                 type="button"
                 className={secondaryButtonClass}
                 onClick={() => {
-                  setEditingRoomId(null);
+                  setEditingRoom(null);
                   setRoomCode('');
                   setRoomName('');
                   setRoomLocation('');
@@ -729,7 +839,12 @@ function AdminCatalogsPanel() {
           </div>
         </form>
 
-        <div className="mt-4 overflow-x-auto">
+        <div
+          className="mt-4 overflow-x-auto"
+          role="region"
+          aria-label="Tabla administrativa de consultorios"
+          tabIndex={0}
+        >
           <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
             <caption className="sr-only">Listado administrativo de consultorios del HRA</caption>
             <thead className="bg-slate-50">
@@ -776,7 +891,7 @@ function AdminCatalogsPanel() {
                         aria-label={`Editar consultorio ${room.name}`}
                         disabled={busy}
                         onClick={() => {
-                          setEditingRoomId(room.id);
+                          setEditingRoom(room);
                           setRoomSpecialtyId(room.specialtyId);
                           setRoomCode(room.code);
                           setRoomName(room.name);
@@ -805,6 +920,29 @@ function AdminCatalogsPanel() {
             </tbody>
           </table>
         </div>
+        {roomCursor && (
+          <button
+            type="button"
+            className={secondaryButtonClass + ' mt-4'}
+            aria-disabled={busy}
+            onClick={() =>
+              void loadNextPage(
+                () =>
+                  catalogsApi.listAdminConsultationRooms({
+                    status: roomFilter,
+                    limit: 100,
+                    cursor: roomCursor,
+                  }),
+                (items) => setRooms((current) => appendPage(current, items)),
+                setRoomCursor,
+                'consultorios',
+                () => roomHeadingRef.current?.focus(),
+              )
+            }
+          >
+            Cargar más consultorios
+          </button>
+        )}
       </section>
 
       <div className="flex flex-wrap gap-4">

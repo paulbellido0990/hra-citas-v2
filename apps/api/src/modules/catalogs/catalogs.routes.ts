@@ -111,15 +111,11 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
     (resource: string, reasonCode: string, message: string) =>
     async (req: Request, res: Response): Promise<void> => {
       const authReq = req as AuthenticatedRequest;
+      const target = catalogUuidSchema.safeParse(req.params.specialtyId ?? req.params.roomId);
       await authzDeps.auditRepository.recordNonSuccessIndependent({
         action: 'AUTHORIZATION_DENIED',
         targetResource: resource,
-        targetId:
-          typeof req.params.specialtyId === 'string'
-            ? req.params.specialtyId
-            : typeof req.params.roomId === 'string'
-              ? req.params.roomId
-              : null,
+        targetId: target.success ? target.data : null,
         actorAccountId: authReq.authSession?.accountId ?? null,
         outcome: 'DENIED',
         reasonCode,
