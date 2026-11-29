@@ -182,13 +182,13 @@ description: "Lista de tareas ejecutables para SPEC-001 — Acceso seguro y role
 
 ### Tests for User Story 6 ⚠️
 
-- [ ] T042 [P] [US6] Crear pruebas de contrato, integración, inmutabilidad SQL y persistencia post-rollback (Supertest + PostgreSQL) para `GET /api/v1/admin/audit-logs` (filtros `from`, `to`, `actorAccountId`, `action`, `outcome`, `correlationId`, paginación `cursor`, generación de `AUDIT_LOG_QUERIED`, denegación a no privilegiados/sin MFA, 0 secretos en filas y rechazo de `UPDATE`/`DELETE` por trigger) en `apps/api/tests/integration/us6-audit.integration.test.ts`
+- [x] T042 [P] [US6] Crear pruebas de contrato, integración, inmutabilidad SQL y persistencia post-rollback (Supertest + PostgreSQL) para `GET /api/v1/admin/audit-logs` (filtros `from`, `to`, `actorAccountId`, `action`, `outcome`, `correlationId`, paginación `cursor`, generación de `AUDIT_LOG_QUERIED`, denegación a no privilegiados/sin MFA, 0 secretos en filas y rechazo de `UPDATE`/`DELETE` por trigger) en `apps/api/tests/integration/us6-audit.integration.test.ts`
 
 ### Implementation for User Story 6
 
-- [ ] T043 [US6] Implementar servicio de consulta filtrada/paginada con auditoría de lectura en `apps/api/src/modules/audit/audit-query.service.ts`, citando `data-model.md` para `security_audit_logs.id`, `security_audit_logs.occurred_at`, `security_audit_logs.correlation_id`, `security_audit_logs.actor_account_id`, `security_audit_logs.action`, `security_audit_logs.target_resource`, `security_audit_logs.target_id`, `security_audit_logs.outcome` y `security_audit_logs.reason_code`
-- [ ] T044 [US6] Exponer `GET /api/v1/admin/audit-logs` (protegido con `requireMfa` y `requirePermission('security_audit', 'read')`) en `apps/api/src/modules/audit/audit.routes.ts` e integrarla en `apps/api/src/app.ts`
-- [ ] T045 [US6] Implementar vista accesible WCAG 2.2 AA de consulta y filtrado de bitácora de auditoría (incluyendo búsqueda por `correlationId`) en `apps/web/src/features/admin-security/AuditLogsPage.tsx` y `apps/web/src/app/App.tsx`, más prueba E2E y WCAG 2.2 AA en `apps/web/tests/e2e/us6-audit.spec.ts`
+- [x] T043 [US6] Implementar servicio de consulta filtrada/paginada con auditoría de lectura en `apps/api/src/modules/audit/audit-query.service.ts`, citando `data-model.md` para `security_audit_logs.id`, `security_audit_logs.occurred_at`, `security_audit_logs.correlation_id`, `security_audit_logs.actor_account_id`, `security_audit_logs.action`, `security_audit_logs.target_resource`, `security_audit_logs.target_id`, `security_audit_logs.outcome` y `security_audit_logs.reason_code`
+- [x] T044 [US6] Exponer `GET /api/v1/admin/audit-logs` (protegido con `requireMfa` y `requirePermission('security_audit', 'read')`) en `apps/api/src/modules/audit/audit.routes.ts` e integrarla en `apps/api/src/app.ts`
+- [x] T045 [US6] Implementar vista accesible WCAG 2.2 AA de consulta y filtrado de bitácora de auditoría (incluyendo búsqueda por `correlationId`) en `apps/web/src/features/admin-security/AuditLogsPage.tsx` y `apps/web/src/app/App.tsx`, más prueba E2E y WCAG 2.2 AA en `apps/web/tests/e2e/us6-audit.spec.ts`
 
 **Checkpoint**: Todas las historias (`US1`–`US6`) completadas, auditadas e independientemente verificables.
 

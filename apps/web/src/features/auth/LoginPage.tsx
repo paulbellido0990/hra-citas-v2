@@ -89,12 +89,20 @@ export function LoginPage() {
           {state.status === 'authenticated' &&
             state.identity.authLevel === 'MFA_VERIFIED' &&
             state.identity.account.roles.includes('ADMIN_SEGURIDAD') && (
-              <Link
-                className="flex min-h-11 items-center text-sky-900 underline"
-                to="/admin/mfa-reset"
-              >
-                Restablecer MFA
-              </Link>
+              <>
+                <Link
+                  className="flex min-h-11 items-center text-sky-900 underline"
+                  to="/admin/mfa-reset"
+                >
+                  Restablecer MFA
+                </Link>
+                <Link
+                  className="flex min-h-11 items-center text-sky-900 underline"
+                  to="/admin/audit-logs"
+                >
+                  Bitácora de auditoría
+                </Link>
+              </>
             )}
           {state.status === 'authenticated' &&
             state.identity.authLevel === 'MFA_VERIFIED' &&
