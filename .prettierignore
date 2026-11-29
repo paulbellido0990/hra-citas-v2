@@ -5,6 +5,7 @@ coverage/
 playwright-report/
 test-results/
 package-lock.json
+apps/api/src/generated/
 specs/
 .specify/
 .agents/

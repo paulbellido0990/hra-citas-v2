@@ -1,10 +1,11 @@
 # Dependencies
 node_modules/
 
-# Build outputs
+# Build & generated outputs
 dist/
 build/
 *.tsbuildinfo
+apps/api/src/generated/
 
 # Test & coverage artifacts
 coverage/
