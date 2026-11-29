@@ -38,7 +38,7 @@ it('adds SPEC-003 on a clean database with physical exclusion on each resource',
   const fixture = await createSchedulingTestDatabase();
   try {
     fixture.deploy();
-    await seedSyntheticData(fixture.db.prisma);
+    await seedSyntheticData(fixture.db.prisma, { historicalCatalogsOnly: true });
     const client = await fixture.connect();
     const { id: establishment } = await queryOne<{ id: string }>(
       client,
@@ -123,7 +123,7 @@ it('migrates a populated SPEC-002 database and preserves historical migrations, 
   const fixture = await createSchedulingTestDatabase();
   try {
     await fixture.deployLegacy();
-    await seedSyntheticData(fixture.db.prisma);
+    await seedSyntheticData(fixture.db.prisma, { historicalCatalogsOnly: true });
     const client = await fixture.connect();
     const history = () =>
       client.query(
@@ -137,7 +137,10 @@ it('migrates a populated SPEC-002 database and preserves historical migrations, 
     fixture.deploy();
     const after = (await history()).rows;
     expect(after.slice(0, 2)).toEqual(previous);
-    expect(after[2]?.migration_name).toBe('0003_medical_schedules');
+    expect(after.slice(2).map((row) => row.migration_name)).toEqual([
+      '0003_medical_schedules',
+      '0004_scheduling_audit_actions',
+    ]);
     expect((await client.query('SELECT id, code, name FROM specialties ORDER BY id')).rows).toEqual(
       before.rows,
     );
@@ -148,6 +151,10 @@ it('migrates a populated SPEC-002 database and preserves historical migrations, 
         )
       ).rows,
     ).toEqual(grants.rows);
+    await seedSyntheticData(fixture.db.prisma);
+    const expanded = await client.query('SELECT role_id, permission_id FROM role_permissions');
+    expect(expanded.rows).toEqual(expect.arrayContaining(grants.rows));
+    expect(expanded.rows.length).toBeGreaterThan(grants.rows.length);
   } finally {
     await fixture.dispose();
   }

@@ -23,6 +23,16 @@ export async function authorizeInTransaction(
     WHERE id IN (${accountId}::uuid, ${targetId}::uuid) ORDER BY id FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM sessions
     WHERE id = ${sessionId}::uuid AND account_id = ${accountId}::uuid FOR SHARE`;
+  const roles = await tx.$queryRaw<{ is_privileged: boolean }[]>`
+    SELECT r.is_privileged FROM account_roles ar JOIN roles r ON r.id = ar.role_id
+    WHERE ar.account_id = ${accountId}::uuid ORDER BY r.id FOR SHARE OF ar, r
+  `;
+  const grants = await tx.$queryRaw<PermissionPair[]>`
+    SELECT p.resource, p.action FROM account_roles ar JOIN role_permissions rp ON rp.role_id = ar.role_id
+    JOIN permissions p ON p.id = rp.permission_id
+    WHERE ar.account_id = ${accountId}::uuid AND p.resource = ${permission.resource} AND p.action = ${permission.action}
+    ORDER BY rp.role_id, p.id FOR SHARE OF rp, p
+  `;
   const session = await tx.session.findUnique({
     where: { id: sessionId },
     select: {
@@ -46,16 +56,6 @@ export async function authorizeInTransaction(
   ) {
     throw new HttpError(401, 'UNAUTHENTICATED', 'La sesión ya no está vigente.');
   }
-  const roles = await tx.$queryRaw<{ is_privileged: boolean }[]>`
-    SELECT r.is_privileged FROM account_roles ar JOIN roles r ON r.id = ar.role_id
-    WHERE ar.account_id = ${accountId}::uuid ORDER BY r.id FOR SHARE OF ar, r
-  `;
-  const grants = await tx.$queryRaw<PermissionPair[]>`
-    SELECT p.resource, p.action FROM account_roles ar JOIN role_permissions rp ON rp.role_id = ar.role_id
-    JOIN permissions p ON p.id = rp.permission_id
-    WHERE ar.account_id = ${accountId}::uuid AND p.resource = ${permission.resource} AND p.action = ${permission.action}
-    ORDER BY rp.role_id, p.id FOR SHARE OF rp, p
-  `;
   if (!hasHraPermission(grants, permission.resource, permission.action)) throw forbiddenAccess();
   if (
     session.authLevel === 'MFA_PENDING' ||

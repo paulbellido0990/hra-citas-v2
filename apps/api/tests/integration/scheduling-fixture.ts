@@ -132,3 +132,28 @@ export async function waitForBlock(observer: Client, waiting: number, blocker: n
   } while (performance.now() < deadline);
   throw new Error('The expected PostgreSQL lock wait was never observed.');
 }
+
+export async function waitForBlockedTransactions(
+  observer: Client,
+  blocker: number,
+  expected: number,
+) {
+  const start = performance.now();
+  const deadline = start + 4_000;
+  do {
+    const { waiting } = await queryOne<{ waiting: number }>(
+      observer,
+      `
+      WITH RECURSIVE chain(pid) AS (
+        SELECT $1::int UNION SELECT activity.pid
+        FROM pg_stat_activity activity, chain
+        WHERE activity.datname=current_database() AND chain.pid=ANY(pg_blocking_pids(activity.pid))
+      )
+      SELECT COUNT(*)::int-1 AS waiting FROM chain`,
+      [blocker],
+    );
+    if (waiting === expected) return performance.now() - start;
+    await delay(10);
+  } while (performance.now() < deadline);
+  throw new Error('Expected PostgreSQL lock chain was not observed.');
+}

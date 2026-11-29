@@ -741,7 +741,7 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
     const raceSpec2Id = raceSpec2Res.body.id as string;
 
     // Helper: hold FOR UPDATE on specialty row, launch two competing requests, wait for both
-    // to block on PostgreSQL Lock on `specialties`, then release the barrier.
+    // to reach the PostgreSQL lock chain before releasing the barrier.
     async function runSpecialtyLockBarrierRace(
       lockSpecialtyId: string,
       reqA: () => PromiseLike<request.Response>,
@@ -755,6 +755,9 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
         await locker.query('SELECT id FROM specialties WHERE id = $1::uuid FOR UPDATE', [
           lockSpecialtyId,
         ]);
+        const { rows: holders } = await locker.query<{ pid: number }>(
+          'SELECT pg_backend_pid() AS pid',
+        );
         // Supertest Test objects are lazy thenables; attach .then() immediately to dispatch HTTP requests.
         promiseA = Promise.resolve(reqA());
         promiseB = Promise.resolve(reqB());
@@ -762,11 +765,16 @@ describe('SPEC-002 HRA Establishment and Catalogs on PostgreSQL', () => {
         await vi.waitFor(
           async () => {
             const { rows } = await db.pool.query<{ waiting: number }>(
-              `SELECT COUNT(*)::int AS waiting
-               FROM pg_stat_activity
-               WHERE datname = current_database()
-                 AND wait_event_type = 'Lock'
-                 AND query LIKE '%FROM specialties%'`,
+              `WITH RECURSIVE waiters(pid) AS (
+                SELECT $1::int
+                UNION
+                SELECT activity.pid
+                FROM pg_stat_activity activity, waiters
+                WHERE activity.datname = current_database()
+                  AND waiters.pid = ANY(pg_blocking_pids(activity.pid))
+              )
+              SELECT COUNT(*)::int AS waiting FROM waiters WHERE pid <> $1`,
+              [holders[0]!.pid],
             );
             expect(rows[0]?.waiting).toBeGreaterThanOrEqual(2);
           },

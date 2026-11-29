@@ -1,3 +1,4 @@
+import { seedSchedulingPolicy } from '../../src/modules/medical-schedules/scheduling-policy.service.js';
 import { pathToFileURL } from 'node:url';
 import {
   EstablishmentOperationalStatus,
@@ -7,6 +8,7 @@ import {
 import { createDatabaseContext } from '../../src/shared/db/prisma.js';
 import { getEnv } from '../../src/config/env.js';
 import { HRA_PERMISSIONS } from '../../src/modules/access-control/rbac-policy.js';
+import { schedulingGrants } from '../../src/modules/medical-schedules/scheduling-authz.js';
 
 export { HRA_PERMISSIONS };
 
@@ -34,6 +36,7 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
   Record<RoleCode, ReadonlyArray<{ resource: string; action: string }>>
 > = {
   [RoleCode.PACIENTE]: [
+    ...schedulingGrants.PACIENTE,
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'session', action: 'manage_own' },
     { resource: 'hospital_record', action: 'read_own_linked' },
@@ -41,6 +44,7 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     { resource: 'hra_catalog', action: 'read_active' },
   ],
   [RoleCode.ADMISION_HRA]: [
+    ...schedulingGrants.ADMISION_HRA,
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'session', action: 'manage_own' },
     { resource: 'hospital_record', action: 'link_account' },
@@ -48,6 +52,7 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     { resource: 'hra_catalog', action: 'read_active' },
   ],
   [RoleCode.ADMIN_SEGURIDAD]: [
+    ...schedulingGrants.ADMIN_SEGURIDAD,
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'digital_account', action: 'manage_status' },
     { resource: 'session', action: 'manage_own' },
@@ -151,7 +156,10 @@ function normalizeSeedName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-export async function seedSyntheticData(prisma: PrismaClient): Promise<void> {
+export async function seedSyntheticData(
+  prisma: PrismaClient,
+  options: { historicalCatalogsOnly?: boolean } = {},
+): Promise<void> {
   if (
     !SYNTHETIC_HRA_ESTABLISHMENT.isSynthetic ||
     !SYNTHETIC_ESTABLISHMENT_CODE_PATTERN.test(SYNTHETIC_HRA_ESTABLISHMENT.institutionalCode)
@@ -187,8 +195,20 @@ export async function seedSyntheticData(prisma: PrismaClient): Promise<void> {
       roleIds.set(saved.code, saved.id);
     }
 
+    const schedulingPermissions = new Set<string>(
+      Object.values(schedulingGrants)
+        .flat()
+        .map(({ resource, action }) => resource + ':' + action),
+    );
+    function includePermission(permission: { resource: string; action: string }) {
+      return (
+        !options.historicalCatalogsOnly ||
+        !schedulingPermissions.has(permission.resource + ':' + permission.action)
+      );
+    }
+
     const permissionIds = new Map<string, string>();
-    for (const permission of HRA_PERMISSIONS) {
+    for (const permission of HRA_PERMISSIONS.filter(includePermission)) {
       const saved = await tx.permission.upsert({
         where: {
           resource_action: {
@@ -209,7 +229,7 @@ export async function seedSyntheticData(prisma: PrismaClient): Promise<void> {
       if (!roleId) {
         throw new Error(`Rol no encontrado durante la semilla: ${roleCode}`);
       }
-      for (const permission of permissions) {
+      for (const permission of permissions.filter(includePermission)) {
         const permissionId = permissionIds.get(`${permission.resource}:${permission.action}`);
         if (!permissionId) {
           throw new Error(
@@ -256,6 +276,8 @@ export async function seedSyntheticData(prisma: PrismaClient): Promise<void> {
     // so an existing catalog stays initialized even after all editable fields change.
     // Serialize first-time seed runs on the singleton, without matching mutable names or codes.
     await tx.$queryRaw`SELECT id FROM hra_establishment WHERE id = ${establishment.id}::uuid FOR UPDATE`;
+    if (!options.historicalCatalogsOnly)
+      await seedSchedulingPolicy(tx, establishment.id, new Date());
     if (
       (await tx.specialty.count({ where: { establishmentId: establishment.id } })) > 0 ||
       (await tx.consultationRoom.count({ where: { establishmentId: establishment.id } })) > 0

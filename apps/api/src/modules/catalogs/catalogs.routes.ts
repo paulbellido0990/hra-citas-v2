@@ -1,3 +1,5 @@
+import { suppressIneligibleSlots } from '../medical-schedules/availability.service.js';
+import { beginSchedulingWrite } from '../medical-schedules/scheduling-transaction.js';
 import { Router, type Request, type Response } from 'express';
 import type { AuditAction, Prisma } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
@@ -83,7 +85,9 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
           targetId = options.getTargetId?.(req);
           const result = await idemReq.idempotency!.executeAtomic<Prisma.InputJsonObject>(
             async (tx) => {
+              const context = await beginSchedulingWrite(tx, actor, [options.permission], clock);
               const body = await options.execute(tx, actor, req);
+              await suppressIneligibleSlots(tx, context.now, 'RESOURCE_UNAVAILABLE');
               return { status: options.status, body };
             },
             async (tx) => {

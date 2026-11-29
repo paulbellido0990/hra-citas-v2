@@ -1,5 +1,6 @@
 import type { AccountStatus } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
+import { schedulingPermission } from '../medical-schedules/scheduling-authz.js';
 
 export const HRA_PERMISSIONS = [
   { resource: 'digital_account', action: 'read_own' },
@@ -14,6 +15,15 @@ export const HRA_PERMISSIONS = [
   { resource: 'hra_establishment', action: 'manage' },
   { resource: 'hra_catalog', action: 'read_active' },
   { resource: 'hra_catalog', action: 'manage' },
+  schedulingPermission.read,
+  schedulingPermission.policy,
+  schedulingPermission.physician,
+  schedulingPermission.prepare,
+  schedulingPermission.publish,
+  schedulingPermission.capacity,
+  schedulingPermission.withdraw,
+  schedulingPermission.resume,
+  schedulingPermission.exception,
 ] as const;
 
 export type PermissionPair = { resource: string; action: string };
