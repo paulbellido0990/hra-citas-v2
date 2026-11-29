@@ -1,0 +1,177 @@
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express, { Router, type Express } from 'express';
+import helmet from 'helmet';
+import type { Logger } from 'pino';
+import type { AppEnv } from './config/env.js';
+import {
+  createActiveSessionContextMiddleware,
+  type AuthenticatedRequest,
+  type AuthzMiddlewareDependencies,
+} from './modules/access-control/authz.middleware.js';
+import { AuditRepository } from './modules/audit/audit.repository.js';
+import { createCsrfRouter } from './modules/auth/csrf.routes.js';
+import { createSessionService, type SessionService } from './modules/auth/session.service.js';
+import type { DatabaseContext } from './shared/db/prisma.js';
+import {
+  createContactDeliveryPort,
+  type ContactDeliveryPort,
+} from './shared/delivery/contact-delivery.js';
+import { createErrorHandler, createNotFoundHandler } from './shared/http/errors.js';
+import {
+  CORRELATION_ID_HEADER,
+  correlationMiddleware,
+} from './shared/observability/correlation.js';
+import { createHttpLogger, createLogger } from './shared/observability/logger.js';
+import {
+  createPostgresAbuseProtectionStore,
+  type AbuseProtectionStore,
+} from './shared/security/abuse-protection.js';
+import {
+  CSRF_HEADER_NAME,
+  createCsrfProtection,
+  type CsrfProtectionBundle,
+} from './shared/security/csrf.js';
+
+export interface AppServices {
+  env: AppEnv;
+  db: DatabaseContext;
+  logger: Logger;
+  auditRepository: AuditRepository;
+  sessionService: SessionService;
+  abuseProtection: AbuseProtectionStore;
+  contactDelivery: ContactDeliveryPort;
+  csrf: CsrfProtectionBundle;
+  authzDeps: AuthzMiddlewareDependencies;
+}
+
+export interface CreateAppOptions {
+  env: AppEnv;
+  db: DatabaseContext;
+  logger?: Logger;
+  clock?: () => Date;
+  mountApiRoutes?: (apiRouter: Router, services: AppServices) => void;
+}
+
+export interface CreatedApp {
+  app: Express;
+  services: AppServices;
+}
+
+function normalizeOrigin(rawUrl: string): string {
+  return new URL(rawUrl).origin;
+}
+
+export function createApp(options: CreateAppOptions): CreatedApp {
+  const { env, db } = options;
+  const logger = options.logger ?? createLogger();
+  const auditRepository = new AuditRepository(db.prisma);
+  const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
+  const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
+  const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
+
+  const allowedOrigin = normalizeOrigin(env.WEB_BASE_URL);
+
+  const csrf = createCsrfProtection({
+    csrfSecret: env.CSRF_SECRET,
+    cookieSecure: env.COOKIE_SECURE,
+    allowedOrigins: [allowedOrigin],
+    // Vincula CSRF exclusivamente a la sesión validada en PostgreSQL (nunca a cookies revocadas/forjadas).
+    resolveSessionCookie: (req) => (req as AuthenticatedRequest).activeCsrfSessionId,
+  });
+
+  const authzDeps: AuthzMiddlewareDependencies = {
+    prisma: db.prisma,
+    sessionService,
+    auditRepository,
+    sessionCookieName: csrf.cookieNames.sessionCookieName,
+  };
+
+  const services: AppServices = {
+    env,
+    db,
+    logger,
+    auditRepository,
+    sessionService,
+    abuseProtection,
+    contactDelivery,
+    csrf,
+    authzDeps,
+  };
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', env.TRUST_PROXY);
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'no-referrer' },
+    }),
+  );
+
+  app.use(
+    cors({
+      origin: (requestOrigin, callback) => {
+        if (!requestOrigin) {
+          callback(null, false);
+          return;
+        }
+        try {
+          const normalized = normalizeOrigin(requestOrigin);
+          callback(null, normalized === allowedOrigin);
+        } catch {
+          callback(null, false);
+        }
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', CSRF_HEADER_NAME, CORRELATION_ID_HEADER, 'Idempotency-Key'],
+      exposedHeaders: [CORRELATION_ID_HEADER, 'Retry-After', 'Idempotency-Replayed'],
+    }),
+  );
+
+  app.use(correlationMiddleware);
+  app.use(createHttpLogger(logger));
+  app.use(cookieParser());
+  app.use(express.json({ limit: '64kb' }));
+
+  app.get('/health', (_req, res) => {
+    res.status(200).json({
+      status: 'ok',
+      service: 'hra-citas-v2-api',
+    });
+  });
+
+  // Resuelve contexto de sesión vigente en PostgreSQL antes de emitir/validar CSRF en /api/v1.
+  app.use(
+    '/api/v1',
+    createActiveSessionContextMiddleware({
+      sessionService,
+      sessionCookieName: csrf.cookieNames.sessionCookieName,
+    }),
+  );
+
+  const apiRouter = Router();
+  apiRouter.use(createCsrfRouter(csrf));
+  // Protección CSRF centralizada para toda ruta mutadora bajo /api/v1 (métodos seguros exentos).
+  apiRouter.use(csrf.csrfProtectionMiddleware);
+
+  if (options.mountApiRoutes) {
+    options.mountApiRoutes(apiRouter, services);
+  }
+
+  app.use('/api/v1', apiRouter);
+
+  app.use(createNotFoundHandler());
+  app.use(csrf.csrfErrorHandler);
+  app.use(createErrorHandler(logger));
+
+  return { app, services };
+}
