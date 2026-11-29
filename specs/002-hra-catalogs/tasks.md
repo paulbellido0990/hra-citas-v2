@@ -71,12 +71,12 @@ comprobar rechazo `403` a `POST`/`DELETE` y al trigger PostgreSQL de singleton.
 
 > **NOTE: Escribir estas pruebas primero y comprobar que fallen antes de implementar US1.**
 
-- [ ] T006 [US1] Crear pruebas TDD de integración sobre PostgreSQL real para consulta autenticada de establecimiento, actualización MFA con idempotencia, conflicto `409`, auditoría `ESTABLISHMENT_UPDATED`, rechazo `403` a `POST`/`DELETE /api/v1/admin/establishment` y restricciones singleton/anti-DELETE en `apps/api/tests/integration/spec002-catalogs.integration.test.ts` (sección US1)
+- [X] T006 [US1] Crear pruebas TDD de integración sobre PostgreSQL real para consulta autenticada de establecimiento, actualización MFA con idempotencia, conflicto `409`, auditoría `ESTABLISHMENT_UPDATED`, rechazo `403` a `POST`/`DELETE /api/v1/admin/establishment` y restricciones singleton/anti-DELETE en `apps/api/tests/integration/spec002-catalogs.integration.test.ts` (sección US1)
 
 ### Implementation for User Story 1
 
-- [ ] T007 [US1] Implementar `EstablishmentService` (`getEstablishment` y `updateEstablishment` con `authorizeInTransaction`, bloqueo `hra_establishment FOR UPDATE` y auditoría `ESTABLISHMENT_UPDATED`) en `apps/api/src/modules/catalogs/establishment.service.ts`, citando `data-model.md` para `hra_establishment.singleton_key`, `hra_establishment.institutional_code`, `hra_establishment.name`, `hra_establishment.address`, `hra_establishment.contact_channel`, `hra_establishment.general_hours`, `hra_establishment.operational_status` y `hra_establishment.is_synthetic` (depende de `T004`, `T006`; `FR-001`–`FR-003`, `FR-011`–`FR-014`)
-- [ ] T008 [US1] Crear el enrutador de catálogos con `GET /api/v1/establishment`, `PUT /api/v1/admin/establishment` y denegación auditada `403` para `POST`/`DELETE /api/v1/admin/establishment` en `apps/api/src/modules/catalogs/catalogs.routes.ts` y montarlo bajo CSRF centralizado en `apps/api/src/app.ts` (depende de `T007`; `FR-001`–`FR-003`, `FR-011`–`FR-013`)
+- [X] T007 [US1] Implementar `EstablishmentService` (`getEstablishment` y `updateEstablishment` con `authorizeInTransaction`, bloqueo `hra_establishment FOR UPDATE` y auditoría `ESTABLISHMENT_UPDATED`) en `apps/api/src/modules/catalogs/establishment.service.ts`, citando `data-model.md` para `hra_establishment.singleton_key`, `hra_establishment.institutional_code`, `hra_establishment.name`, `hra_establishment.address`, `hra_establishment.contact_channel`, `hra_establishment.general_hours`, `hra_establishment.operational_status` y `hra_establishment.is_synthetic` (depende de `T004`, `T006`; `FR-001`–`FR-003`, `FR-011`–`FR-014`)
+- [X] T008 [US1] Crear el enrutador de catálogos con `GET /api/v1/establishment`, `PUT /api/v1/admin/establishment` y denegación auditada `403` para `POST`/`DELETE /api/v1/admin/establishment` en `apps/api/src/modules/catalogs/catalogs.routes.ts` y montarlo bajo CSRF centralizado en `apps/api/src/app.ts` (depende de `T007`; `FR-001`–`FR-003`, `FR-011`–`FR-013`)
 
 **Checkpoint MVP (`US1`)**: Identificación y configuración segura del establecimiento único
 HRA operativas y verificables de forma independiente.
