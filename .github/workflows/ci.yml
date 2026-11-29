@@ -86,6 +86,15 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+      mailpit:
+        image: axllent/mailpit:v1.24
+        ports:
+          - 1025:1025
+          - 8025:8025
+        env:
+          MP_MAX_MESSAGES: 500
+          MP_SMTP_AUTH_ACCEPT_ANY: 1
+          MP_SMTP_AUTH_ALLOW_INSECURE: 1
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:5432/hra_citas_v2_ci
@@ -93,6 +102,10 @@ jobs:
       COOKIE_SECURE: 'false'
       CSRF_SECRET: ci_synthetic_csrf_secret_minimum_32_characters_value
       MFA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 1025
+      MAILPIT_UI_PORT: 8025
+      SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
