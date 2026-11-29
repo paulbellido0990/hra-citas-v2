@@ -1,4 +1,6 @@
 import { Link, Route, Routes } from 'react-router';
+import { LoginPage } from '../features/auth/LoginPage';
+import { AuthProvider } from './AuthContext';
 import { RegisterPage } from '../features/auth/RegisterPage';
 import { VerifyContactPage } from '../features/auth/VerifyContactPage';
 import { Layout } from './Layout';
@@ -121,14 +123,17 @@ function NotFoundPage() {
 
 export function App() {
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route index element={<ShellHomePage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route path="/verify-contact" element={<VerifyContactPage />} />
-        <Route path="/accesibilidad" element={<AccessibilityInfoPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-    </Routes>
+    <AuthProvider>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<ShellHomePage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/verify-contact" element={<VerifyContactPage />} />
+          <Route path="/accesibilidad" element={<AccessibilityInfoPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </AuthProvider>
   );
 }

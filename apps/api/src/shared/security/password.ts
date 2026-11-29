@@ -109,7 +109,7 @@ export function passwordNeedsRehash(hash: string, options: PasswordHashOptions =
 
 let cachedDummyHashPromise: Promise<string> | null = null;
 
-function getDummyHash(): Promise<string> {
+export function getDummyHash(): Promise<string> {
   if (!cachedDummyHashPromise) {
     cachedDummyHashPromise = hashPassword('HraSyntheticDummy!2026#TimingMitigation');
   }
