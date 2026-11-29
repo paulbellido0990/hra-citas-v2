@@ -305,17 +305,21 @@ model SyntheticOutbox {
 }
 
 model HraEstablishment {
-  id                String                         @id @default(uuid()) @db.Uuid
-  singletonKey      Int                            @unique @default(1) @map("singleton_key") @db.SmallInt
-  institutionalCode String                         @unique @map("institutional_code") @db.VarChar(32)
-  name              String                         @db.VarChar(160)
-  address           String                         @db.VarChar(255)
-  contactChannel    String                         @map("contact_channel") @db.VarChar(160)
-  generalHours      String                         @map("general_hours") @db.VarChar(160)
-  operationalStatus EstablishmentOperationalStatus @default(OPERATIONAL) @map("operational_status")
-  isSynthetic       Boolean                        @default(true) @map("is_synthetic")
-  createdAt         DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  schedulingPolicies SchedulingPolicyRevision[]
+  physicians         Physician[]
+  schedules          Schedule[]
+  scheduleExceptions ScheduleException[]
+  id                 String                         @id @default(uuid()) @db.Uuid
+  singletonKey       Int                            @unique @default(1) @map("singleton_key") @db.SmallInt
+  institutionalCode  String                         @unique @map("institutional_code") @db.VarChar(32)
+  name               String                         @db.VarChar(160)
+  address            String                         @db.VarChar(255)
+  contactChannel     String                         @map("contact_channel") @db.VarChar(160)
+  generalHours       String                         @map("general_hours") @db.VarChar(160)
+  operationalStatus  EstablishmentOperationalStatus @default(OPERATIONAL) @map("operational_status")
+  isSynthetic        Boolean                        @default(true) @map("is_synthetic")
+  createdAt          DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   specialties       Specialty[]
   consultationRooms ConsultationRoom[]
@@ -324,18 +328,21 @@ model HraEstablishment {
 }
 
 model Specialty {
-  id              String    @id @default(uuid()) @db.Uuid
-  establishmentId String    @map("establishment_id") @db.Uuid
-  code            String    @db.VarChar(32)
-  codeNormalized  String    @map("code_normalized") @db.VarChar(32)
-  name            String    @db.VarChar(120)
-  nameNormalized  String    @map("name_normalized") @db.VarChar(120)
-  description     String?   @db.VarChar(300)
-  isActive        Boolean   @default(true) @map("is_active")
-  deactivatedAt   DateTime? @map("deactivated_at") @db.Timestamptz(6)
-  isSynthetic     Boolean   @default(true) @map("is_synthetic")
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  physicians        PhysicianSpecialty[]
+  scheduleRevisions ScheduleRevision[]
+  availabilitySlots AvailabilitySlot[]
+  id                String               @id @default(uuid()) @db.Uuid
+  establishmentId   String               @map("establishment_id") @db.Uuid
+  code              String               @db.VarChar(32)
+  codeNormalized    String               @map("code_normalized") @db.VarChar(32)
+  name              String               @db.VarChar(120)
+  nameNormalized    String               @map("name_normalized") @db.VarChar(120)
+  description       String?              @db.VarChar(300)
+  isActive          Boolean              @default(true) @map("is_active")
+  deactivatedAt     DateTime?            @map("deactivated_at") @db.Timestamptz(6)
+  isSynthetic       Boolean              @default(true) @map("is_synthetic")
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment     HraEstablishment   @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
   consultationRooms ConsultationRoom[]
@@ -348,19 +355,23 @@ model Specialty {
 }
 
 model ConsultationRoom {
-  id               String    @id @default(uuid()) @db.Uuid
-  establishmentId  String    @map("establishment_id") @db.Uuid
-  specialtyId      String    @map("specialty_id") @db.Uuid
-  code             String    @db.VarChar(32)
-  codeNormalized   String    @map("code_normalized") @db.VarChar(32)
-  name             String    @db.VarChar(120)
-  nameNormalized   String    @map("name_normalized") @db.VarChar(120)
-  internalLocation String    @map("internal_location") @db.VarChar(160)
-  isActive         Boolean   @default(true) @map("is_active")
-  deactivatedAt    DateTime? @map("deactivated_at") @db.Timestamptz(6)
-  isSynthetic      Boolean   @default(true) @map("is_synthetic")
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  scheduleRevisions   ScheduleRevision[]
+  scheduleOccupancies ScheduleOccupancy[]
+  availabilitySlots   AvailabilitySlot[]
+  scheduleExceptions  ScheduleException[]
+  id                  String              @id @default(uuid()) @db.Uuid
+  establishmentId     String              @map("establishment_id") @db.Uuid
+  specialtyId         String              @map("specialty_id") @db.Uuid
+  code                String              @db.VarChar(32)
+  codeNormalized      String              @map("code_normalized") @db.VarChar(32)
+  name                String              @db.VarChar(120)
+  nameNormalized      String              @map("name_normalized") @db.VarChar(120)
+  internalLocation    String              @map("internal_location") @db.VarChar(160)
+  isActive            Boolean             @default(true) @map("is_active")
+  deactivatedAt       DateTime?           @map("deactivated_at") @db.Timestamptz(6)
+  isSynthetic         Boolean             @default(true) @map("is_synthetic")
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment HraEstablishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
   specialty     Specialty        @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
@@ -371,4 +382,234 @@ model ConsultationRoom {
   @@index([establishmentId, specialtyId, isActive, nameNormalized, id])
   @@index([establishmentId, isActive, nameNormalized, id])
   @@map("consultation_rooms")
+}
+
+enum ScheduleState {
+  PREPARED
+  PUBLISHED
+  WITHDRAWN
+}
+
+enum SchedulingCalendarMode {
+  OPEN
+  CLOSED
+}
+
+model SchedulingPolicyRevision {
+  id              String                       @id @default(uuid()) @db.Uuid
+  establishmentId String                       @map("establishment_id") @db.Uuid
+  version         Int
+  zone            String                       @db.VarChar(64)
+  effectiveFrom   DateTime                     @map("effective_from") @db.Timestamptz(3)
+  effectiveUntil  DateTime?                    @map("effective_until") @db.Timestamptz(3)
+  horizonDays     Int                          @map("horizon_days")
+  slotMinutes     Int                          @map("slot_minutes")
+  weekdays        Int[]
+  establishment   HraEstablishment             @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  shifts          SchedulingShiftWindow[]
+  overrides       SchedulingCalendarOverride[]
+  revisions       ScheduleRevision[]
+
+  @@unique([establishmentId, version])
+  @@unique([establishmentId, effectiveFrom])
+  @@map("scheduling_policy_revisions")
+}
+
+model SchedulingShiftWindow {
+  id          String                   @id @default(uuid()) @db.Uuid
+  policyId    String                   @map("policy_id") @db.Uuid
+  code        String                   @db.VarChar(16)
+  startLocal  DateTime                 @map("start_local") @db.Time(0)
+  endLocal    DateTime                 @map("end_local") @db.Time(0)
+  maxCapacity Int                      @map("max_capacity")
+  policy      SchedulingPolicyRevision @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  revisions   ScheduleRevision[]
+
+  @@unique([policyId, code])
+  @@unique([policyId, id])
+  @@map("scheduling_shift_windows")
+}
+
+model SchedulingCalendarOverride {
+  id         String                   @id @default(uuid()) @db.Uuid
+  policyId   String                   @map("policy_id") @db.Uuid
+  localDate  DateTime                 @map("local_date") @db.Date
+  mode       SchedulingCalendarMode
+  shiftCodes String[]                 @map("shift_codes") @db.VarChar(16)
+  policy     SchedulingPolicyRevision @relation(fields: [policyId], references: [id], onDelete: Restrict)
+
+  @@unique([policyId, localDate])
+  @@map("scheduling_calendar_overrides")
+}
+
+model Physician {
+  id              String                  @id @default(uuid()) @db.Uuid
+  establishmentId String                  @map("establishment_id") @db.Uuid
+  codeNormalized  String                  @map("code_normalized") @db.VarChar(32)
+  displayName     String                  @map("display_name") @db.VarChar(120)
+  isActive        Boolean                 @default(true) @map("is_active")
+  version         Int                     @default(1)
+  establishment   HraEstablishment        @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  specialties     PhysicianSpecialty[]
+  availability    PhysicianAvailability[]
+  revisions       ScheduleRevision[]
+  occupancies     ScheduleOccupancy[]
+  slots           AvailabilitySlot[]
+  exceptions      ScheduleException[]
+
+  @@unique([establishmentId, codeNormalized])
+  @@map("physicians")
+}
+
+model PhysicianSpecialty {
+  physicianId String    @map("physician_id") @db.Uuid
+  specialtyId String    @map("specialty_id") @db.Uuid
+  isActive    Boolean   @default(true) @map("is_active")
+  physician   Physician @relation(fields: [physicianId], references: [id], onDelete: Restrict)
+  specialty   Specialty @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+
+  @@id([physicianId, specialtyId])
+  @@index([specialtyId])
+  @@map("physician_specialties")
+}
+
+model PhysicianAvailability {
+  id          String    @id @default(uuid()) @db.Uuid
+  physicianId String    @map("physician_id") @db.Uuid
+  localDate   DateTime  @map("local_date") @db.Date
+  startsAt    DateTime  @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime  @map("ends_at") @db.Timestamptz(3)
+  isActive    Boolean   @default(true) @map("is_active")
+  physician   Physician @relation(fields: [physicianId], references: [id], onDelete: Restrict)
+
+  @@index([physicianId, localDate, isActive])
+  @@map("physician_availability")
+}
+
+model Schedule {
+  id                String              @id @default(uuid()) @db.Uuid
+  establishmentId   String              @map("establishment_id") @db.Uuid
+  version           Int                 @default(1)
+  currentRevisionId String              @map("current_revision_id") @db.Uuid
+  state             ScheduleState       @default(PREPARED)
+  establishment     HraEstablishment    @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  currentRevision   ScheduleRevision    @relation("CurrentScheduleRevision", fields: [id, currentRevisionId], references: [scheduleId, id], onDelete: NoAction, onUpdate: NoAction)
+  revisions         ScheduleRevision[]  @relation("ScheduleRevisionHistory")
+  occupancy         ScheduleOccupancy?
+  slots             AvailabilitySlot[]
+  exceptions        ScheduleException[]
+
+  @@unique([id, currentRevisionId])
+  @@map("schedules")
+}
+
+model ScheduleRevision {
+  id          String                   @id @default(uuid()) @db.Uuid
+  scheduleId  String                   @map("schedule_id") @db.Uuid
+  revision    Int
+  policyId    String                   @map("policy_id") @db.Uuid
+  shiftId     String                   @map("shift_id") @db.Uuid
+  physicianId String                   @map("physician_id") @db.Uuid
+  specialtyId String                   @map("specialty_id") @db.Uuid
+  roomId      String                   @map("room_id") @db.Uuid
+  localDate   DateTime                 @map("local_date") @db.Date
+  startsAt    DateTime                 @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime                 @map("ends_at") @db.Timestamptz(3)
+  capacity    Int
+  schedule    Schedule                 @relation("ScheduleRevisionHistory", fields: [scheduleId], references: [id], onDelete: Restrict)
+  currentFor  Schedule?                @relation("CurrentScheduleRevision")
+  policy      SchedulingPolicyRevision @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  shift       SchedulingShiftWindow    @relation(fields: [policyId, shiftId], references: [policyId, id], onDelete: Restrict)
+  physician   Physician                @relation(fields: [physicianId], references: [id], onDelete: Restrict)
+  specialty   Specialty                @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  room        ConsultationRoom         @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  slots       ScheduleRevisionSlot[]
+
+  @@unique([scheduleId, revision])
+  @@unique([scheduleId, id])
+  @@index([physicianId, localDate, shiftId])
+  @@index([specialtyId])
+  @@index([roomId])
+  @@map("schedule_revisions")
+}
+
+model ScheduleOccupancy {
+  scheduleId  String           @id @map("schedule_id") @db.Uuid
+  physicianId String           @map("physician_id") @db.Uuid
+  roomId      String           @map("room_id") @db.Uuid
+  startsAt    DateTime         @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime         @map("ends_at") @db.Timestamptz(3)
+  schedule    Schedule         @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  physician   Physician        @relation(fields: [physicianId], references: [id], onDelete: Restrict)
+  room        ConsultationRoom @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  @@map("schedule_occupancies")
+}
+
+model AvailabilitySlot {
+  id          String                 @id @default(uuid()) @db.Uuid
+  scheduleId  String                 @map("schedule_id") @db.Uuid
+  physicianId String                 @map("physician_id") @db.Uuid
+  specialtyId String                 @map("specialty_id") @db.Uuid
+  roomId      String                 @map("room_id") @db.Uuid
+  startsAt    DateTime               @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime               @map("ends_at") @db.Timestamptz(3)
+  schedule    Schedule               @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  physician   Physician              @relation(fields: [physicianId], references: [id], onDelete: Restrict)
+  specialty   Specialty              @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  room        ConsultationRoom       @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  revisions   ScheduleRevisionSlot[]
+  suppression SlotSuppression?
+
+  @@unique([scheduleId, physicianId, specialtyId, roomId, startsAt, endsAt], map: "availability_slots_identity_key")
+  @@unique([scheduleId, id])
+  @@index([startsAt, id])
+  @@index([physicianId, startsAt])
+  @@index([specialtyId, startsAt])
+  @@index([roomId])
+  @@map("availability_slots")
+}
+
+model ScheduleRevisionSlot {
+  scheduleId String           @map("schedule_id") @db.Uuid
+  revisionId String           @map("revision_id") @db.Uuid
+  slotId     String           @map("slot_id") @db.Uuid
+  ordinal    Int
+  revision   ScheduleRevision @relation(fields: [scheduleId, revisionId], references: [scheduleId, id], onDelete: Restrict)
+  slot       AvailabilitySlot @relation(fields: [scheduleId, slotId], references: [scheduleId, id], onDelete: Restrict)
+
+  @@id([revisionId, slotId])
+  @@unique([revisionId, ordinal])
+  @@index([slotId])
+  @@map("schedule_revision_slots")
+}
+
+model SlotSuppression {
+  slotId       String           @id @map("slot_id") @db.Uuid
+  suppressedAt DateTime         @map("suppressed_at") @db.Timestamptz(3)
+  reasonCode   String           @map("reason_code") @db.VarChar(64)
+  slot         AvailabilitySlot @relation(fields: [slotId], references: [id], onDelete: Restrict)
+
+  @@map("slot_suppressions")
+}
+
+model ScheduleException {
+  id              String            @id @default(uuid()) @db.Uuid
+  establishmentId String            @map("establishment_id") @db.Uuid
+  scheduleId      String?           @map("schedule_id") @db.Uuid
+  physicianId     String?           @map("physician_id") @db.Uuid
+  roomId          String?           @map("room_id") @db.Uuid
+  startsAt        DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt          DateTime          @map("ends_at") @db.Timestamptz(3)
+  endedAt         DateTime?         @map("ended_at") @db.Timestamptz(3)
+  reasonCode      String            @map("reason_code") @db.VarChar(64)
+  establishment   HraEstablishment  @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  schedule        Schedule?         @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  physician       Physician?        @relation(fields: [physicianId], references: [id], onDelete: Restrict)
+  room            ConsultationRoom? @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  @@index([scheduleId, startsAt])
+  @@index([physicianId, startsAt])
+  @@index([roomId, startsAt])
+  @@map("schedule_exceptions")
 }
