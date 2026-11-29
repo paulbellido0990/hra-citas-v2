@@ -6,8 +6,11 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   HRA_PERMISSIONS,
+  HRA_ROLE_PERMISSIONS,
   HRA_ROLES,
+  SYNTHETIC_CONSULTATION_ROOMS,
   SYNTHETIC_HOSPITAL_RECORDS,
+  SYNTHETIC_SPECIALTIES,
   seedSyntheticData,
 } from '../../prisma/seeds/synthetic.seed.js';
 import {
@@ -91,22 +94,67 @@ describe('PostgreSQL persistence foundations (isolated empty database)', () => {
     await seedSyntheticData(db.prisma);
     await seedSyntheticData(db.prisma);
 
-    const [roles, permissions, rolePermissions, hospitalRecords, digitalAccounts] =
-      await Promise.all([
-        db.prisma.role.findMany({ orderBy: { code: 'asc' } }),
-        db.prisma.permission.findMany(),
-        db.prisma.rolePermission.findMany(),
-        db.prisma.hospitalRecord.findMany({ orderBy: { syntheticDni: 'asc' } }),
-        db.prisma.digitalAccount.findMany(),
-      ]);
+    const [
+      roles,
+      permissions,
+      rolePermissions,
+      hospitalRecords,
+      digitalAccounts,
+      establishments,
+      specialties,
+      rooms,
+    ] = await Promise.all([
+      db.prisma.role.findMany({ orderBy: { code: 'asc' } }),
+      db.prisma.permission.findMany(),
+      db.prisma.rolePermission.findMany(),
+      db.prisma.hospitalRecord.findMany({ orderBy: { syntheticDni: 'asc' } }),
+      db.prisma.digitalAccount.findMany(),
+      db.prisma.hraEstablishment.findMany(),
+      db.prisma.specialty.findMany(),
+      db.prisma.consultationRoom.findMany(),
+    ]);
+
+    const expectedRolePermissions = Object.values(HRA_ROLE_PERMISSIONS).reduce(
+      (sum, list) => sum + list.length,
+      0,
+    );
 
     expect(roles).toHaveLength(HRA_ROLES.length);
     expect(permissions).toHaveLength(HRA_PERMISSIONS.length);
-    expect(rolePermissions).toHaveLength(13);
+    expect(rolePermissions).toHaveLength(expectedRolePermissions);
     expect(hospitalRecords).toHaveLength(SYNTHETIC_HOSPITAL_RECORDS.length);
     expect(hospitalRecords.every((r) => r.isSynthetic)).toBe(true);
     // Separación estricta: las semillas de hospital_records no crean cuentas digitales automáticamente
     expect(digitalAccounts).toHaveLength(0);
+
+    // Semillas SPEC-002 idempotentes y sin sobrescritura de cambios administrativos
+    expect(establishments).toHaveLength(1);
+    expect(specialties).toHaveLength(SYNTHETIC_SPECIALTIES.length);
+    expect(rooms).toHaveLength(SYNTHETIC_CONSULTATION_ROOMS.length);
+
+    const customHours = 'Lunes a Viernes 08:00 - 16:00 (Editado Admin)';
+    await db.prisma.hraEstablishment.update({
+      where: { singletonKey: 1 },
+      data: { generalHours: customHours },
+    });
+    const inactiveSpecialty = specialties.find((s) => s.codeNormalized === 'GIN-OBS')!;
+    const deactivatedAt = new Date();
+    await db.prisma.specialty.update({
+      where: { id: inactiveSpecialty.id },
+      data: { isActive: false, deactivatedAt },
+    });
+
+    await seedSyntheticData(db.prisma);
+
+    const refreshedEst = await db.prisma.hraEstablishment.findUniqueOrThrow({
+      where: { singletonKey: 1 },
+    });
+    const refreshedSpec = await db.prisma.specialty.findUniqueOrThrow({
+      where: { id: inactiveSpecialty.id },
+    });
+    expect(refreshedEst.generalHours).toBe(customHours);
+    expect(refreshedSpec.isActive).toBe(false);
+    expect(refreshedSpec.deactivatedAt).not.toBeNull();
   });
 
   it('enforces case-insensitive email uniqueness and domain unique constraints', async () => {
