@@ -1,0 +1,947 @@
+openapi: 3.1.0
+info:
+  title: HRA Citas V2 — API de Establecimiento y Catálogos del HRA (SPEC-002)
+  version: 1.0.0
+  license:
+    name: Academic Use — HRA Citas V2
+    url: https://github.com/paulbellido0990/hra-citas-v2
+  description: >
+    Contrato HTTP externo de SPEC-002 para identificación y configuración del
+    establecimiento único HRA, administración de especialidades y consultorios y consulta
+    de catálogos activos. Reutiliza autenticación por cookie HttpOnly, CSRF centralizado,
+    RBAC por recurso/acción, MFA obligatorio en operaciones privilegiadas, idempotencia
+    transaccional y auditoría inmutable de SPEC-001 (el endpoint existente
+    GET /api/v1/admin/audit-logs acepta además las 9 acciones de auditoría de catálogos
+    definidas en data-model.md).
+servers:
+  - url: /api/v1
+    description: API versionada del monolito modular Express
+
+tags:
+  - name: Establishment
+    description: Consulta y configuración administrativa del establecimiento único HRA (RF-016)
+  - name: ActiveCatalogs
+    description: Consulta de especialidades y consultorios activos para personas autenticadas (RF-017)
+  - name: AdminSpecialties
+    description: Administración de especialidades del HRA con MFA obligatorio (RF-017)
+  - name: AdminConsultationRooms
+    description: Administración de consultorios del HRA con MFA obligatorio (RF-017)
+
+security:
+  - SessionCookie: []
+
+paths:
+  /establishment:
+    get:
+      tags: [Establishment]
+      summary: Consultar identificación y configuración vigente del establecimiento HRA (RF-016)
+      operationId: getHraEstablishment
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Identificación vigente del establecimiento único HRA
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstablishmentResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+  /admin/establishment:
+    put:
+      tags: [Establishment]
+      summary: Actualizar configuración administrativa del establecimiento único HRA (RF-016)
+      description: >
+        Exige sesión privilegiada con permiso hra_establishment:manage, MFA verificado,
+        X-CSRF-Token vigente e Idempotency-Key opcional. Las operaciones POST y DELETE sobre
+        este recurso están prohibidas (403 FORBIDDEN auditado) para preservar la unicidad
+        institucional.
+      operationId: updateHraEstablishment
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEstablishmentRequest'
+      responses:
+        '200':
+          description: Configuración del establecimiento HRA actualizada y auditada
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstablishmentResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /catalogs/specialties:
+    get:
+      tags: [ActiveCatalogs]
+      summary: Listar especialidades activas del HRA (RF-017)
+      operationId: listActiveSpecialties
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Página de especialidades activas ordenadas de forma determinista
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialtyPageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+  /catalogs/consultation-rooms:
+    get:
+      tags: [ActiveCatalogs]
+      summary: Listar consultorios activos del HRA con filtro opcional por especialidad activa (RF-017)
+      operationId: listActiveConsultationRooms
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/SpecialtyIdFilterQuery'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: >
+            Página de consultorios activos del HRA. Si specialtyId corresponde a una
+            especialidad inactiva o inexistente, responde una página vacía sin exponer
+            registros inactivos.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsultationRoomPageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+  /admin/specialties:
+    get:
+      tags: [AdminSpecialties]
+      summary: Listar especialidades del HRA para administración (activas e inactivas) (RF-017)
+      operationId: listAdminSpecialties
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CatalogStatusQuery'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Página administrativa de especialidades del HRA
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialtyPageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+    post:
+      tags: [AdminSpecialties]
+      summary: Crear nueva especialidad sintética del HRA (RF-017)
+      operationId: createSpecialty
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSpecialtyRequest'
+      responses:
+        '201':
+          description: Especialidad creada en estado activo y auditada
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialtyResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/specialties/{specialtyId}:
+    patch:
+      tags: [AdminSpecialties]
+      summary: Editar datos de una especialidad del HRA (RF-017)
+      description: >
+        Actualiza código, nombre y/o descripción validando unicidad normalizada frente a
+        especialidades activas e inactivas. El borrado físico (DELETE) está prohibido.
+      operationId: updateSpecialty
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/SpecialtyIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSpecialtyRequest'
+      responses:
+        '200':
+          description: Especialidad actualizada y auditada
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialtyResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/specialties/{specialtyId}/deactivate:
+    post:
+      tags: [AdminSpecialties]
+      summary: Desactivar lógicamente una especialidad sin consultorios activos (RF-017)
+      operationId: deactivateSpecialty
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/SpecialtyIdPath'
+      responses:
+        '200':
+          description: Especialidad desactivada lógicamente (o ya inactiva) y auditada
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialtyResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/specialties/{specialtyId}/reactivate:
+    post:
+      tags: [AdminSpecialties]
+      summary: Reactivar una especialidad previamente desactivada (RF-017)
+      operationId: reactivateSpecialty
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/SpecialtyIdPath'
+      responses:
+        '200':
+          description: Especialidad reactivada (o ya activa) y auditada
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpecialtyResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/consultation-rooms:
+    get:
+      tags: [AdminConsultationRooms]
+      summary: Listar consultorios del HRA para administración (activos e inactivos) (RF-017)
+      operationId: listAdminConsultationRooms
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/SpecialtyIdFilterQuery'
+        - $ref: '#/components/parameters/CatalogStatusQuery'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Página administrativa de consultorios del HRA
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsultationRoomPageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+
+    post:
+      tags: [AdminConsultationRooms]
+      summary: Crear nuevo consultorio sintético asociado a una especialidad activa del HRA (RF-017)
+      operationId: createConsultationRoom
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConsultationRoomRequest'
+      responses:
+        '201':
+          description: Consultorio creado en estado activo y auditado
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsultationRoomResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/consultation-rooms/{roomId}:
+    patch:
+      tags: [AdminConsultationRooms]
+      summary: Editar datos o reasignar especialidad activa de un consultorio del HRA (RF-017)
+      description: >
+        Actualiza código, nombre, ubicación física interna sintética y/o especialidad
+        asociada (exigiendo especialidad activa). El borrado físico (DELETE) está prohibido.
+      operationId: updateConsultationRoom
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/RoomIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateConsultationRoomRequest'
+      responses:
+        '200':
+          description: Consultorio actualizado y auditado
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsultationRoomResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/consultation-rooms/{roomId}/deactivate:
+    post:
+      tags: [AdminConsultationRooms]
+      summary: Desactivar lógicamente un consultorio del HRA (RF-017)
+      operationId: deactivateConsultationRoom
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/RoomIdPath'
+      responses:
+        '200':
+          description: Consultorio desactivado lógicamente (o ya inactivo) y auditado
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsultationRoomResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /admin/consultation-rooms/{roomId}/reactivate:
+    post:
+      tags: [AdminConsultationRooms]
+      summary: Reactivar un consultorio del HRA si su especialidad asociada está activa (RF-017)
+      operationId: reactivateConsultationRoom
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/RoomIdPath'
+      responses:
+        '200':
+          description: Consultorio reactivado (o ya activo) y auditado
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStoreCacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsultationRoomResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/CsrfOrForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-hra_sid
+      description: >
+        Cookie HttpOnly de sesión opaca revocable de SPEC-001 (__Host-hra_sid en TLS;
+        hra_sid en http://127.0.0.1 local).
+
+  headers:
+    CorrelationId:
+      description: Identificador UUIDv4 de correlación de la petición
+      schema:
+        type: string
+        format: uuid
+    NoStoreCacheControl:
+      description: Directiva para impedir almacenamiento en caché de respuestas sensibles/actualizadas
+      schema:
+        type: string
+        const: no-store
+
+  parameters:
+    CorrelationIdHeader:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema:
+        type: string
+        format: uuid
+    CsrfTokenHeader:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    SpecialtyIdPath:
+      name: specialtyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RoomIdPath:
+      name: roomId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SpecialtyIdFilterQuery:
+      name: specialtyId
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+    CatalogStatusQuery:
+      name: status
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [ALL, ACTIVE, INACTIVE]
+        default: ALL
+    SearchQuery:
+      name: search
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 80
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    EstablishmentOperationalStatus:
+      type: string
+      enum: [OPERATIONAL, SCHEDULED_MAINTENANCE]
+
+    EstablishmentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - institutionalCode
+        - name
+        - address
+        - contactChannel
+        - generalHours
+        - operationalStatus
+        - isSynthetic
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        institutionalCode:
+          type: string
+          minLength: 10
+          maxLength: 32
+        name:
+          type: string
+          minLength: 3
+          maxLength: 160
+        address:
+          type: string
+          minLength: 5
+          maxLength: 255
+        contactChannel:
+          type: string
+          minLength: 5
+          maxLength: 160
+        generalHours:
+          type: string
+          minLength: 5
+          maxLength: 160
+        operationalStatus:
+          $ref: '#/components/schemas/EstablishmentOperationalStatus'
+        isSynthetic:
+          type: boolean
+          const: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpdateEstablishmentRequest:
+      type: object
+      additionalProperties: false
+      required: [name, address, contactChannel, generalHours, operationalStatus]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 160
+        address:
+          type: string
+          minLength: 5
+          maxLength: 255
+        contactChannel:
+          type: string
+          minLength: 5
+          maxLength: 160
+        generalHours:
+          type: string
+          minLength: 5
+          maxLength: 160
+        operationalStatus:
+          $ref: '#/components/schemas/EstablishmentOperationalStatus'
+
+    SpecialtyResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - establishmentId
+        - code
+        - name
+        - description
+        - isActive
+        - deactivatedAt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          pattern: '^[A-Z0-9][A-Z0-9_-]{1,31}$'
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+        description:
+          type: [string, 'null']
+          maxLength: 300
+        isActive:
+          type: boolean
+        deactivatedAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    SpecialtyPageResponse:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpecialtyResponse'
+        nextCursor:
+          type: [string, 'null']
+          format: uuid
+
+    CreateSpecialtyRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          minLength: 2
+          maxLength: 32
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+        description:
+          type: [string, 'null']
+          maxLength: 300
+
+    UpdateSpecialtyRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        code:
+          type: string
+          minLength: 2
+          maxLength: 32
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+        description:
+          type: [string, 'null']
+          maxLength: 300
+
+    ConsultationRoomResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - establishmentId
+        - specialtyId
+        - specialtyCode
+        - specialtyName
+        - code
+        - name
+        - internalLocation
+        - isActive
+        - deactivatedAt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        establishmentId:
+          type: string
+          format: uuid
+        specialtyId:
+          type: string
+          format: uuid
+        specialtyCode:
+          type: string
+          pattern: '^[A-Z0-9][A-Z0-9_-]{1,31}$'
+        specialtyName:
+          type: string
+          minLength: 3
+          maxLength: 120
+        code:
+          type: string
+          pattern: '^[A-Z0-9][A-Z0-9_-]{1,31}$'
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+        internalLocation:
+          type: string
+          minLength: 3
+          maxLength: 160
+        isActive:
+          type: boolean
+        deactivatedAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ConsultationRoomPageResponse:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsultationRoomResponse'
+        nextCursor:
+          type: [string, 'null']
+          format: uuid
+
+    CreateConsultationRoomRequest:
+      type: object
+      additionalProperties: false
+      required: [specialtyId, code, name, internalLocation]
+      properties:
+        specialtyId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 2
+          maxLength: 32
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+        internalLocation:
+          type: string
+          minLength: 3
+          maxLength: 160
+
+    UpdateConsultationRoomRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        specialtyId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 2
+          maxLength: 32
+        name:
+          type: string
+          minLength: 3
+          maxLength: 120
+        internalLocation:
+          type: string
+          minLength: 3
+          maxLength: 160
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message, correlationId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string
+          format: uuid
+
+  responses:
+    ValidationError:
+      description: Error de validación de entrada, cursor o formato
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: No autenticado, sesión expirada/revocada o MFA requerido
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    CsrfOrForbiddenError:
+      description: Token CSRF inválido, permiso RBAC insuficiente u operación prohibida
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Especialidad o consultorio no encontrado en el establecimiento HRA
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: >
+        Conflicto de negocio o idempotencia (DUPLICATE_CATALOG_CODE, DUPLICATE_CATALOG_NAME,
+        SPECIALTY_HAS_ACTIVE_ROOMS, SPECIALTY_INACTIVE o IDEMPOTENCY_CONFLICT)
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
