@@ -1,0 +1,98 @@
+import { useEffect, useRef } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router';
+
+interface NavigationItem {
+  to: string;
+  label: string;
+  end?: boolean;
+}
+
+const NAVIGATION_ITEMS: ReadonlyArray<NavigationItem> = [
+  { to: '/', label: 'Inicio', end: true },
+  { to: '/accesibilidad', label: 'Accesibilidad' },
+];
+
+export function Layout() {
+  const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const previousPathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    if (previousPathnameRef.current !== location.pathname) {
+      previousPathnameRef.current = location.pathname;
+      mainRef.current?.focus();
+    }
+  }, [location.pathname]);
+
+  const routeAnnouncement =
+    location.pathname === '/accesibilidad'
+      ? 'Sección de accesibilidad WCAG 2.2 AA cargada.'
+      : location.pathname === '/'
+        ? 'Página principal de HRA Citas V2 cargada.'
+        : 'Ruta no encontrada en HRA Citas V2.';
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-sky-900 focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Saltar al contenido principal
+      </a>
+
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-lg font-bold tracking-tight text-slate-900">HRA Citas V2</span>
+            <span className="inline-flex items-center rounded-full border border-sky-800 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-900">
+              Entorno con datos sintéticos
+            </span>
+          </div>
+
+          <nav aria-label="Navegación principal">
+            <ul className="flex flex-wrap items-center gap-2">
+              {NAVIGATION_ITEMS.map((item) => (
+                <li key={item.to}>
+                  <NavLink
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) =>
+                      [
+                        'inline-flex min-h-11 items-center rounded-md px-3.5 py-2 text-sm font-medium',
+                        isActive
+                          ? 'bg-sky-900 text-white'
+                          : 'bg-white text-slate-800 hover:bg-slate-100 hover:text-slate-950',
+                      ].join(' ')
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </div>
+      </header>
+
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {routeAnnouncement}
+      </div>
+
+      <main
+        id="main-content"
+        ref={mainRef}
+        tabIndex={-1}
+        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 outline-none sm:px-6 sm:py-10"
+      >
+        <Outlet />
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-1 px-4 py-4 text-sm text-slate-700 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <p>Hospital Regional de Ayacucho — Plataforma administrativa de citas.</p>
+          <p>Cumplimiento base WCAG 2.2 AA · Sin datos personales reales.</p>
+        </div>
+      </footer>
+    </div>
+  );
+}

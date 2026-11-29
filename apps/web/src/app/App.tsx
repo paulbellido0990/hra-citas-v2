@@ -1,11 +1,124 @@
+import { Link, Route, Routes } from 'react-router';
+import { Layout } from './Layout';
+
+function ShellHomePage() {
+  return (
+    <section aria-labelledby="shell-home-heading" className="space-y-6">
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+        <h1
+          id="shell-home-heading"
+          className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl"
+        >
+          HRA Citas V2
+        </h1>
+        <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-700">
+          Base web reutilizable para gestión administrativa de citas del Hospital Regional de
+          Ayacucho. Opera exclusivamente con datos sintéticos, sesiones seguras mediante cookies
+          HttpOnly y protección CSRF ligada al contexto de sesión.
+        </p>
+
+        <dl className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+              Alcance
+            </dt>
+            <dd className="mt-1 text-sm font-medium text-slate-900">
+              Gestión administrativa exclusiva del HRA
+            </dd>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+              Seguridad HTTP
+            </dt>
+            <dd className="mt-1 text-sm font-medium text-slate-900">
+              Cookies HttpOnly, X-CSRF-Token y X-Correlation-Id
+            </dd>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+              Accesibilidad
+            </dt>
+            <dd className="mt-1 text-sm font-medium text-slate-900">
+              Estructura semántica y teclado WCAG 2.2 AA
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+  );
+}
+
+function AccessibilityInfoPage() {
+  return (
+    <section aria-labelledby="a11y-heading" className="space-y-6">
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+        <h1
+          id="a11y-heading"
+          className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl"
+        >
+          Accesibilidad y navegación por teclado
+        </h1>
+        <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-700">
+          Esta estructura base implementa puntos de referencia semánticos, enlace de salto al
+          contenido principal, foco visible de alto contraste, anuncios de estado accesibles y áreas
+          interactivas compatibles con WCAG 2.2 nivel AA.
+        </p>
+
+        <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-800">
+          <li>Use la tecla Tab para desplazarse por todos los controles interactivos.</li>
+          <li>
+            El enlace «Saltar al contenido principal» aparece al enfocar al inicio de la página.
+          </li>
+          <li>
+            No se almacenan credenciales ni tokens de sesión en el almacenamiento local del
+            navegador.
+          </li>
+        </ul>
+
+        <div className="mt-6">
+          <Link
+            to="/"
+            className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
+          >
+            Volver al inicio
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function NotFoundPage() {
+  return (
+    <section aria-labelledby="not-found-heading" className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+        <h1 id="not-found-heading" className="text-2xl font-bold tracking-tight text-slate-900">
+          Página no encontrada
+        </h1>
+        <p className="mt-2 text-base text-slate-700">
+          La ruta solicitada no está disponible en el shell actual de HRA Citas V2.
+        </p>
+        <div className="mt-5">
+          <Link
+            to="/"
+            className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
+          >
+            Volver al inicio
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function App() {
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center px-6 py-12">
-      <h1 className="text-3xl font-bold tracking-tight text-slate-900">HRA Citas V2</h1>
-      <p className="mt-3 text-base text-slate-700">
-        Entorno base de desarrollo inicializado para gestión administrativa de citas del HRA con
-        datos sintéticos.
-      </p>
-    </main>
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<ShellHomePage />} />
+        <Route path="/accesibilidad" element={<AccessibilityInfoPage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Routes>
   );
 }

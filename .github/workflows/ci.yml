@@ -142,5 +142,11 @@ jobs:
       - name: Run API unit and PostgreSQL persistence tests
         run: npm test
 
+      - name: Install Playwright Chromium for E2E & WCAG 2.2 AA tests
+        run: npx --workspace apps/web playwright install --with-deps chromium
+
+      - name: Run Web Playwright E2E and WCAG 2.2 AA accessibility tests
+        run: npm run test:e2e
+
       - name: Validate Docker Compose configuration
         run: docker compose -f docker/docker-compose.yml config -q
