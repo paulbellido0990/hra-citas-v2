@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
@@ -60,6 +60,14 @@ function AdminCatalogsPanel() {
   const specialtyHeadingRef = useRef<HTMLHeadingElement>(null);
   const roomHeadingRef = useRef<HTMLHeadingElement>(null);
   const specialtySelectRef = useRef<HTMLSelectElement>(null);
+  const pendingPageFocus = useRef<(() => void) | null>(null);
+
+  useLayoutEffect(() => {
+    if (busy || !pendingPageFocus.current) return;
+    const focus = pendingPageFocus.current;
+    pendingPageFocus.current = null;
+    focus();
+  }, [busy]);
 
   const reportError = useCallback((cause: unknown, fallback: string) => {
     const message = cause instanceof ApiClientError ? cause.message : fallback;
@@ -327,7 +335,7 @@ function AdminCatalogsPanel() {
       append(data.items);
       setCursor(data.nextCursor);
       setFeedback(`Se cargaron ${data.items.length} ${label}.`);
-      if (!data.nextCursor) requestAnimationFrame(focus);
+      if (!data.nextCursor) pendingPageFocus.current = focus;
     } catch (cause) {
       reportError(cause, `No fue posible cargar más ${label}.`);
     } finally {
