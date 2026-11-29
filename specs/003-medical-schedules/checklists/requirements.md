@@ -34,7 +34,7 @@
 ## Notes
 
 - Se contrastaron las seis filas de RF-018 a RF-023 en D4, edición 1.1, anexo A.
-- La revisión con `speckit-clarify` precisó elegibilidad al publicar, bloqueo de
-  oferta frente a ocupación y consulta sin reserva.
-- Este checklist acredita calidad documental. La aprobación de horarios, duración,
-  límites, ventanas, calendario y atribuciones institucionales sigue pendiente.
+- `speckit-clarify` incorporó los valores y permisos DEMO aprobados en COM-033 y
+  verificó su correspondencia con FR-003–FR-009, FR-011 y los escenarios existentes.
+- Se conservaron los 27 escenarios y los siete criterios de éxito. La aprobación
+  funcional se limita a la DEMO. La validación institucional tiene alcance separado.

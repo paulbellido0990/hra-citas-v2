@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-29
 
-**Status**: Borrador para revisión humana
+**Status**: Políticas DEMO aprobadas en COM-033
 
 **Input**: COM-032 y Documentación Maestra HRA, edición 1.1, anexo A, RF-018–RF-023.
 
@@ -181,6 +181,41 @@ teclado en vistas móvil y escritorio, y revisar sus estados con lector de panta
   El recorrido termina en la consulta informativa. Las reservas se tratarán en
   su propia especificación.
 
+#### Decisiones DEMO aprobadas en COM-033
+
+| Parámetro | Valor de arranque DEMO |
+| --- | --- |
+| Días de atención | Lunes a sábado. Domingo sin atención por defecto |
+| Turno mañana | 08:00–12:00, máximo inicial de 12 cupos |
+| Turno tarde | 14:00–17:00, máximo inicial de 9 cupos |
+| Duración inicial | 20 minutos por atención |
+| Horizonte de publicación | 30 días |
+| Zona horaria | `America/Lima` |
+| Feriados y excepciones | Configuración manual con autorización y auditoría |
+
+Los valores son configurables, se validan antes de aplicarlos y quedan auditados.
+Son parámetros de demostración y carecen de carácter institucional oficial.
+Los inicios publicados deben ser futuros en la zona de la programación. La
+habilitación excepcional de un día requiere configuración expresa y
+disponibilidad médica autorizada.
+
+| Rol | Acciones de SPEC-003 para la DEMO |
+| --- | --- |
+| PACIENTE | Consultar disponibilidad publicada |
+| ADMISION_HRA | Consultar disponibilidad, administrar médicos, preparar agendas, publicar, modificar capacidad, aplicar bloqueos, retirar y reanudar |
+| ADMIN_SEGURIDAD | Consultar disponibilidad, mantener parámetros y calendario autorizados, y revisar la auditoría de seguridad |
+
+Los permisos de SPEC-001 y SPEC-002 se conservan. Toda acción administrativa
+requiere un permiso explícito para el recurso y la acción, además de MFA
+verificado. La misma persona puede preparar y publicar si tiene ambos permisos.
+Los permisos de programación permiten la lectura administrativa mínima para
+ejercer y revisar esas acciones.
+
+Una agenda publicada se retira antes de editarla. La versión modificada se
+valida y se publica mediante una acción expresa. Levantar un bloqueo o reactivar
+un recurso tampoco repone automáticamente los cupos retirados.
+
+
 ### Edge Cases
 
 - Hora de inicio igual a la de fin, cambio de fecha, intervalo transcurrido o
@@ -313,12 +348,7 @@ teclado en vistas móvil y escritorio, y revisar sus estados con lector de panta
 - **Alcance excluido.** Reserva, cancelación y reprogramación de citas, emisión de
   tickets, gestión de pacientes, referencias, integraciones externas, IA y operación
   multisede quedan fuera de SPEC-003.
-- **Parámetros que requieren aprobación humana.** Horarios, duración por atención,
-  topes, horizonte de publicación y calendario de excepciones se configuran para
-  el alcance autorizado. La especificación no asigna valores oficiales. Ante
-  parámetros requeridos ausentes o vencidos, se impide publicar.
-- **Atribuciones que requieren aprobación humana.** Debe confirmarse qué perfiles
-  institucionales preparan, publican, retiran y reanudan agendas, y si se requiere
-  segregación entre esas funciones. Hasta su aprobación se exige permiso explícito
-  por acción y se deniega cualquier atribución no concedida. Las pruebas pueden
-  acreditar permisos sintéticos sin afirmar designaciones reales.
+- **Vigencia de parámetros.** La DEMO usa las decisiones de COM-033. Los valores
+  requeridos deben encontrarse autorizados y vigentes al publicar. Ante ausencia
+  o vencimiento de un parámetro requerido se impide publicar. La adopción para
+  operación institucional requiere aprobación independiente.
