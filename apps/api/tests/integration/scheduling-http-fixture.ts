@@ -5,7 +5,12 @@ import type { CreatedApp } from '../../src/app.js';
 import type { AuthLevel, RoleCode } from '../../src/generated/prisma/client.js';
 
 export const schedulingOrigin = 'http://127.0.0.1:5173';
-export async function schedulingActor(created: CreatedApp, role: RoleCode, level?: AuthLevel) {
+export async function schedulingActor(
+  created: CreatedApp,
+  role: RoleCode,
+  level?: AuthLevel,
+  coverage?: Set<string>,
+) {
   const prisma = created.services.db.prisma;
   const grant = await prisma.role.findUniqueOrThrow({ where: { code: role } });
   const account = await prisma.digitalAccount.create({
@@ -31,7 +36,8 @@ export async function schedulingActor(created: CreatedApp, role: RoleCode, level
   function validate(call: Test, method: string, route: string) {
     const correlation = randomUUID();
     return call.set('X-Correlation-Id', correlation).expect((reply) => {
-      checkSchedulingResponse(method, route, reply, correlation);
+      const operation = checkSchedulingResponse(method, route, reply, correlation);
+      if (operation) coverage?.add(operation);
     });
   }
   return {

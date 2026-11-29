@@ -34,9 +34,10 @@ it('enforces capacity and policy boundaries, preserves slot identity and reopens
         WEB_BASE_URL: schedulingOrigin,
       }),
     });
-    const sender = await schedulingActor(app, 'ADMISION_HRA');
-    const admin = await schedulingActor(app, 'ADMIN_SEGURIDAD');
-    const patient = await schedulingActor(app, 'PACIENTE');
+    const operations = new Set<string>();
+    const sender = await schedulingActor(app, 'ADMISION_HRA', undefined, operations);
+    const admin = await schedulingActor(app, 'ADMIN_SEGURIDAD', undefined, operations);
+    const patient = await schedulingActor(app, 'PACIENTE', undefined, operations);
     const first = await admin.get(base + '/policy').expect(200);
     const prep = await sender.get(base + '/policy?view=preparation&date=2026-12-01').expect(200);
     expect(prep.body).toMatchObject({
@@ -70,6 +71,9 @@ it('enforces capacity and policy boundaries, preserves slot identity and reopens
         })
         .expect(201)
     ).body;
+    expect((await sender.get(base + '/physicians').expect(200)).body.items).toContainEqual(
+      physician,
+    );
     const date = '2026-12-01';
     const hours = { date, startLocal: '08:00', endLocal: '12:00' };
     await sender
@@ -235,6 +239,39 @@ it('enforces capacity and policy boundaries, preserves slot identity and reopens
       .expect(200);
     expect((await patient.get(query).expect(200)).body.total).toBe(1);
 
+    const physicianRoute = base + '/physicians/' + physician.id;
+    const profile = {
+      code: physician.code,
+      displayName: physician.displayName,
+      specialtyIds: physician.specialtyIds,
+      reasonCode,
+    };
+    const currentProfile = await prisma.physician.findUniqueOrThrow({
+      where: { id: physician.id },
+    });
+    const deactivated = await sender
+      .send('patch', physicianRoute, {
+        ...profile,
+        isActive: false,
+        expectedVersion: currentProfile.version,
+      })
+      .expect(200);
+    expect((await patient.get(query).expect(200)).body.total).toBe(0);
+    const reactivated = await sender
+      .send('patch', physicianRoute, {
+        ...profile,
+        isActive: true,
+        expectedVersion: deactivated.body.version,
+      })
+      .expect(200);
+    expect(reactivated.body.id).toBe(physician.id);
+    expect((await patient.get(query).expect(200)).body.total).toBe(0);
+    const currentPublication = await prisma.schedule.findUniqueOrThrow({
+      where: { id: created.id },
+    });
+    await sender
+      .send('post', route + '/resume', { expectedVersion: currentPublication.version, reasonCode })
+      .expect(200);
     const expires = '2026-12-01T12:10:00.000Z';
     clock.set('2026-12-01T12:05:00.000Z');
     const finite = await admin
@@ -282,6 +319,7 @@ it('enforces capacity and policy boundaries, preserves slot identity and reopens
         },
       }),
     ).not.toBeNull();
+    expect(operations.size).toBe(17);
     await app.drainBackgroundWork();
   } finally {
     await f.dispose();

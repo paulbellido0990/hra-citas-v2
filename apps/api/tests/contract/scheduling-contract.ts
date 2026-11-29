@@ -148,6 +148,6 @@ export function checkSchedulingResponse(
     const operation = methods[method];
     if (operation)
       expectSchedulingResponse(operation.operationId, reply, reply.status, correlation);
-    return;
+    return operation?.operationId;
   }
 }

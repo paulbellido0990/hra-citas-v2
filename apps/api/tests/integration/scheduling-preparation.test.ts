@@ -134,6 +134,118 @@ it('serializes both arrival orders for physician overlap, room overlap and accum
         await locker.query('ROLLBACK');
       }
     }
+    const calendar = ['2026-12-08', '2026-12-09'];
+    const physicianProfile = await prisma.physician.findUniqueOrThrow({ where: { id: first } });
+    await a
+      .send('put', base + '/physicians/' + first + '/availability', {
+        expectedVersion: physicianProfile.version,
+        reasonCode: 'SCHEDULE_CORRECTION',
+        windows: [...days, ...calendar].map((date) => ({
+          date,
+          startLocal: '08:00',
+          endLocal: '12:00',
+        })),
+      })
+      .expect(200);
+    const roomPath = '/admin/consultation-rooms/' + room.id;
+    for (const [index, date] of calendar.entries()) {
+      const assignment = {
+        date,
+        physicianId: first,
+        specialtyId: room.specialtyId,
+        roomId: room.id,
+        shiftCode: 'AM',
+        startLocal: '08:00',
+        endLocal: '09:00',
+        capacity: 1,
+      };
+      const prepared = (await a.send('post', base + '/schedules', assignment).expect(201)).body;
+      const retire = () => admin.send('post', roomPath + '/deactivate', {});
+      const edit = () =>
+        a.send('patch', base + '/schedules/' + prepared.id, {
+          ...assignment,
+          capacity: 2,
+          expectedVersion: prepared.version,
+          reasonCode: 'CAPACITY_ADJUSTMENT',
+        });
+      const [firstOperation, secondOperation] = index === 0 ? [retire, edit] : [edit, retire];
+      await locker.query('BEGIN');
+      try {
+        await locker.query('SELECT id FROM hra_establishment WHERE singleton_key=1 FOR UPDATE');
+        const leading = firstOperation().then((reply) => reply);
+        let trailing: typeof leading | undefined;
+        try {
+          await waitForBlockedTransactions(observer, pid, 1);
+          trailing = secondOperation().then((reply) => reply);
+          await waitForBlockedTransactions(observer, pid, 2);
+        } finally {
+          await locker.query('ROLLBACK');
+          const [one, two] = await Promise.all([leading, trailing]);
+          expect(one.status).toBe(200);
+          expect(two?.status).toBe(index === 0 ? 409 : 200);
+          if (index === 0) expect(two?.body.code).toBe('INVALID_ASSIGNMENT');
+        }
+      } finally {
+        await locker.query('ROLLBACK');
+      }
+      await admin.send('post', roomPath + '/reactivate', {}).expect(200);
+    }
+    const sunday = '2026-12-06';
+    const planning = {
+      date: sunday,
+      physicianId: first,
+      roomId: room.id,
+      specialtyId: room.specialtyId,
+      shiftCode: 'AM',
+      startLocal: '08:00',
+      endLocal: '09:00',
+      capacity: 0,
+    };
+    const profile = await prisma.physician.findUniqueOrThrow({ where: { id: first } });
+    await a
+      .send('put', base + '/physicians/' + first + '/availability', {
+        expectedVersion: profile.version,
+        reasonCode: 'SCHEDULE_CORRECTION',
+        windows: [...days, sunday].map((date) => ({
+          date,
+          startLocal: '08:00',
+          endLocal: '12:00',
+        })),
+      })
+      .expect(200);
+    await a.send('post', base + '/schedules', planning).expect(409);
+    const today = { ...planning, date: '2026-12-10' };
+    await a.send('post', base + '/schedules', today).expect(409);
+    const {
+      id: policyId,
+      version: latest,
+      effectiveFrom: latestStart,
+      ...terms
+    } = (await admin.get(base + '/policy').expect(200)).body;
+    expect(policyId && latestStart).toBeTruthy();
+    clock.set('2026-12-01T12:01:00Z');
+    await admin
+      .send('put', base + '/policy', {
+        ...terms,
+        expectedVersion: latest,
+        reasonCode: 'DEMO_CONFIGURATION',
+        overrides: [
+          { date: sunday, mode: 'OPEN', shiftCodes: ['AM'] },
+          { date: '2026-12-07', mode: 'CLOSED' },
+        ],
+      })
+      .expect(200);
+    await a.send('post', base + '/schedules', { ...planning, capacity: -1 }).expect(400);
+    await a.send('post', base + '/schedules', { ...planning, capacity: 0.5 }).expect(400);
+    await a.send('post', base + '/schedules', { ...planning, date: '2026-12-07' }).expect(409);
+    const zero = (await a.send('post', base + '/schedules', planning).expect(201)).body;
+    await a
+      .send('post', base + '/schedules/' + zero.id + '/publish', {
+        expectedVersion: zero.version,
+        reasonCode: 'SCHEDULE_CORRECTION',
+      })
+      .expect(200);
+    expect((await a.get('/scheduling/availability?date=' + sunday).expect(200)).body.total).toBe(0);
     clock.set('2026-12-01T12:59:00Z');
     const clockActor = await schedulingActor(app, 'ADMISION_HRA');
     await locker.query('BEGIN');
@@ -160,8 +272,8 @@ it('serializes both arrival orders for physician overlap, room overlap and accum
     expect(expired.status).toBe(409);
     expect(expired.body.code).toBe('OUTSIDE_POLICY');
     console.info('Scheduling singleton barriers observed (ms):', times.join(', '));
-    expect(await prisma.scheduleOccupancy.count()).toBe(6);
-    expect(await prisma.scheduleRevision.count()).toBe(6);
+    expect(await prisma.scheduleOccupancy.count()).toBe(9);
+    expect(await prisma.scheduleRevision.count()).toBe(10);
     await app.drainBackgroundWork();
   } finally {
     await f.dispose();

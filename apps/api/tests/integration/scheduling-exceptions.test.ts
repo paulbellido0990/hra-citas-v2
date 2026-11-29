@@ -9,7 +9,7 @@ import {
 } from './scheduling-fixture.js';
 import { schedulingActor, schedulingOrigin } from './scheduling-http-fixture.js';
 
-it('keeps occupancy and suppresses each slot once when blockers race publication in either order', async () => {
+it('keeps occupancy and suppresses each slot once when blockers race publication, capacity changes and reactivation in either order', async () => {
   const f = await createSchedulingTestDatabase();
   try {
     f.deploy();
@@ -44,7 +44,14 @@ it('keeps occupancy and suppresses each slot once when blockers race publication
         })
         .expect(201)
     ).body;
-    const dates = ['2026-12-01', '2026-12-02'];
+    const dates = [
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+      '2026-12-05',
+      '2026-12-07',
+    ];
     const windows = dates.map((date) => ({ date, startLocal: '08:00', endLocal: '09:00' }));
     await a
       .send('put', base + '/physicians/' + physician.id + '/availability', {
@@ -58,15 +65,19 @@ it('keeps occupancy and suppresses each slot once when blockers race publication
     const pid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!
       .pid;
     for (const [index, window] of windows.entries()) {
+      const mode = Math.floor(index / 2);
+      const assignment = {
+        ...window,
+        physicianId: physician.id,
+        specialtyId: room.specialtyId,
+        roomId: room.id,
+        shiftCode: 'AM',
+      };
       const prepared = (
         await a
           .send('post', base + '/schedules', {
-            ...window,
-            physicianId: physician.id,
-            specialtyId: room.specialtyId,
-            roomId: room.id,
-            shiftCode: 'AM',
-            capacity: 2,
+            ...assignment,
+            capacity: mode === 1 ? 1 : 2,
           })
           .expect(201)
       ).body;
@@ -80,12 +91,48 @@ it('keeps occupancy and suppresses each slot once when blockers race publication
         reasonCode: 'ABSENCE',
       };
       const reasonCode = 'SCHEDULE_CORRECTION';
-      const publish = () =>
-        a
-          .send('post', path + '/publish', { expectedVersion: prepared.version, reasonCode })
-          .expect(200);
+      const publish = (expectedVersion: number) =>
+        a.send('post', path + '/publish', { expectedVersion, reasonCode }).expect(200);
       const block = () => b.send('post', base + '/exceptions', target).expect(201);
-      const [first, second] = index === 0 ? [publish, block] : [block, publish];
+      const physicianRoute = base + '/physicians/' + physician.id;
+      const current = await prisma.physician.findUniqueOrThrow({ where: { id: physician.id } });
+      const profile = {
+        code: current.codeNormalized,
+        displayName: current.displayName,
+        specialtyIds: [room.specialtyId],
+        reasonCode,
+      };
+      const beforeRace = mode === 2 ? (await publish(prepared.version)).body : null;
+      if (mode === 2)
+        await a
+          .send('patch', physicianRoute, {
+            ...profile,
+            isActive: false,
+            expectedVersion: current.version,
+          })
+          .expect(200);
+      const companion =
+        mode === 0
+          ? () => publish(prepared.version)
+          : mode === 1
+            ? () =>
+                a
+                  .send('patch', path, {
+                    ...assignment,
+                    capacity: 2,
+                    expectedVersion: prepared.version,
+                    reasonCode,
+                  })
+                  .expect(200)
+            : () =>
+                a
+                  .send('patch', physicianRoute, {
+                    ...profile,
+                    isActive: true,
+                    expectedVersion: current.version + 1,
+                  })
+                  .expect(200);
+      const [first, second] = index % 2 === 0 ? [companion, block] : [block, companion];
       await holder.query('BEGIN');
       let publications: Awaited<ReturnType<typeof publish>>[] = [];
       try {
@@ -104,7 +151,9 @@ it('keeps occupancy and suppresses each slot once when blockers race publication
         await holder.query('ROLLBACK');
       }
       const previousBlock = publications.find((reply) => reply.status === 201)?.body;
-      const published = publications.find((reply) => reply.status === 200)?.body;
+      const changed = publications.find((reply) => reply.status === 200)?.body;
+      const published =
+        mode === 0 ? changed : mode === 1 ? (await publish(changed.version)).body : beforeRace;
       const extra = (
         await a
           .send('post', base + '/exceptions', {
@@ -115,18 +164,18 @@ it('keeps occupancy and suppresses each slot once when blockers race publication
           .expect(201)
       ).body;
       const url = '/scheduling/availability?date=' + window.date;
-      expect((await patient.get(url).expect(200)).body.total).toBe(1);
+      expect((await patient.get(url).expect(200)).body.total).toBe(mode === 2 ? 0 : 1);
       expect(
         await prisma.slotSuppression.count({ where: { slot: { scheduleId: prepared.id } } }),
-      ).toBe(1);
+      ).toBe(mode === 2 ? 2 : 1);
       expect(await prisma.scheduleOccupancy.count({ where: { scheduleId: prepared.id } })).toBe(1);
       await b
         .send('post', base + '/exceptions/' + previousBlock.id + '/end', { reasonCode })
         .expect(200);
       const resume = { expectedVersion: published.version, reasonCode };
-      await a.send('post', path + '/resume', resume).expect(409);
+      if (mode !== 2) await a.send('post', path + '/resume', resume).expect(409);
       await b.send('post', base + '/exceptions/' + extra.id + '/end', { reasonCode }).expect(200);
-      expect((await patient.get(url).expect(200)).body.total).toBe(1);
+      expect((await patient.get(url).expect(200)).body.total).toBe(mode === 2 ? 0 : 1);
       await a.send('post', path + '/resume', resume).expect(200);
       expect((await patient.get(url).expect(200)).body.total).toBe(2);
     }
