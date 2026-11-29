@@ -4,6 +4,7 @@ import { HttpError } from '../../shared/http/errors.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import { isSlotAttendable, loadBookableSlot } from './appointment-eligibility.js';
 import type { AppointmentTransactionContext } from './appointment-transaction.js';
+import { hasPendingExpiryReconciliation } from './appointment-impact-sweep.js';
 import { assertDemoEligibility } from './demo-eligibility.js';
 
 type Tx = Prisma.TransactionClient;
@@ -152,7 +153,17 @@ export async function ownTicket(
   if (!ticket) throw missingAppointment();
   const a = ticket.assignment;
   const active = a.occupancies.length > 0;
-  const attendable = active && (await isSlotAttendable(tx, a.slotId, now));
+  const [impact] = active
+    ? await tx.$queryRaw<{ pending: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM appointment_impacts
+      WHERE appointment_id=${appointmentId}::uuid AND assignment_id=${a.id}::uuid AND resolved_at IS NULL) AS pending
+  `
+    : [];
+  const attendable =
+    active &&
+    !impact?.pending &&
+    !(await hasPendingExpiryReconciliation(tx, a.recordedAt, a.startsAt, now)) &&
+    (await isSlotAttendable(tx, a.slotId, now));
   return {
     id: ticket.id,
     appointmentId,

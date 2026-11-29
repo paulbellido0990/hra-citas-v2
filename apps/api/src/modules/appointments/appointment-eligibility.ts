@@ -36,7 +36,7 @@ export async function isSlotAttendable(
   now: Date,
 ): Promise<boolean> {
   const [row] = await tx.$queryRaw<[{ valid: boolean }]>`
-    ${schedulingEligibility(now, 'care')}
+    ${schedulingEligibility(now, 'care', slotId)}
     SELECT EXISTS (SELECT 1 FROM candidates WHERE id = ${slotId}::uuid AND valid) AS valid
   `;
   return row.valid;

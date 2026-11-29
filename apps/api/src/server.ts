@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { sweepAppointmentImpacts } from './modules/appointments/appointment-impact-sweep.js';
 import { createApp } from './app.js';
 import { getEnv } from './config/env.js';
 import { disconnectDatabase, getDatabaseContext } from './shared/db/prisma.js';
@@ -14,7 +15,7 @@ export function startServer(): StartedServer {
   const env = getEnv();
   const logger = createLogger();
   const db = getDatabaseContext();
-  const { app, drainBackgroundWork } = createApp({ env, db, logger });
+  const { app, services, drainBackgroundWork } = createApp({ env, db, logger });
 
   const server = app.listen(env.API_PORT, env.API_HOST, () => {
     logger.info(
@@ -22,6 +23,18 @@ export function startServer(): StartedServer {
       'HRA Citas V2 API escuchando conexiones',
     );
   });
+
+  let sweeping: Promise<void> | undefined;
+  const sweepTimer = setInterval(() => {
+    if (sweeping) return;
+    sweeping = sweepAppointmentImpacts(db.prisma, services.auditRepository)
+      .catch(() => {
+        logger.error('No fue posible conciliar afectaciones de citas.');
+      })
+      .finally(() => {
+        sweeping = undefined;
+      });
+  }, 30_000).unref();
 
   const close = async (): Promise<void> => {
     await new Promise<void>((resolve, reject) => {
@@ -33,6 +46,8 @@ export function startServer(): StartedServer {
         resolve();
       });
     });
+    clearInterval(sweepTimer);
+    await sweeping;
     await drainBackgroundWork();
     await disconnectDatabase();
   };

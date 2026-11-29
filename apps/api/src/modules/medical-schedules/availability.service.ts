@@ -2,10 +2,18 @@ import { z } from 'zod';
 import { invalid } from './scheduling-validation.js';
 import { Prisma } from '../../generated/prisma/client.js';
 
-export function schedulingEligibility(now: Date, use: 'offer' | 'care' = 'offer') {
+export function schedulingEligibility(
+  now: Date,
+  use: 'offer' | 'care' = 'offer',
+  careSlotId?: string,
+) {
   // The same candidate/eligibility relation drives reads and persistent invalidation.
   return Prisma.sql`
-    WITH settings AS (SELECT ${now}::timestamptz AS at),
+    WITH settings AS (SELECT ${
+      careSlotId
+        ? Prisma.sql`LEAST(${now}::timestamptz, (SELECT starts_at FROM availability_slots WHERE id=${careSlotId}::uuid))`
+        : Prisma.sql`${now}::timestamptz`
+    } AS at),
     live_policy AS (
       SELECT p.*, t.at, (t.at AT TIME ZONE p.zone)::date AS today
       FROM scheduling_policy_revisions p CROSS JOIN settings t

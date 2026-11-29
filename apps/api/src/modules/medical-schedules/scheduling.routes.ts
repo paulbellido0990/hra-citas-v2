@@ -5,6 +5,10 @@ import {
   exceptionEnd,
   missing,
 } from './scheduling-validation.js';
+import {
+  currentAttendableAppointments,
+  registerAppointmentImpacts,
+} from '../appointments/appointment-impact.service.js';
 import { listAvailability } from './availability.service.js';
 import {
   publishSchedule,
@@ -143,7 +147,20 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
           ).idempotency!.executeAtomic<Prisma.InputJsonObject>(
             async (tx) => {
               const context = await beginSchedulingWrite(tx, actor, permissions, testClock);
+              const prior = await currentAttendableAppointments(tx, context.now);
               const change = await options.run({ ...context, tx, actor, targetId }, input);
+              const cause =
+                options.permission.resource === 'policy'
+                  ? 'POLITICA'
+                  : options.permission.action === 'change_capacity'
+                    ? 'CAPACIDAD'
+                    : 'AGENDA';
+              await registerAppointmentImpacts(tx, deps.auditRepository, prior, {
+                now: context.now,
+                actorAccountId: actor.session.accountId,
+                cause,
+                key: options.operation,
+              });
               auditAction = change.action ?? options.action;
               if (!change.unchanged) {
                 const reasonCode = (input as { reasonCode?: string }).reasonCode;

@@ -215,6 +215,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createAuditRouter(auditQuery, authzDeps));
   apiRouter.use(createCsrfRouter(csrf));
   // Protección CSRF centralizada para toda ruta mutadora bajo /api/v1 (métodos seguros exentos).
+  apiRouter.use(['/appointments', '/admin/appointments'], (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   apiRouter.use(csrf.csrfProtectionMiddleware);
   apiRouter.use(schedulingRouter(authzDeps, options.clock));
   apiRouter.use(appointmentsRouter(authzDeps, options.clock));

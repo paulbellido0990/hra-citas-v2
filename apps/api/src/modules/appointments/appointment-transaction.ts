@@ -40,6 +40,11 @@ export async function runAppointmentTransaction<T>(options: {
   clock?: () => Date;
   resolveTargetAccount?: (tx: Tx) => Promise<string>;
   authorizeObject: (context: AppointmentTransactionContext) => Promise<T>;
+  authorizeReplay?: (
+    context: AppointmentTransactionContext,
+    authorized: T,
+    projection: Prisma.JsonValue,
+  ) => Promise<void>;
   mutate: (context: AppointmentTransactionContext, authorized: T) => Promise<Mutation>;
 }) {
   const { actor, audit, action, operation, prisma, permission, requireMfa } = options;
@@ -74,6 +79,7 @@ export async function runAppointmentTransaction<T>(options: {
               'La clave ya se utilizó con otra solicitud.',
             );
           }
+          await options.authorizeReplay?.(context, authorized, prior.resultProjection);
           return { status: prior.resultStatus, body: prior.resultProjection, replayed: true };
         }
 

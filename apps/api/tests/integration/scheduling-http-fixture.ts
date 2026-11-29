@@ -29,10 +29,14 @@ export async function schedulingActor(
   });
   const web = request(created.app);
   const cookie = 'hra_sid=' + session.rawToken;
-  const csrf = await web.get('/api/v1/auth/csrf-token').set('Cookie', cookie).expect(200);
-  const header = csrf.headers['set-cookie'] as unknown as string[];
-  const csrfCookie = header.find((value) => value.startsWith('hra_csrf='))?.split(';')[0];
-  if (!csrfCookie) throw new Error('Missing TEST CSRF cookie.');
+  const readCsrf = async () => {
+    const csrf = await web.get('/api/v1/auth/csrf-token').set('Cookie', cookie).expect(200);
+    const header = csrf.headers['set-cookie'] as unknown as string[];
+    const csrfCookie = header.find((value) => value.startsWith('hra_csrf='))?.split(';')[0];
+    if (!csrfCookie) throw new Error('Missing TEST CSRF cookie.');
+    return { csrfCookie, token: String(csrf.body.csrfToken) };
+  };
+  let credentials = await readCsrf();
   function validate(call: Test, method: string, route: string) {
     const correlation = randomUUID();
     return call.set('X-Correlation-Id', correlation).expect((reply) => {
@@ -43,13 +47,20 @@ export async function schedulingActor(
   return {
     account,
     cookie,
+    syntheticHttpCredentials: () => ({
+      cookies: cookie + '; ' + credentials.csrfCookie,
+      csrf: credentials.token,
+    }),
+    async refreshCsrf() {
+      credentials = await readCsrf();
+    },
     get: (route: string) =>
       validate(web.get('/api/v1' + route).set('Cookie', cookie), 'get', route),
     send: (method: 'post' | 'put' | 'patch', route: string, body: object, key?: string) => {
       const call = web[method]('/api/v1' + route)
-        .set('Cookie', [cookie, csrfCookie])
+        .set('Cookie', [cookie, credentials.csrfCookie])
         .set('Origin', schedulingOrigin)
-        .set('X-CSRF-Token', String(csrf.body.csrfToken));
+        .set('X-CSRF-Token', credentials.token);
       if (key) call.set('Idempotency-Key', key);
       return validate(call.send(body), method, route);
     },

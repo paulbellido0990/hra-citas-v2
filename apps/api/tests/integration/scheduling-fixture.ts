@@ -18,7 +18,9 @@ function loopbackTestUrl(requiredPort?: string) {
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
     !safeHost ||
-    (requiredPort !== undefined && url.port !== requiredPort) ||
+    (requiredPort !== undefined &&
+      url.port !== requiredPort &&
+      !(process.env.CI === 'true' && url.port === '5432' && url.pathname === '/hra_citas_v2_ci')) ||
     ['host', 'hostaddr', 'service', 'port', 'options'].some((key) => url.searchParams.has(key))
   ) {
     throw new Error('SPEC-003 tests require the loopback PostgreSQL service.');

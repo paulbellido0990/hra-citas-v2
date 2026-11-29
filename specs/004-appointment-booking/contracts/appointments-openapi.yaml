@@ -1019,6 +1019,9 @@ components:
         expectedVersion:
           type: ["integer","null"]
           minimum: 1
+        impactId:
+          type: "string"
+          format: "uuid"
         modality:
           type: "string"
           enum: ["SIS","PARTICULAR"]

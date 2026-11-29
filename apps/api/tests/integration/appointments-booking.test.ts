@@ -1,102 +1,49 @@
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 import { expect, it } from 'vitest';
-import { seedSyntheticData } from '../../prisma/seeds/synthetic.seed.js';
-import { createApp } from '../../src/app.js';
-import { parseEnv } from '../../src/config/env.js';
 import { expectAppointmentResponse } from '../contract/appointments-openapi-contract.js';
-import { createAppointmentsTestDatabase, schedulingClock } from './appointments-fixture.js';
-import { schedulingActor, schedulingOrigin } from './scheduling-http-fixture.js';
+import {
+  createAppointmentsTestDatabase,
+  publishedAppointmentFixture,
+} from './appointments-fixture.js';
 
 it('confirms a synthetic patient, removes the slot from the offer and isolates the ticket', async () => {
   const f = await createAppointmentsTestDatabase();
-  const clock = schedulingClock('2026-12-01T12:00:00Z');
   try {
-    f.deploy();
-    await seedSyntheticData(f.db.prisma);
-    await f.db.prisma.schedulingPolicyRevision.updateMany({
-      data: { effectiveFrom: new Date('2026-11-30T00:00:00Z') },
-    });
-    const app = createApp({
-      db: f.db,
-      clock: clock.now,
-      env: parseEnv({
-        ...process.env,
-        DATABASE_URL: f.url,
-        NODE_ENV: 'test',
-        COOKIE_SECURE: 'false',
-        WEB_BASE_URL: schedulingOrigin,
-      }),
-    });
-    const patient = await schedulingActor(app, 'PACIENTE');
-    const other = await schedulingActor(app, 'PACIENTE');
-    const admission = await schedulingActor(app, 'ADMISION_HRA');
-    for (const [index, subject] of [patient, other].entries()) {
-      const record = await f.db.prisma.hospitalRecord.findFirstOrThrow({
-        orderBy: { id: 'asc' },
-        skip: index,
-      });
-      await f.db.prisma.accountHospitalLink.create({
-        data: {
-          accountId: subject.account.id,
-          hospitalRecordId: record.id,
-          linkedByAccountId: admission.account.id,
-          reason: 'Fixture sintetica',
-        },
-      });
-      const client = await f.connect();
-      await client.query(
-        `
-        INSERT INTO appointment_demo_eligibility (id,patient_id,modality,decision,valid_from,fixture_ref)
-        VALUES($1,$2,'SIS','ELIGIBLE','2026-11-30','BOOKING_TEST')
-      `,
-        [randomUUID(), record.id],
-      );
-    }
-    const room = await f.db.prisma.consultationRoom.findFirstOrThrow({
-      where: { code: 'CONS-101' },
-    });
-    const admin = '/admin/scheduling';
-    const physician = (
-      await admission
-        .send('post', admin + '/physicians', {
-          code: 'MED-SYN-BOOK',
-          displayName: 'Medico sintetico',
-          specialtyIds: [room.specialtyId],
-        })
-        .expect(201)
-    ).body;
-    await admission
-      .send('put', admin + '/physicians/' + physician.id + '/availability', {
-        expectedVersion: physician.version,
-        reasonCode: 'SCHEDULE_CORRECTION',
-        windows: [{ date: '2026-12-01', startLocal: '08:00', endLocal: '12:00' }],
-      })
-      .expect(200);
-    const draft = (
-      await admission
-        .send('post', admin + '/schedules', {
-          date: '2026-12-01',
-          shiftCode: 'AM',
-          physicianId: physician.id,
-          specialtyId: room.specialtyId,
-          roomId: room.id,
-          startLocal: '08:00',
-          endLocal: '09:00',
-          capacity: 2,
-        })
-        .expect(201)
-    ).body;
-    await admission
-      .send('post', admin + '/schedules/' + draft.id + '/publish', {
-        expectedVersion: draft.version,
-        reasonCode: 'SCHEDULE_CORRECTION',
-      })
-      .expect(200);
-    const path = '/scheduling/availability?date=2026-12-01&physicianId=' + physician.id;
+    const { patient, other, path, app } = await publishedAppointmentFixture(f);
     const offer = await patient.get(path).expect(200);
     expect(offer.body.total).toBe(2);
     const input = { targetSlotId: offer.body.items[0].id, modality: 'SIS', confirmed: true };
     const key = randomUUID();
+    await request(app.app)
+      .post('/api/v1/appointments')
+      .set('Cookie', patient.cookie)
+      .send(input)
+      .expect(403);
+    for (const rejected of [
+      { ...input, modality: 'REFERIDO' },
+      { ...input, dni: '98000000' },
+      { ...input, modality: 'PARTICULAR' },
+    ]) {
+      const invalid = await patient
+        .send('post', '/appointments', rejected, randomUUID())
+        .expect(400);
+      expectAppointmentResponse(
+        'confirmOwnAppointment',
+        invalid,
+        400,
+        invalid.headers['x-correlation-id']!,
+      );
+    }
+    const noCoverage = await patient
+      .send(
+        'post',
+        '/appointments',
+        { ...input, modality: 'PARTICULAR', acceptsDemoTerms: true },
+        randomUUID(),
+      )
+      .expect(403);
+    expect(noCoverage.body.code).toBe('DEMO_ELIGIBILITY_REQUIRED');
     const confirmed = await patient.send('post', '/appointments', input, key);
     expectAppointmentResponse(
       'confirmOwnAppointment',
@@ -129,6 +76,76 @@ it('confirms a synthetic patient, removes the slot from the offer and isolates t
         where: { action: 'APPOINTMENT_CONFIRMED', outcome: 'SUCCESS' },
       }),
     ).toBe(1);
+    const pg = await f.connect();
+    const rollbackSlot = available.items[0].id;
+    await pg.query(`
+      CREATE FUNCTION reject_test_appointment_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action='APPOINTMENT_CONFIRMED' AND NEW.outcome='SUCCESS' THEN
+          RAISE EXCEPTION 'synthetic failure of transaction audit';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      CREATE TRIGGER reject_test_appointment_audit BEFORE INSERT ON security_audit_logs
+        FOR EACH ROW EXECUTE FUNCTION reject_test_appointment_audit()
+    `);
+    const denied = await other
+      .send('post', '/appointments', { ...input, targetSlotId: rollbackSlot }, randomUUID())
+      .expect(500);
+    expect(
+      await f.db.prisma.appointmentOccupancy.findUnique({ where: { slotId: rollbackSlot } }),
+    ).toBeNull();
+    expect(await f.db.prisma.appointmentReceipt.count()).toBe(1);
+    expect(
+      await f.db.prisma.securityAuditLog.count({
+        where: {
+          correlationId: denied.headers['x-correlation-id'],
+          action: 'APPOINTMENT_CONFIRMED',
+          outcome: 'FAILED',
+        },
+      }),
+    ).toBe(1);
+    await pg.query('DROP TRIGGER reject_test_appointment_audit ON security_audit_logs');
+    const subject = await f.db.prisma.accountHospitalLink.findUniqueOrThrow({
+      where: { accountId: other.account.id },
+    });
+    await f.db.prisma.demoEligibility.create({
+      data: {
+        id: randomUUID(),
+        patientId: subject.hospitalRecordId,
+        modality: 'PARTICULAR',
+        decision: 'ELIGIBLE',
+        validFrom: new Date('2026-12-01T12:00:00Z'),
+        validUntil: new Date('2026-12-01T13:00:00Z'),
+        fixtureRef: 'PARTICULAR_TEST',
+      },
+    });
+    const particular = await other
+      .send(
+        'post',
+        '/appointments',
+        {
+          ...input,
+          targetSlotId: rollbackSlot,
+          modality: 'PARTICULAR',
+          acceptsDemoTerms: true,
+        },
+        randomUUID(),
+      )
+      .expect(201);
+    expectAppointmentResponse(
+      'confirmOwnAppointment',
+      particular,
+      201,
+      particular.headers['x-correlation-id']!,
+    );
+    await pg.query(`
+      DELETE FROM role_permissions rp USING roles r,permissions p
+      WHERE rp.role_id=r.id AND rp.permission_id=p.id AND r.code='PACIENTE'
+      AND p.resource='appointment' AND p.action='book_own'
+    `);
+    await patient.send('post', '/appointments', input, key).expect(403);
   } finally {
     await f.dispose();
   }
