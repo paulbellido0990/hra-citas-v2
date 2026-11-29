@@ -25,10 +25,24 @@ export function Layout() {
     state.status === 'authenticated' &&
     state.identity.authLevel === 'MFA_VERIFIED' &&
     state.identity.account.roles.includes('ADMIN_SEGURIDAD');
+  const canSchedule =
+    state.status === 'authenticated' &&
+    state.identity.authLevel === 'MFA_VERIFIED' &&
+    state.identity.account.roles.includes('ADMISION_HRA');
+  const canViewAvailability =
+    state.status === 'authenticated' &&
+    state.identity.account.roles.some((role) =>
+      ['PACIENTE', 'ADMISION_HRA', 'ADMIN_SEGURIDAD'].includes(role),
+    );
   const navItems: NavigationItem[] = [
     ...NAVIGATION_ITEMS,
     ...(state.status === 'authenticated' ? [{ to: '/catalogos', label: 'Catálogos HRA' }] : []),
     ...(canManageCatalogs ? [{ to: '/admin/catalogos', label: 'Administrar catálogos' }] : []),
+    ...(canViewAvailability ? [{ to: '/disponibilidad', label: 'Disponibilidad' }] : []),
+    ...(canSchedule ? [{ to: '/admin/programacion', label: 'Programación médica' }] : []),
+    ...(canManageCatalogs
+      ? [{ to: '/admin/programacion/politica', label: 'Política de programación' }]
+      : []),
     { to: '/login', label: sessionLabel, end: true },
   ];
   const mainRef = useRef<HTMLElement>(null);
