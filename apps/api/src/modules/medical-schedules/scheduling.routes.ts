@@ -133,6 +133,7 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
       async (req: Request, res: Response) => {
         const actor = requestActor(req);
         let targetId: string | undefined;
+        let auditAction = options.action;
         try {
           if (options.targetParam) targetId = zParse(resourceId, req.params[options.targetParam]);
           const input = zParse(options.schema, req.body);
@@ -143,10 +144,11 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
             async (tx) => {
               const context = await beginSchedulingWrite(tx, actor, permissions, testClock);
               const change = await options.run({ ...context, tx, actor, targetId }, input);
+              auditAction = change.action ?? options.action;
               if (!change.unchanged) {
                 const reasonCode = (input as { reasonCode?: string }).reasonCode;
                 await deps.auditRepository.recordSuccessInTransaction(tx, {
-                  action: change.action ?? options.action,
+                  action: auditAction,
                   targetResource: options.permission.resource,
                   targetId: change.targetId ?? targetId,
                   actorAccountId: actor.session.accountId,
@@ -169,7 +171,7 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
             actor,
             options.permission.resource,
             error,
-            options.action,
+            auditAction,
             targetId,
           );
         }

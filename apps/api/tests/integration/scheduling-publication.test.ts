@@ -205,9 +205,30 @@ it('enforces capacity and policy boundaries, preserves slot identity and reopens
     // A published slot cannot reappear automatically after a dependent catalog changes.
     const locker = await f.connect();
     const observer = await f.connect();
-    await locker.query('BEGIN');
     let deactivating: Promise<unknown> | undefined;
     const roomRoute = '/admin/consultation-rooms/' + room.id;
+    const injector = await f.connect();
+    await injector.query(`
+      CREATE FUNCTION reject_catalog_suppression_test() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic suppression rejection'; END $$;
+      CREATE TRIGGER reject_catalog_suppression_test BEFORE INSERT ON slot_suppressions
+      FOR EACH ROW EXECUTE FUNCTION reject_catalog_suppression_test();
+    `);
+    const failedCatalog = await admin.send('post', roomRoute + '/deactivate', {}).expect(500);
+    expect(
+      (await prisma.consultationRoom.findUniqueOrThrow({ where: { id: room.id } })).isActive,
+    ).toBe(true);
+    expect((await patient.get(query).expect(200)).body.total).toBe(1);
+    expect(
+      await prisma.securityAuditLog.count({
+        where: {
+          correlationId: failedCatalog.headers['x-correlation-id'],
+          outcome: 'SUCCESS',
+        },
+      }),
+    ).toBe(0);
+    await injector.query('DROP TRIGGER reject_catalog_suppression_test ON slot_suppressions');
+    await locker.query('BEGIN');
     try {
       const holder = (await locker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
         .rows[0]!.pid;
@@ -291,11 +312,10 @@ it('enforces capacity and policy boundaries, preserves slot identity and reopens
     await seedSyntheticData(prisma);
     expect((await admin.get(base + '/policy').expect(200)).body).toEqual(renewed.body);
     expect((await patient.get(query).expect(200)).body.total).toBe(0);
-    const injector = await f.connect();
     await injector.query(`
       CREATE FUNCTION reject_scheduling_success_test() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
-        IF NEW.action='SCHEDULE_WITHDRAWN' AND NEW.outcome='SUCCESS' THEN
+        IF NEW.action IN ('SCHEDULE_WITHDRAWN','SCHEDULE_CAPACITY_UPDATED') AND NEW.outcome='SUCCESS' THEN
           RAISE EXCEPTION 'synthetic audit rejection';
         END IF;
         RETURN NEW;
@@ -315,6 +335,35 @@ it('enforces capacity and policy boundaries, preserves slot identity and reopens
           correlationId: rolledBack.headers['x-correlation-id'],
           action: 'SCHEDULE_WITHDRAWN',
           targetId: created.id,
+          outcome: 'FAILED',
+        },
+      }),
+    ).not.toBeNull();
+    const editable = await prisma.schedule.findFirstOrThrow({ where: { id: { not: created.id } } });
+    const beforeRollback = await prisma.scheduleRevision.count({
+      where: { scheduleId: editable.id },
+    });
+    const failedCapacity = await sender
+      .send('patch', schedules + '/' + editable.id, {
+        ...assignment,
+        startLocal: '10:00',
+        endLocal: '11:00',
+        capacity: 2,
+        expectedVersion: editable.version,
+        reasonCode: 'CAPACITY_ADJUSTMENT',
+      })
+      .expect(500);
+    expect(await prisma.schedule.findUniqueOrThrow({ where: { id: editable.id } })).toEqual(
+      editable,
+    );
+    expect(await prisma.scheduleRevision.count({ where: { scheduleId: editable.id } })).toBe(
+      beforeRollback,
+    );
+    expect(
+      await prisma.securityAuditLog.findFirst({
+        where: {
+          correlationId: failedCapacity.headers['x-correlation-id'],
+          action: 'SCHEDULE_CAPACITY_UPDATED',
           outcome: 'FAILED',
         },
       }),
