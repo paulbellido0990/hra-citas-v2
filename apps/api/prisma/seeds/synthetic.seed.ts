@@ -1,5 +1,9 @@
 import { pathToFileURL } from 'node:url';
-import { RoleCode, type PrismaClient } from '../../src/generated/prisma/client.js';
+import {
+  EstablishmentOperationalStatus,
+  RoleCode,
+  type PrismaClient,
+} from '../../src/generated/prisma/client.js';
 import { createDatabaseContext } from '../../src/shared/db/prisma.js';
 import { getEnv } from '../../src/config/env.js';
 import { HRA_PERMISSIONS } from '../../src/modules/access-control/rbac-policy.js';
@@ -33,11 +37,15 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'session', action: 'manage_own' },
     { resource: 'hospital_record', action: 'read_own_linked' },
+    { resource: 'hra_establishment', action: 'read' },
+    { resource: 'hra_catalog', action: 'read_active' },
   ],
   [RoleCode.ADMISION_HRA]: [
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'session', action: 'manage_own' },
     { resource: 'hospital_record', action: 'link_account' },
+    { resource: 'hra_establishment', action: 'read' },
+    { resource: 'hra_catalog', action: 'read_active' },
   ],
   [RoleCode.ADMIN_SEGURIDAD]: [
     { resource: 'digital_account', action: 'read_own' },
@@ -47,8 +55,68 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     { resource: 'mfa', action: 'reset_other' },
     { resource: 'security_audit', action: 'read' },
     { resource: 'hospital_record', action: 'link_account' },
+    { resource: 'hra_establishment', action: 'read' },
+    { resource: 'hra_establishment', action: 'manage' },
+    { resource: 'hra_catalog', action: 'read_active' },
+    { resource: 'hra_catalog', action: 'manage' },
   ],
 };
+
+export const SYNTHETIC_HRA_ESTABLISHMENT = {
+  singletonKey: 1,
+  institutionalCode: 'HRA-SYN-EST-01',
+  name: 'Hospital Regional de Ayacucho (Entorno Sintético)',
+  address: 'Av. Independencia Sintética 100, Ayacucho',
+  contactChannel: 'contacto.hra@synthetic.hra.local',
+  generalHours: 'Lunes a Sábado 07:00 - 19:00 (Referencial Sintético)',
+  operationalStatus: EstablishmentOperationalStatus.OPERATIONAL,
+  isSynthetic: true,
+} as const;
+
+export const SYNTHETIC_SPECIALTIES = [
+  {
+    code: 'MED-GEN',
+    name: 'Medicina General Sintética',
+    description: 'Atención ambulatoria administrativa de medicina general sintética.',
+    isSynthetic: true,
+  },
+  {
+    code: 'PED-GEN',
+    name: 'Pediatría Sintética',
+    description: 'Atención ambulatoria administrativa de pediatría sintética.',
+    isSynthetic: true,
+  },
+  {
+    code: 'GIN-OBS',
+    name: 'Ginecología y Obstetricia Sintética',
+    description: 'Atención ambulatoria administrativa de ginecología sintética.',
+    isSynthetic: true,
+  },
+] as const;
+
+export const SYNTHETIC_CONSULTATION_ROOMS = [
+  {
+    specialtyCode: 'MED-GEN',
+    code: 'CONS-101',
+    name: 'Consultorio Sintético 101',
+    internalLocation: 'Pabellón A - Piso 1 - Ambiente 101',
+    isSynthetic: true,
+  },
+  {
+    specialtyCode: 'MED-GEN',
+    code: 'CONS-102',
+    name: 'Consultorio Sintético 102',
+    internalLocation: 'Pabellón A - Piso 1 - Ambiente 102',
+    isSynthetic: true,
+  },
+  {
+    specialtyCode: 'PED-GEN',
+    code: 'CONS-201',
+    name: 'Consultorio Sintético 201',
+    internalLocation: 'Pabellón B - Piso 2 - Ambiente 201',
+    isSynthetic: true,
+  },
+] as const;
 
 export const SYNTHETIC_HOSPITAL_RECORDS = [
   {
@@ -73,8 +141,26 @@ export const SYNTHETIC_HOSPITAL_RECORDS = [
 
 const SYNTHETIC_DNI_PATTERN = /^9\d{7}$/;
 const SYNTHETIC_HISTORY_PATTERN = /^HRA-SYN-\d{4,}$/;
+const SYNTHETIC_ESTABLISHMENT_CODE_PATTERN = /^HRA-SYN-[A-Z0-9-]{2,24}$/;
+
+function normalizeSeedCode(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+function normalizeSeedName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
+}
 
 export async function seedSyntheticData(prisma: PrismaClient): Promise<void> {
+  if (
+    !SYNTHETIC_HRA_ESTABLISHMENT.isSynthetic ||
+    !SYNTHETIC_ESTABLISHMENT_CODE_PATTERN.test(SYNTHETIC_HRA_ESTABLISHMENT.institutionalCode)
+  ) {
+    throw new Error(
+      `Establecimiento rechazado por política de datos sintéticos (FR-014): ${SYNTHETIC_HRA_ESTABLISHMENT.institutionalCode}`,
+    );
+  }
+
   for (const record of SYNTHETIC_HOSPITAL_RECORDS) {
     if (
       !record.isSynthetic ||
@@ -156,6 +242,81 @@ export async function seedSyntheticData(prisma: PrismaClient): Promise<void> {
         },
         create: record,
       });
+    }
+
+    // Semillas de SPEC-002 estrictamente no destructivas (update: {}):
+    // las ejecuciones repetidas jamás sobrescriben ediciones, desactivaciones ni cambios administrativos.
+    const establishment = await tx.hraEstablishment.upsert({
+      where: { singletonKey: 1 },
+      update: {},
+      create: SYNTHETIC_HRA_ESTABLISHMENT,
+    });
+
+    const specialtyIds = new Map<string, string>();
+    for (const spec of SYNTHETIC_SPECIALTIES) {
+      const code = normalizeSeedCode(spec.code);
+      const name = spec.name.trim().replace(/\s+/g, ' ');
+      const nameNormalized = normalizeSeedName(name);
+      const existing = await tx.specialty.findFirst({
+        where: {
+          establishmentId: establishment.id,
+          OR: [{ codeNormalized: code }, { nameNormalized }],
+        },
+        select: { id: true },
+      });
+
+      const saved =
+        existing ??
+        (await tx.specialty.create({
+          data: {
+            establishmentId: establishment.id,
+            code,
+            codeNormalized: code,
+            name,
+            nameNormalized,
+            description: spec.description,
+            isActive: true,
+            deactivatedAt: null,
+            isSynthetic: true,
+          },
+          select: { id: true },
+        }));
+
+      specialtyIds.set(code, saved.id);
+    }
+
+    for (const room of SYNTHETIC_CONSULTATION_ROOMS) {
+      const specialtyId = specialtyIds.get(normalizeSeedCode(room.specialtyCode));
+      if (!specialtyId) {
+        continue;
+      }
+      const code = normalizeSeedCode(room.code);
+      const name = room.name.trim().replace(/\s+/g, ' ');
+      const nameNormalized = normalizeSeedName(name);
+      const existing = await tx.consultationRoom.findFirst({
+        where: {
+          establishmentId: establishment.id,
+          OR: [{ codeNormalized: code }, { nameNormalized }],
+        },
+        select: { id: true },
+      });
+
+      if (!existing) {
+        await tx.consultationRoom.create({
+          data: {
+            establishmentId: establishment.id,
+            specialtyId,
+            code,
+            codeNormalized: code,
+            name,
+            nameNormalized,
+            internalLocation: room.internalLocation,
+            isActive: true,
+            deactivatedAt: null,
+            isSynthetic: true,
+          },
+        });
+      }
     }
   });
 }

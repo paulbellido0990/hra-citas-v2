@@ -814,6 +814,15 @@ components:
         - HOSPITAL_RECORD_LINKED
         - AUDIT_LOG_QUERIED
         - BOOTSTRAP_ADMIN_CREATED
+        - ESTABLISHMENT_UPDATED
+        - SPECIALTY_CREATED
+        - SPECIALTY_UPDATED
+        - SPECIALTY_DEACTIVATED
+        - SPECIALTY_REACTIVATED
+        - CONSULTATION_ROOM_CREATED
+        - CONSULTATION_ROOM_UPDATED
+        - CONSULTATION_ROOM_DEACTIVATED
+        - CONSULTATION_ROOM_REACTIVATED
     RegisterRequest:
       type: object
       required: [email, password]

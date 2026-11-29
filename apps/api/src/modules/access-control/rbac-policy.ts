@@ -10,6 +10,10 @@ export const HRA_PERMISSIONS = [
   { resource: 'security_audit', action: 'read' },
   { resource: 'hospital_record', action: 'read_own_linked' },
   { resource: 'hospital_record', action: 'link_account' },
+  { resource: 'hra_establishment', action: 'read' },
+  { resource: 'hra_establishment', action: 'manage' },
+  { resource: 'hra_catalog', action: 'read_active' },
+  { resource: 'hra_catalog', action: 'manage' },
 ] as const;
 
 export type PermissionPair = { resource: string; action: string };
@@ -17,6 +21,10 @@ export const HOSPITAL_READ = { resource: 'hospital_record', action: 'read_own_li
 export const HOSPITAL_LINK = { resource: 'hospital_record', action: 'link_account' } as const;
 export const ROLE_MANAGE = { resource: 'role_assignment', action: 'manage' } as const;
 export const STATUS_MANAGE = { resource: 'digital_account', action: 'manage_status' } as const;
+export const ESTABLISHMENT_READ = { resource: 'hra_establishment', action: 'read' } as const;
+export const ESTABLISHMENT_MANAGE = { resource: 'hra_establishment', action: 'manage' } as const;
+export const CATALOG_READ_ACTIVE = { resource: 'hra_catalog', action: 'read_active' } as const;
+export const CATALOG_MANAGE = { resource: 'hra_catalog', action: 'manage' } as const;
 
 export function hasHraPermission(
   grants: readonly PermissionPair[],

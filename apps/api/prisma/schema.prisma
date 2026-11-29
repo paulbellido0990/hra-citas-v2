@@ -70,6 +70,20 @@ enum AuditAction {
   HOSPITAL_RECORD_LINKED
   AUDIT_LOG_QUERIED
   BOOTSTRAP_ADMIN_CREATED
+  ESTABLISHMENT_UPDATED
+  SPECIALTY_CREATED
+  SPECIALTY_UPDATED
+  SPECIALTY_DEACTIVATED
+  SPECIALTY_REACTIVATED
+  CONSULTATION_ROOM_CREATED
+  CONSULTATION_ROOM_UPDATED
+  CONSULTATION_ROOM_DEACTIVATED
+  CONSULTATION_ROOM_REACTIVATED
+}
+
+enum EstablishmentOperationalStatus {
+  OPERATIONAL
+  SCHEDULED_MAINTENANCE
 }
 
 enum AuditOutcome {
@@ -288,4 +302,73 @@ model SyntheticOutbox {
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@map("synthetic_outbox")
+}
+
+model HraEstablishment {
+  id                String                         @id @default(uuid()) @db.Uuid
+  singletonKey      Int                            @unique @default(1) @map("singleton_key") @db.SmallInt
+  institutionalCode String                         @unique @map("institutional_code") @db.VarChar(32)
+  name              String                         @db.VarChar(160)
+  address           String                         @db.VarChar(255)
+  contactChannel    String                         @map("contact_channel") @db.VarChar(160)
+  generalHours      String                         @map("general_hours") @db.VarChar(160)
+  operationalStatus EstablishmentOperationalStatus @default(OPERATIONAL) @map("operational_status")
+  isSynthetic       Boolean                        @default(true) @map("is_synthetic")
+  createdAt         DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  specialties       Specialty[]
+  consultationRooms ConsultationRoom[]
+
+  @@map("hra_establishment")
+}
+
+model Specialty {
+  id              String    @id @default(uuid()) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  code            String    @db.VarChar(32)
+  codeNormalized  String    @map("code_normalized") @db.VarChar(32)
+  name            String    @db.VarChar(120)
+  nameNormalized  String    @map("name_normalized") @db.VarChar(120)
+  description     String?   @db.VarChar(300)
+  isActive        Boolean   @default(true) @map("is_active")
+  deactivatedAt   DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  isSynthetic     Boolean   @default(true) @map("is_synthetic")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment     HraEstablishment   @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  consultationRooms ConsultationRoom[]
+
+  @@unique([establishmentId, codeNormalized])
+  @@unique([establishmentId, nameNormalized])
+  @@index([establishmentId, isActive, nameNormalized, id])
+  @@index([establishmentId, nameNormalized, id])
+  @@map("specialties")
+}
+
+model ConsultationRoom {
+  id               String    @id @default(uuid()) @db.Uuid
+  establishmentId  String    @map("establishment_id") @db.Uuid
+  specialtyId      String    @map("specialty_id") @db.Uuid
+  code             String    @db.VarChar(32)
+  codeNormalized   String    @map("code_normalized") @db.VarChar(32)
+  name             String    @db.VarChar(120)
+  nameNormalized   String    @map("name_normalized") @db.VarChar(120)
+  internalLocation String    @map("internal_location") @db.VarChar(160)
+  isActive         Boolean   @default(true) @map("is_active")
+  deactivatedAt    DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  isSynthetic      Boolean   @default(true) @map("is_synthetic")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment HraEstablishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  specialty     Specialty        @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+
+  @@unique([establishmentId, codeNormalized])
+  @@unique([establishmentId, nameNormalized])
+  @@index([specialtyId, isActive])
+  @@index([establishmentId, specialtyId, isActive, nameNormalized, id])
+  @@index([establishmentId, isActive, nameNormalized, id])
+  @@map("consultation_rooms")
 }

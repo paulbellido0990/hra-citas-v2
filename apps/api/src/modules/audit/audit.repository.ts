@@ -3,6 +3,7 @@ import {
   AccountStatus,
   AuditOutcome,
   AuthLevel,
+  EstablishmentOperationalStatus,
   MfaStatus,
   RoleCode,
   type AuditAction,
@@ -15,7 +16,17 @@ import { getCorrelationId, isValidUuidV4 } from '../../shared/observability/corr
 export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   channel: z.enum(['synthetic_email', 'cli', 'web', 'api']).optional(),
   scope: z
-    .enum(['register', 'verify_contact', 'login', 'mfa', 'recovery', 'session', 'rbac', 'audit'])
+    .enum([
+      'register',
+      'verify_contact',
+      'login',
+      'mfa',
+      'recovery',
+      'session',
+      'rbac',
+      'audit',
+      'catalog',
+    ])
     .optional(),
   attempt: z.number().int().min(1).max(1000).optional(),
   threshold: z.number().int().min(1).max(1000).optional(),
@@ -28,6 +39,9 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   mfaStatusFrom: z.nativeEnum(MfaStatus).optional(),
   mfaStatusTo: z.nativeEnum(MfaStatus).optional(),
   authLevel: z.nativeEnum(AuthLevel).optional(),
+  operationalStatus: z.nativeEnum(EstablishmentOperationalStatus).optional(),
+  isActive: z.boolean().optional(),
+  activeRoomsCount: z.number().int().min(0).max(10000).optional(),
   filterFields: z
     .array(
       z.enum([
