@@ -1,4 +1,6 @@
 import { Link, Route, Routes } from 'react-router';
+import { RegisterPage } from '../features/auth/RegisterPage';
+import { VerifyContactPage } from '../features/auth/VerifyContactPage';
 import { Layout } from './Layout';
 
 function ShellHomePage() {
@@ -17,6 +19,12 @@ function ShellHomePage() {
           HttpOnly y protección CSRF ligada al contexto de sesión.
         </p>
 
+        <Link
+          to="/register"
+          className="mt-4 inline-flex min-h-11 items-center text-sky-900 underline"
+        >
+          Crear cuenta
+        </Link>
         <dl className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
             <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
@@ -116,6 +124,8 @@ export function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<ShellHomePage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/verify-contact" element={<VerifyContactPage />} />
         <Route path="/accesibilidad" element={<AccessibilityInfoPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
