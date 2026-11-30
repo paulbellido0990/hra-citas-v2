@@ -15,6 +15,7 @@ import { createHospitalRecordAdminRouter } from './modules/hospital-records/hosp
 import { HospitalRecordAdminService } from './modules/hospital-records/hospital-record-admin.service.js';
 import { createHospitalRecordsRouter } from './modules/hospital-records/hospital-records.routes.js';
 import { NotificationConsentService } from './modules/patient-portal/notification-consent.service.js';
+import { PatientPortalSummaryService } from './modules/patient-portal/patient-portal-summary.service.js';
 import { createPatientPortalRouter } from './modules/patient-portal/patient-portal.routes.js';
 import { HospitalRecordsService } from './modules/hospital-records/hospital-records.service.js';
 import { createCatalogsRouter } from './modules/catalogs/catalogs.routes.js';
@@ -270,7 +271,14 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     auditRepository,
     options.clock,
   );
-  apiRouter.use(createPatientPortalRouter(notificationConsentService, authzDeps));
+  const patientPortalSummaryService = new PatientPortalSummaryService(
+    db.prisma,
+    auditRepository,
+    options.clock,
+  );
+  apiRouter.use(
+    createPatientPortalRouter(notificationConsentService, patientPortalSummaryService, authzDeps),
+  );
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);

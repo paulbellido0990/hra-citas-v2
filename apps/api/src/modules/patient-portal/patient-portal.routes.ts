@@ -10,12 +10,25 @@ import {
   NOTIFICATION_CONSENT_READ_OWN,
 } from '../access-control/rbac-policy.js';
 import type { NotificationConsentService } from './notification-consent.service.js';
+import type { PatientPortalSummaryService } from './patient-portal-summary.service.js';
 
 export function createPatientPortalRouter(
   consentService: NotificationConsentService,
+  summaryService: PatientPortalSummaryService,
   deps: AuthzMiddlewareDependencies,
 ) {
   const router = Router();
+
+  router.get(
+    '/patient-portal/summary',
+    requireSession(deps),
+    requirePermission(deps, 'digital_account', 'read_own'),
+    async (req, res) => {
+      const actor = { session: (req as AuthenticatedRequest).authSession!, ipAddress: req.ip };
+      const body = await summaryService.getSummary(actor);
+      res.set('Cache-Control', 'no-store').status(200).json(body);
+    },
+  );
 
   router.get(
     '/patient-portal/notification-consent',
