@@ -40,3 +40,23 @@ En C, el E2E debe hacer la selección con los controles de la aplicación. Proba
 ## Revisión humana compacta al cierre
 
 Una sesión sintética en escritorio y otra a 360 CSS px con los mismos recorridos esenciales. Capturar navegador y lector con versión, viewport, operador sintético, pasos, foco visible y útil, etiquetas y anuncios de confirmación, error y estado. Complementar contraste, teclado, errores y estados con resultados de Chromium/axe-core y revisión humana proporcional. Comprobar reflujo a 320 CSS px en vistas aplicables como evidencia específica, sin repetir allí toda la sesión manual. Conservar diferencias entre resultados humanos y automatizados. Si falta revisión humana, SC-007 sigue pendiente.
+
+## L?nea base de implementaci?n T002
+
+Rama en `05d2c6f`. Instalaci?n reproducible en ?rbol aislado con Node 24.22.3 y npm 11.19.1. El verificador `scripts/dev/verify-spec001.ps1` devolvi? 0 con `VITEST_MAX_WORKERS=2`: lint, typecheck, build, 152/152 backend, 15/15 E2E, escenarios A?F y verificaciones automatizadas de SPEC-001 y SPEC-003. Con el paralelismo inicial hubo cinco tiempos agotados en suites heredadas. La repetici?n focalizada con un worker pas? 14/14 sin elevar tiempos ni cambiar aserciones.
+
+SHA-256 sobre los bytes versionados con finales LF de la l?nea base. El arn?s comprueba los checksums almacenados por Prisma sobre ambos caminos de migraci?n.
+
+| Artefacto | SHA-256 |
+| --- | --- |
+| `0001_init_auth_roles` | `874215d3d6fe978a6eda62d71a21625368cb7abf6a03cb9bd2b816e3eff22415` |
+| `0002_hra_catalogs` | `d12dc192295bd859b7b1c0fe50a279204cd0b66db7287c61c6eaa0a6e0d77500` |
+| `0003_medical_schedules` | `c9fb1cad7f63fe9bc07ada600b3b6373add696ec27db478a628480bc0ec16d03` |
+| `0004_scheduling_audit_actions` | `114184026d2798f150bf3c3cb8106c2074fde500d170199b5c1f81ba471cd26f` |
+| `0005_appointment_booking` | `9d5d3a07ad34e8406b1c74233b0097cce0ed37a8652f6499b8d466634961d199` |
+| `0006_appointment_audit_actions` | `09e4deed84f63d10a4841e14b5dcabd5a3f799bd62fd9a486017b6d4647303a2` |
+| `0007_appointment_demo_eligibility` | `3ee2b7ef3c39b21b3f1d0f0e6a5fe41886e03188f6693be3a44f32f95fc056c6` |
+| `0008_appointment_assistance_impacts` | `743970842b1fce046e870720c567b5552e20f716091040494572073e2304dc4b` |
+| `0009_appointment_impact_checkpoint` | `7202a9c757b0294e4933822ef0d002f9d1d71b4a2aff74f4071fe5e9d32b4a19` |
+| `0010_appointment_outcome_scope` | `7ed59b7200f8372142018d67fff569d263de44ece8531b0aa76b3b90c31aa41e` |
+| `package-lock.json` | `ea2250a922ed3660265d7bbff8c19a588eae6b9732058097c6c78d4eba683f3d` |
