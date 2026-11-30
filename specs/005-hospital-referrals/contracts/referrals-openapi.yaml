@@ -1,10 +1,10 @@
 openapi: 3.1.1
 info:
-  title: SPEC-005 - Recepci?n y seguimiento de referencias HRA
+  title: SPEC-005 - Recepción y seguimiento de referencias HRA
   version: 0.5.0
   description: >-
-    Contrato candidato de Plan para la DEMO sint?tica del HRA. REFERRED se habilita ?nicamente en el
-    recorrido autorizado de esta especificaci?n.
+    Contrato candidato de Plan para la DEMO sintética del HRA. REFERRED se habilita únicamente en el
+    recorrido autorizado de esta especificación.
 servers:
   - url: /api/v1
 security:
@@ -845,8 +845,9 @@ paths:
     post:
       operationId: recordSyntheticReferralReturn
       description: >-
-        Registra contrarreferencia administrativa con cita atendida o inasistencia registrada. La
-        referencia permanece aceptada.
+        Registra una contrarreferencia administrativa. El servidor resuelve la única cita asociada
+        no cancelada desde la referencia autorizada y comprueba el resultado registrado ATTENDED
+        o NO_SHOW bajo los bloqueos de la operación. La referencia permanece aceptada.
       x-permissions:
         - referral:record_return
       x-mfa-required: true
@@ -1081,7 +1082,7 @@ components:
           type: string
           pattern: ^[A-Z][A-Z0-9_]{0,47}$
           description: >-
-            C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos ajenos
+            Código administrativo de la lista permitida para esta acción. Se rechazan códigos ajenos
             al contexto y texto libre.
     Observe:
       type: object
@@ -1128,7 +1129,7 @@ components:
           type: string
           pattern: ^[A-Z][A-Z0-9_]{0,47}$
           description: >-
-            C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos ajenos
+            Código administrativo de la lista permitida para esta acción. Se rechazan códigos ajenos
             al contexto y texto libre.
     Decide:
       type: object
@@ -1150,7 +1151,7 @@ components:
           type: string
           pattern: ^[A-Z][A-Z0-9_]{0,47}$
           description: >-
-            C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos ajenos
+            Código administrativo de la lista permitida para esta acción. Se rechazan códigos ajenos
             al contexto y texto libre.
     ConsentRequest:
       type: object
@@ -1193,14 +1194,10 @@ components:
       additionalProperties: false
       required:
         - expectedVersion
-        - appointmentId
       properties:
         expectedVersion:
           type: integer
           minimum: 1
-        appointmentId:
-          type: string
-          format: uuid
     TransitionResult:
       type: object
       additionalProperties: false
@@ -1261,7 +1258,7 @@ components:
         referenceVersion:
           type: integer
           minimum: 1
-          description: Versi?n para precondici?n de la conformidad propia.
+          description: Versión para precondición de la conformidad propia.
         programming:
           type: string
           enum:
@@ -1419,7 +1416,7 @@ components:
             - type: string
               pattern: ^[A-Z][A-Z0-9_]{0,47}$
               description: >-
-                C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos
+                Código administrativo de la lista permitida para esta acción. Se rechazan códigos
                 ajenos al contexto y texto libre.
             - type: "null"
         revision:
