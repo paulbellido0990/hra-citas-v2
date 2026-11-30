@@ -34,6 +34,23 @@ export async function createReferralsTestDatabase() {
       async deployHistoricalPrefix() {
         await fixture.deployLegacy(historicalReferralMigrations);
       },
+      async grantReferralScope(accountId: string, actions: readonly string[]) {
+        const account = await fixture.db.prisma.digitalAccount.findUniqueOrThrow({
+          where: { id: accountId },
+          select: { email: true },
+        });
+        if (!account.email.endsWith('@synthetic.hra.local')) {
+          throw new Error('Referral fixtures require a synthetic account.');
+        }
+        const establishment = await fixture.db.prisma.hraEstablishment.findUniqueOrThrow({
+          where: { singletonKey: 1 },
+          select: { id: true },
+        });
+        await fixture.db.prisma.referralScope.createMany({
+          data: actions.map((action) => ({ accountId, establishmentId: establishment.id, action })),
+          skipDuplicates: true,
+        });
+      },
       async verifyHistoricalChecksums() {
         const applied = await client.query<{
           migration_name: string;

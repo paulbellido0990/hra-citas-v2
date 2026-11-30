@@ -114,6 +114,10 @@ enum AuditOutcome {
 }
 
 model DigitalAccount {
+  referralRevisions   ReferralRevision[]
+  referralEvents      ReferralEvent[]
+  referralScopes      ReferralScope[]
+  referralReceipts    ReferralReceipt[]
   grantedAssistance   AssistanceGrant[]    @relation("AssistanceGrantHolder")
   assignedAssistance  AssistanceGrant[]    @relation("AssistanceGrantEmployee")
   outcomeScopes       OutcomeScope[]
@@ -142,6 +146,7 @@ model DigitalAccount {
 }
 
 model HospitalRecord {
+  referrals        Referral[]
   assistanceGrants AssistanceGrant[]
   appointments     Appointment[]
   id               String            @id @default(uuid()) @db.Uuid
@@ -333,6 +338,8 @@ model SyntheticOutbox {
 }
 
 model HraEstablishment {
+  referrals          Referral[]
+  referralScopes     ReferralScope[]
   schedulingPolicies SchedulingPolicyRevision[]
   physicians         Physician[]
   schedules          Schedule[]
@@ -356,6 +363,7 @@ model HraEstablishment {
 }
 
 model Specialty {
+  referralRevisions ReferralRevision[]
   physicians        PhysicianSpecialty[]
   scheduleRevisions ScheduleRevision[]
   availabilitySlots AvailabilitySlot[]
@@ -765,6 +773,129 @@ enum AppointmentState {
   CANCELLED
   ATTENDED
   NO_SHOW
+}
+
+enum ReferralState {
+  RECEIVED
+  IN_REVIEW
+  OBSERVED
+  ACCEPTED
+  REJECTED
+  CLOSED
+}
+
+model ReferralOrigin {
+  id        String     @id @default(uuid()) @db.Uuid
+  code      String     @unique @db.VarChar(40)
+  label     String     @db.VarChar(120)
+  referrals Referral[]
+
+  @@map("referral_origins")
+}
+
+model Referral {
+  id                   String        @id @default(uuid()) @db.Uuid
+  originId             String        @map("origin_id") @db.Uuid
+  folio                String        @db.VarChar(40)
+  establishmentId      String        @map("establishment_id") @db.Uuid
+  patientId            String        @map("patient_id") @db.Uuid
+  originLabelAtReceipt String        @map("origin_label_at_receipt") @db.VarChar(120)
+  receivedAt           DateTime      @map("received_at") @db.Timestamptz(6)
+  state                ReferralState @default(RECEIVED)
+  version              Int           @default(1)
+  currentRevisionId    String        @map("current_revision_id") @db.Uuid
+  identityError        Boolean       @default(false) @map("identity_error")
+
+  origin          ReferralOrigin     @relation(fields: [originId], references: [id], onDelete: Restrict)
+  establishment   HraEstablishment   @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  patient         HospitalRecord     @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  revisions       ReferralRevision[] @relation("ReferralRevisions")
+  currentRevision ReferralRevision   @relation("CurrentReferralRevision", fields: [id, currentRevisionId], references: [referralId, id], onDelete: NoAction, map: "referrals_current_revision_fk")
+  events          ReferralEvent[]
+  receipts        ReferralReceipt[]
+
+  @@unique([originId, folio])
+  @@unique([id, patientId])
+  @@unique([id, currentRevisionId], map: "referrals_id_current_revision_id_key")
+  @@index([establishmentId, receivedAt(sort: Desc), id(sort: Desc)], map: "referrals_work_order_idx")
+  @@index([establishmentId, state, receivedAt(sort: Desc), id(sort: Desc)], map: "referrals_work_state_idx")
+  @@index([establishmentId, originId, receivedAt(sort: Desc), id(sort: Desc)], map: "referrals_work_origin_idx")
+  @@index([patientId, establishmentId, receivedAt(sort: Desc), id(sort: Desc)], map: "referrals_own_order_idx")
+  @@map("referrals")
+}
+
+model ReferralRevision {
+  id                   String   @id @default(uuid()) @db.Uuid
+  referralId           String   @map("referral_id") @db.Uuid
+  ordinal              Int
+  recordedBy           String   @map("recorded_by") @db.Uuid
+  recordedAt           DateTime @map("recorded_at") @db.Timestamptz(6)
+  issueDate            DateTime @map("issue_date") @db.Date
+  requestedSpecialtyId String   @map("requested_specialty_id") @db.Uuid
+  sourceRef            String   @map("source_ref") @db.VarChar(64)
+  sourceReceivedAt     DateTime @map("source_received_at") @db.Timestamptz(6)
+  correctionReason     String?  @map("correction_reason") @db.VarChar(48)
+
+  referral           Referral        @relation("ReferralRevisions", fields: [referralId], references: [id], onDelete: Restrict)
+  currentFor         Referral?       @relation("CurrentReferralRevision")
+  author             DigitalAccount  @relation(fields: [recordedBy], references: [id], onDelete: Restrict)
+  requestedSpecialty Specialty       @relation(fields: [requestedSpecialtyId], references: [id], onDelete: Restrict)
+  events             ReferralEvent[]
+
+  @@unique([referralId, ordinal])
+  @@unique([referralId, id])
+  @@map("referral_revisions")
+}
+
+model ReferralEvent {
+  id             String         @id @default(uuid()) @db.Uuid
+  referralId     String         @map("referral_id") @db.Uuid
+  sequence       Int
+  revisionId     String         @map("revision_id") @db.Uuid
+  actorAccountId String         @map("actor_account_id") @db.Uuid
+  fromState      ReferralState? @map("from_state")
+  toState        ReferralState  @map("to_state")
+  action         String         @db.VarChar(24)
+  reasonCode     String?        @map("reason_code") @db.VarChar(48)
+  occurredAt     DateTime       @map("occurred_at") @db.Timestamptz(6)
+  correlationId  String         @map("correlation_id") @db.Uuid
+
+  referral Referral         @relation(fields: [referralId], references: [id], onDelete: Restrict)
+  revision ReferralRevision @relation(fields: [referralId, revisionId], references: [referralId, id], onDelete: Restrict)
+  actor    DigitalAccount   @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@unique([referralId, sequence])
+  @@map("referral_events")
+}
+
+model ReferralScope {
+  accountId       String    @map("account_id") @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  action          String    @db.VarChar(32)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  account       DigitalAccount   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  establishment HraEstablishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+
+  @@id([accountId, establishmentId, action])
+  @@map("referral_scopes")
+}
+
+model ReferralReceipt {
+  actorAccountId   String   @map("actor_account_id") @db.Uuid
+  operation        String   @db.VarChar(48)
+  keyDigest        String   @map("key_digest") @db.VarChar(64)
+  intentDigest     String   @map("intent_digest") @db.VarChar(64)
+  targetId         String   @map("target_id") @db.Uuid
+  resultStatus     Int      @map("result_status") @db.SmallInt
+  resultProjection Json     @map("result_projection") @db.JsonB
+  recordedAt       DateTime @map("recorded_at") @db.Timestamptz(6)
+
+  actor  DigitalAccount @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+  target Referral       @relation(fields: [targetId], references: [id], onDelete: Restrict)
+
+  @@id([actorAccountId, operation, keyDigest])
+  @@map("referral_receipts")
 }
 
 enum AppointmentModality {

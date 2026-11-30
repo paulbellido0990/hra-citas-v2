@@ -319,6 +319,16 @@ export async function seedSyntheticData(
   });
 }
 
+export async function seedSyntheticReferralOrigins(prisma: PrismaClient) {
+  await prisma.referralOrigin.createMany({
+    data: [
+      { code: 'SYN-ORIGIN-001', label: 'Establecimiento remitente simulado 1' },
+      { code: 'SYN-ORIGIN-002', label: 'Establecimiento remitente simulado 2' },
+    ],
+    skipDuplicates: true,
+  });
+}
+
 const isMainModule =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 
@@ -326,6 +336,7 @@ if (isMainModule) {
   const env = getEnv();
   const db = createDatabaseContext(env.DATABASE_URL);
   seedSyntheticData(db.prisma)
+    .then(() => seedSyntheticReferralOrigins(db.prisma))
     .then(() => {
       console.log('Semillas sintéticas del HRA aplicadas de forma idempotente.');
     })
