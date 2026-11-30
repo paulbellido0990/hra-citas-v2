@@ -82,4 +82,4 @@ Los nombres de archivos de código indican rutas previstas. Cada par de prueba e
 Cada historia se valida como incremento atómico con casos negativos y
 positivos reproducibles. El orden de tareas no fija un número de commits.
 Mantener el grafo, el control constitucional y los contratos previos durante
-la ejecución futura. En esta fase todas las casillas quedan pendientes.
+la ejecución. El cierre del escenario F exige la evidencia manual descrita en [quickstart.md](quickstart.md#com-062--revisión-humana-del-escenario-f).

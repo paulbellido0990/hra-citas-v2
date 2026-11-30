@@ -140,8 +140,8 @@ esa cadena. No se cambiaron versiones.
   y correlación de auditoría.
 - H08. El p95 de **4,92 s** del corte anterior incluye una espera inducida
   mediante barrera PostgreSQL. La campaña certifica el comportamiento
-  concurrente de P05. La medición normal de RNF-009 sigue pendiente.
-  D4 §9 mantiene la meta p95 inferior a 1.500 ms para el perfil documentado.
+  concurrente de P05. La medición normal de RNF-009 se registró en el corte posterior.
+  D4 §§13.2–13.3 mantiene la meta p95 inferior a 1.500 ms para el perfil documentado.
   La repetición obtuvo 1 confirmación, 99 conflictos, cero duplicados,
   filtraciones o errores inesperados, 3 transacciones observadas en espera
   y 592 ms hasta liberar la barrera. El p95 de 3,36 s de esta repetición
@@ -231,8 +231,8 @@ En móvil revisó Mis citas, cancelación y reprogramación, tickets históricos
 y vigentes, disponibilidad y el panel de Admisión. La resolución objetivo
 fue 320 × 720 px. El revisor no observó superposiciones ni desbordamiento
 horizontal visible. Algunas capturas carecen de las dimensiones del
-navegador. La evidencia no identifica navegador y versión, versión del
-Narrador, tamaño de escritorio ni una comprobación manual de contraste,
+navegador. El revisor identificó Google Chrome. Quedan sin registro su
+versión, la versión del Narrador, tamaño de escritorio ni una comprobación manual de contraste,
 orden y retorno del foco y anuncios de todos los estados de AC-025 por
 recorrido y tamaño.
 
@@ -249,3 +249,87 @@ observado y no constituyen certificación integral WCAG 2.2 AA.
 COM-062 identifica esta intervención local de SPEC-004. En el Anexo A de
 D3 y D4, COM-062 identifica una intervención de referencias. Se preserva
 la numeración maestra y los commits previos.
+
+## RNF-009 — Línea base de reserva sin barrera
+
+Fuente: D4 edición 1.1, §13.2 y §13.3 y fila RNF-009, más el plan de
+SPEC-004. Para una medición normal se aplica **p95 < 1.500 ms** y
+**errores inesperados < 1 %**. El escenario medido es la línea base local
+de D4. La carga moderada, alta y de estrés pertenece a otros perfiles.
+
+- **Operación medida:** `POST /api/v1/appointments`, reserva propia SIS
+  sintética. La preparación por API genera 1.619 cupos válidos y distintos
+  en tres consultorios, con 100 pacientes vinculados y elegibles. Los
+  participantes rotan por fecha, sin duplicar especialidad o solapar citas.
+- **Carga:** 30 s de calentamiento con 1 VU, 5 s de separación y 180 s con
+  10 VU. Cada VU espera 1,25 s entre solicitudes. El cálculo de percentiles
+  toma solo la fase de 180 s. Se guardan los conflictos aparte y el perfil
+  de cupos suficientes exige cero conflictos. No se usan barreras
+  artificiales ni reintentos. El acceso a PostgreSQL conserva los bloqueos
+  de negocio.
+- **Entorno:** Windows 11 26200, Intel i7-12650H (16 procesadores lógicos),
+  16 GB de RAM, Node 24.22.3, npm 11.19.1, una API Express en loopback,
+  PostgreSQL 16.16 en Docker con puerto local 5433 y base desechable,
+  k6 2.3.0 para Windows amd64. Se usan el pool normal y las migraciones de
+  la rama, sin caché añadida. Muestra puntual del contenedor PostgreSQL:
+  15,79 % CPU y 208,5 MiB. Esa muestra no caracteriza la saturación máxima.
+- **Primera ejecución:** 1.372 confirmaciones medidas en 180 s
+  (7,62/s), 23 confirmaciones de calentamiento, cero 409 y cero fallos
+  inesperados (0 %). p50 56,14 ms, p95 111,64 ms y p99 227,88 ms.
+  Las 1.395 confirmaciones correspondieron a 1.395 ocupaciones,
+  asignaciones, tickets, recibos y auditorías de éxito. k6 y el oráculo SQL
+  terminaron con código 0.
+- **Repetición con el arnés publicado (`aa3df05`):** 1.370 confirmaciones
+  medidas (7,61/s), 23 de calentamiento, cero 409 y 0 % de errores
+  inesperados. p50 56,10 ms, p95 110,66 ms y p99 234,84 ms.
+  El oráculo SQL corroboró los cinco conteos de 1.393 y ambos
+  procesos terminaron con código 0. **RNF-009 conforme en la línea base
+  local de D4**. El resultado no se extrapola a producción ni a otros
+  niveles de carga.
+- **Contienda P05 revalidada aparte:** 100 ingresos distintos antes de
+  liberar la barrera y 2 esperas observadas, con 478 ms hasta liberarla.
+  Resultado 1 confirmación y 99 `SLOT_UNAVAILABLE`; cero duplicados,
+  filtraciones y errores inesperados. El oráculo confirmó la desaparición
+  del cupo de las filas y del total de oferta. El p95 de 3,32 s de esa
+  ejecución corresponde a contención inducida, igual que el p95 histórico
+  de 4,92 s.
+
+```powershell
+# HRA_K6_BINARY debe apuntar al ejecutable local de k6 2.3.0.
+node --import tsx apps/api/tests/integration/appointments-load-oracle.ts --normal
+# P05, por separado
+node --import tsx apps/api/tests/integration/appointments-load-oracle.ts
+```
+
+El artefacto Windows amd64 de k6 utilizado tiene SHA-256
+`112276d495e5741c968e2bc09ea6196099c1275bd6db9ee0875d173c7148ce43`.
+
+## Contraste de cierre para revisión externa
+
+| Criterio | Evidencia del corte |
+| --- | --- |
+| SC-001 | Oráculo SQL e integración de reserva y rollback. Cada confirmación persistió un ticket y la auditoría fallida dejó el cupo libre. |
+| SC-002 | k6 P05 y oráculo SQL, ausencia del ganador en filas y total, GiST y restricciones de ocupación. |
+| SC-003 | Reservas SIS y particular, modalidad referida fuera del contrato, condición ausente, desfavorable y vencida en el límite exacto. |
+| SC-004 | Integración de reprogramación y cancelación, destino único, versión, rollback, motivo y tickets históricos. |
+| SC-005 | Carreras de afectación y barrido histórico, H01–H07 y una sola transición al competir atención y no asistencia. |
+| SC-006 | Autorización por objeto y permiso antes de replay, MFA, CSRF, rollback con auditoría independiente y consumo único de conformidad. |
+| SC-007 | Pendiente. COM-062 aportó revisión humana favorable con OBS-001 y las limitaciones indicadas arriba. |
+| SC-008 | PostgreSQL TEST efímero, fixtures sintéticos y recorridos sin proveedores externos obligatorios. |
+
+El contraste mantiene 18 FR, 26 AC, 8 SC, 31 tareas sin ciclos de
+dependencia y 87 referencias de campos del modelo. Se conservan los
+contratos aprobados, con 18 operaciones de autenticación, 14 de
+catálogos, 17 de programación y 14 de citas. La evidencia HTTP de citas
+vincula cada operación a una aserción del contrato en pruebas de
+integración. P01–P04 y H01–H07 se respaldan con las pruebas de reserva
+asistida, concurrencia, elegibilidad, afectaciones, barrido y resultados.
+P05 y H08 se respaldan con las dos campañas diferenciadas de k6.
+
+El corte conserva 29/31 tareas. T028 y T031 siguen abiertas con SC-007.
+Los escenarios A–E tienen evidencia automatizada según las suites
+descritas. El escenario F combina evidencia automatizada y humana con los
+límites registrados en COM-062. Sigue presente el riesgo transitivo de
+Effect en la cadena `prisma` → `@prisma/config` → `effect`. La nueva
+consulta `npm audit --omit=dev` reportó tres entradas de severidad alta
+en esa cadena. Se conservó el lockfile.

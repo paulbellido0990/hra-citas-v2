@@ -17,8 +17,10 @@ permiso vigente y evidencia emitida desde la cuenta titular.
   con versión o digest en el registro reproducible. Sin dependencia de producto.
 - Objetivo obligatorio de corrección: una confirmación, 99 conflictos, cero
   efectos adicionales en la carrera de SC-002. Medir latencias y contención.
-  D4 §9 y RNF-009 mantiene p95 < 1500 ms como meta de perfil documentado,
-  diferenciada del oráculo de la carrera por un único cupo.
+  D4 §§13.2–13.3 y RNF-009 mantienen p95 < 1500 ms y errores inesperados
+  < 1 % en el perfil normal documentado. La línea base de 10 VU durante
+  3 min usa cupos suficientes y se mide por separado de la carrera P05.
+  Véase [la evidencia reproducible](quickstart.md#rnf-009--línea-base-de-reserva-sin-barrera).
 - HRA único, datos sintéticos y MFA administrativo. Citas de prueba en los
   entornos locales y de CI; SPEC-005/006/007/011 y cobros quedan fuera.
 
@@ -32,7 +34,7 @@ permiso vigente y evidencia emitida desde la cuenta titular.
 | IV | Autorización por objeto antes de replay, MFA, transacciones, restricciones físicas y minimización. |
 | V | Reutilización de sesión, catálogos, elegibilidad, auditoría, idempotencia y pruebas; k6 aislado. |
 | VI | Regresiones sobre PostgreSQL real, 49 operaciones previas y accesibilidad automatizada y humana. |
-| VII | Conservación de AC-001–026 y SC-001–008. Validación de implementación y carga aún futuras. |
+| VII | Conservación de AC-001–026 y SC-001–008. Verificación mediante los recorridos y métricas del quickstart. |
 
 La revisión de diseño conserva las siete puertas. La implementación deberá
 acreditar pruebas y riesgos de seguridad de forma independiente.
