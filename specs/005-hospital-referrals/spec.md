@@ -4,9 +4,19 @@
 
 **Created**: 2026-11-29 (America/Lima)
 
-**Status**: Borrador de Specify para revisión y Clarify
+**Status**: Clarify completado para auditoría documental previa a Plan
 
 **Input**: HRA Citas V2, SPEC-005, objetivo v0.5.0. D4 RF-037–RF-045 y delimitación C01/C02 de U-COM-001. Base integrada `ede58137b915f6c694a077ee0b477dbf4b679786`.
+
+## Clarifications
+
+### Session 2026-11-29
+
+- Q: Para la DEMO, ¿qué separación debe existir entre el personal del HRA que registra o corrige una referencia y quien la acepta o rechaza? → A: `ADMISION_HRA` con permisos separados. Otra persona del HRA, con el permiso correspondiente y MFA vigente, inicia la evaluación, observa o decide sobre la versión registrada o corregida. Quien registró o corrigió la versión evaluada no puede aceptarla ni rechazarla.
+- Q: Para la DEMO, ¿qué combinación debe identificar una referencia duplicada al registrarla? → A: Identidad descriptiva del remitente y folio sintético. Un remitente no reutiliza folios en la DEMO. Distintos remitentes pueden usar el mismo folio.
+- Q: ¿Qué datos puede corregir el personal del HRA en una referencia observada? → A: Fecha de emisión, servicio solicitado y demás datos administrativos permitidos. Paciente, remitente, folio y destino quedan fijos. Si se detecta un error en esos datos, se conserva el expediente y se impide reenviarlo como corregido.
+- Q: ¿Puede el HRA programar otra cita para la misma referencia aceptada después de cancelar la cita asociada? → A: Una sola cita activa por referencia y una sola referencia por cita. Tras una cancelación confirmada, se puede programar expresamente otra cita válida conservando el historial. Reprogramar conserva la identidad de la misma cita.
+- Q: ¿En qué condiciones debe el HRA registrar la contrarreferencia de prueba y cerrar administrativamente la referencia? → A: Dos acciones con permisos independientes. Con una cita asociada Atendida o No asistió, `ADMISION_HRA` puede registrar el retorno de prueba y, en una acción posterior, cerrar con motivo. Ante inasistencia, el retorno deja constancia de ese resultado.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -20,10 +30,10 @@ Como personal autorizado del HRA, quiero registrar una referencia ficticia y enc
 
 **Acceptance Scenarios**:
 
-1. **AC-001.** Dado personal HRA con sesión, MFA y permiso vigentes, cuando registra una solicitud ficticia con origen descriptivo, destino HRA, paciente sintético identificado y datos mínimos válidos, se crea una referencia identificable, rotulada como simulada, con evidencia de recepción.
-2. **AC-002.** Si falta origen, destino o paciente, el destino pretende ser otro establecimiento o se detecta información real o ajena a la DEMO, se rechaza el registro sin crear referencia ni copiar el contenido rechazado al error o la bitácora.
+1. **AC-001.** Dado personal HRA con sesión, MFA y permiso vigentes, cuando registra una solicitud ficticia con origen descriptivo, folio sintético, destino HRA, paciente sintético identificado, fecha de emisión, servicio solicitado y procedencia administrativa, se crea una referencia identificable, rotulada como simulada, con evidencia de recepción.
+2. **AC-002.** Si faltan datos mínimos, el destino pretende ser otro establecimiento, el paciente o el remitente no se reconocen en la DEMO o la procedencia sintética no se puede comprobar, se rechaza el registro sin crear referencia ni copiar el contenido rechazado al error o la bitácora.
 3. **AC-003.** Al listar por estado u origen descriptivo con paginación, el personal autorizado ve únicamente referencias de su ámbito HRA. Un filtro, una página adicional o un enlace directo no amplían permisos.
-4. **AC-004.** Un reintento equivalente autorizado devuelve el resultado original sin duplicar la referencia ni el evento de éxito. Una solicitud con contenido distinto presentada como el mismo intento se rechaza. Un posible duplicado de negocio se distingue del reintento y se tramita según la política pendiente.
+4. **AC-004.** Un reintento equivalente autorizado devuelve el resultado original sin duplicar la referencia ni el evento de éxito. Una solicitud con contenido distinto presentada como el mismo intento se rechaza. Con un intento nuevo, el mismo remitente y folio se rechazan como duplicado aunque difieran fecha, paciente o estado del expediente previo. Distintos remitentes pueden usar el mismo folio. Si compiten dos altas de la misma combinación, se consolida una sola.
 
 ### User Story 2 - Observar, corregir y reevaluar una referencia (Priority: P1)
 
@@ -35,10 +45,10 @@ Como personal autorizado del HRA, quiero observar un trámite, incorporar la cor
 
 **Acceptance Scenarios**:
 
-1. **AC-005.** Una observación autorizada sobre una referencia evaluable exige motivo administrativo. Sin motivo se rechaza sin cambiar el estado. Con motivo, la historia conserva fecha, actor y transición.
-2. **AC-006.** Personal HRA con permiso de corrección registra la información recibida y su procedencia administrativa sobre una referencia observada. Al reenviarla vuelve a evaluación y siguen consultables la observación y la corrección, en orden.
-3. **AC-007.** Personal HRA con permiso de decisión vigente puede aceptar o rechazar una referencia evaluable. El rechazo consigna motivo administrativo. Aceptar no programa cita ni crea cupo.
-4. **AC-008.** Una identidad limitada a recepción, corrección o lectura, sin permiso de decisión, no puede aprobar ni rechazar. La condición de remitente tampoco concede acceso ni permiso.
+1. **AC-005.** Una referencia Recibida pasa a En evaluación por acción expresa de una persona autorizada distinta de quien registró la versión. Una observación sobre esa versión requiere permiso propio, una persona distinta de quien la preparó y motivo administrativo. Sin motivo se rechaza sin cambiar el estado. Con motivo, la historia conserva fecha, actor y transición.
+2. **AC-006.** Personal HRA con permiso de corrección registra la información recibida sobre una referencia observada y consigna el motivo y la procedencia administrativa sintética. Puede rectificar la fecha de emisión, el servicio solicitado y otros datos administrativos permitidos. La corrección conserva la identidad y la versión previa. Si el error afecta al paciente, remitente, folio o destino, se conserva el expediente y se impide reenviarlo como corregido. Para una corrección válida, el reenvío devuelve la referencia a evaluación y siguen consultables la observación y la corrección, en orden.
+3. **AC-007.** Una persona de `ADMISION_HRA` con permiso de decisión y MFA vigentes puede aceptar o rechazar una referencia En evaluación solo si es distinta de quien registró o corrigió la versión evaluada. Ambas decisiones consignan motivo administrativo. Aceptar no programa cita ni crea cupo.
+4. **AC-008.** La lectura, recepción o corrección no conceden permiso de decisión. Aunque tenga ese permiso, quien registró o corrigió la versión evaluada no puede aceptarla ni rechazarla. La condición de remitente tampoco concede acceso ni permiso.
 5. **AC-009.** Si compiten dos decisiones incompatibles o la versión evaluada queda obsoleta, solo se consolida una transición válida. Si se retira el permiso antes de consolidar o recuperar un resultado, se deniega la operación.
 6. **AC-010.** Si falla la evidencia obligatoria de una transición, el cambio no se consolida. Un intento denegado o fallido conserva evidencia permitida conforme a SPEC-001, sin presentarse como éxito.
 
@@ -52,9 +62,9 @@ Como paciente titular, quiero saber en qué estado está mi referencia de prueba
 
 **Acceptance Scenarios**:
 
-1. **AC-011.** Un titular autenticado y habilitado, con vínculo vigente al registro sintético, ve el estado de su referencia y su cita asociada cuando esté confirmada. La vista usa lenguaje administrativo y señala la naturaleza simulada.
+1. **AC-011.** Un titular autenticado y habilitado, con vínculo vigente al registro sintético, ve la identificación de su trámite, el estado administrativo y si tiene una cita asociada confirmada. Cuando existe, puede consultar su propio resumen y ticket conforme a SPEC-004. La vista señala la naturaleza simulada.
 2. **AC-012.** Un paciente ajeno, sin vínculo válido o sin sesión no obtiene datos de la referencia por búsqueda, enlace o identificador. La respuesta no revela la existencia del expediente a quien carece de acceso.
-3. **AC-013.** Una referencia aceptada sin cupo o sin programación muestra que la cita aún no está confirmada. La proyección propia omite notas internas y datos de terceros.
+3. **AC-013.** Una referencia aceptada sin programación confirmada muestra ese resultado. Si el resultado de programar está pendiente de comprobar, la vista lo distingue de una cita confirmada y de un rechazo. La proyección propia omite notas y motivos internos, datos de terceros e identidad del personal.
 
 ### User Story 4 - Programar expresamente una cita asociada (Priority: P2)
 
@@ -66,10 +76,10 @@ Como personal HRA autorizado para programar, quiero relacionar una referencia ac
 
 **Acceptance Scenarios**:
 
-1. **AC-014.** La programación expresa con permiso vigente, titular y destino concordantes, condiciones de SPEC-004 satisfechas y cupo elegible relaciona la referencia con una cita confirmada y su ticket. Se conserva la identidad y trazabilidad de ambos trámites.
-2. **AC-015.** Una referencia no aceptada, un titular incompatible o un cupo inválido, vencido o agotado impiden confirmar. La aceptación previa permanece y no aparece un vínculo ficticio.
-3. **AC-016.** Bajo contienda o reintento incierto, se conserva la exclusión de cupo de SPEC-004. Se verifica el resultado previo antes de repetir. Si consta una cita confirmada pero el vínculo aún no es verificable, se conserva la cita y su ticket, se muestra la asociación como pendiente y se recupera el resultado sin volver a reservar. La recuperación no duplica cita, vínculo, ticket ni auditoría.
-4. **AC-017.** Al reprogramar o cancelar una cita asociada se preserva su historial. El seguimiento distingue la situación real de la cita. El cambio no resuelve por sí mismo la referencia ni crea una contrarreferencia.
+1. **AC-014.** Una referencia Aceptada de la DEMO, del mismo titular y con destino HRA, habilita evaluar la modalidad referida. La confirmación exige una acción expresa de `ADMISION_HRA` con permiso específico de programación referida y MFA vigentes, ámbito comprobado, requisitos aplicables de SPEC-004 y un cupo elegible. Solo se comunica éxito cuando constan la cita confirmada, el vínculo válido y su ticket.
+2. **AC-015.** Una referencia que no esté Aceptada o que ya tenga cita activa, un titular incompatible o un cupo inválido, vencido o agotado impiden confirmar una nueva cita. La aceptación previa permanece y no aparece un vínculo ficticio.
+3. **AC-016.** La contienda respeta una cita activa por referencia, una referencia por cita y la exclusión de cupo de SPEC-004. Ante un resultado incierto, se conserva una operación pendiente rastreable y se bloquea otra reserva. El HRA debe poder conciliarla con autorización vigente hasta confirmar la cita junto con su vínculo válido o acreditar que la reserva no se consolidó. Una cita ya confirmada y su ticket se conservan, y el vínculo se recupera sin repetir la reserva. Una incidencia sin resolver permanece visible para seguimiento autorizado y bloquea la programación adicional y el cierre. No se duplican cita, asociación, ticket ni auditoría.
+4. **AC-017.** Reprogramar conserva la identidad de la cita y del vínculo, sujeta a las reglas de SPEC-004. La cancelación confirmada conserva el vínculo histórico y permite programar expresamente un reemplazo válido mientras la referencia siga Aceptada. Una cita confirmada afectada sigue ocupando la única asociación activa. Atención e inasistencia se reflejan como resultados administrativos de la cita. Ninguno de esos cambios cierra por sí solo la referencia ni crea una contrarreferencia.
 
 ### User Story 5 - Registrar el retorno y cierre de prueba (Priority: P2)
 
@@ -77,12 +87,12 @@ Como personal HRA autorizado, quiero registrar una contrarreferencia de prueba p
 
 **Why this priority**: Completa el expediente sintético sin asumir un acto clínico o un envío oficial.
 
-**Independent Test**: Con una referencia aceptada que cumple las condiciones de cierre que se ratifiquen, comprobar retorno registrado, historial y denegación sin permiso o sin precondiciones.
+**Independent Test**: Con una referencia Aceptada y una cita vinculada Atendida o No asistió, comprobar el retorno sin cambio de estado y luego el cierre expreso con motivo. Verificar las negativas de cada acción cuando falte su permiso o una precondición.
 
 **Acceptance Scenarios**:
 
-1. **AC-018.** Cuando se cumplen las condiciones de retorno y cierre, el personal con permiso registra una contrarreferencia ficticia vinculada a la referencia y deja evidencia del resultado y del cierre administrativo que corresponda.
-2. **AC-019.** Una acción sin permiso, con precondiciones incumplidas o repetida de forma incompatible no cambia el seguimiento. Registrar el retorno no transmite datos fuera del HRA ni genera un documento clínico.
+1. **AC-018.** Dada una referencia Aceptada con asociación verificada y una cita vinculada Atendida o No asistió, `ADMISION_HRA` con MFA y permiso de retorno registra una contrarreferencia de prueba. El registro conserva cita, actor y resultado administrativo, incluida la inasistencia cuando corresponda. La referencia sigue Aceptada. Una acción posterior, con MFA y permiso independiente de cierre, verifica el retorno, el resultado y que no haya una programación o asociación pendiente, exige motivo administrativo y pasa la referencia a Cerrada.
+2. **AC-019.** Se deniega el retorno o cierre sin permiso vigente para la acción, sin un resultado Atendida o No asistió verificable o con programación o asociación pendiente. Un cierre sin retorno previo o sin motivo, un intento incompatible o un fallo de evidencia dejan intacto el expediente. Un reintento autorizado y equivalente recupera el resultado sin duplicarlo. Registrar el retorno no transmite datos fuera del HRA ni genera un documento clínico.
 
 ### User Story 6 - Reconocer y usar el recorrido simulado (Priority: P1)
 
@@ -95,13 +105,13 @@ Como titular o personal HRA, quiero distinguir una referencia de prueba y poder 
 **Acceptance Scenarios**:
 
 1. **AC-020.** En las pantallas de referencia y contrarreferencia, y en cada exportación aplicable autorizada, el rótulo textual informa «Referencia simulada — no es REFCON oficial» o su equivalente inequívoco para la contrarreferencia. El rótulo se entiende sin color.
-2. **AC-021.** Los recorridos esenciales funcionan por teclado en escritorio y a 360 CSS px. Los controles tienen nombre accesible, foco visible y orden útil. El lector anuncia estados, validaciones y resultados relevantes. El reflujo se comprueba a 320 CSS px conforme al criterio aplicable de WCAG 2.2 AA.
+2. **AC-021.** Los recorridos esenciales se completan por teclado y son usables en escritorio y a 360 CSS px. Los controles tienen nombre accesible, foco visible y orden útil. El lector anuncia estados, validaciones y resultados relevantes. A 320 CSS px se comprueba específicamente que las vistas aplicables conservan contenido y funcionalidad con el reflujo exigido por WCAG 2.2 AA.
 3. **AC-022.** El recorrido de prueba puede completarse con datos sintéticos y las capacidades locales integradas, sin intercambiar expedientes ni requerir servicios oficiales o proveedores reales.
 
 ### Edge Cases
 
 - Reenvío sin corrección verificable, observación sin motivo y decisión sobre una revisión anterior.
-- Origen inválido o no reconocido, datos de identidad inconsistentes y posible duplicado de negocio. Conservar trazabilidad del origen sin crear cuentas externas ni fusionar por similitud.
+- Origen inválido o no reconocido, datos de identidad inconsistentes y duplicidad de negocio. Si se detecta un error en el paciente, remitente, folio o destino de una referencia observada, se mantiene su historia y se bloquea el reenvío como corregida. Aplicar la unicidad por remitente y folio sintético, sin fusionar por similitud.
 - Revocación o sesión vencida antes de consolidar o recuperar un resultado, paginación con filtro alterado e intento de acceso directo por un tercero.
 - Aceptación sin disponibilidad, cupo que deja de ser elegible, respuesta perdida al programar y recuperación de resultado pendiente. Mostrar solo hechos confirmados.
 - Cita asociada cancelada, movida, atendida o con inasistencia. El historial de la cita se conserva y ninguna de esas transiciones implica por sí sola un cierre.
@@ -113,43 +123,46 @@ Como titular o personal HRA, quiero distinguir una referencia de prueba y poder 
 
 | Local | D4 | Obligación verificable | Aceptación |
 | --- | --- | --- | --- |
-| FR-001 | RF-037 P1 | Registrar la recepción ficticia por personal HRA autorizado. Validar origen descriptivo, destino HRA, paciente sintético identificado y datos administrativos mínimos. | AC-001–002, AC-004 |
+| FR-001 | RF-037 P1 | Registrar la recepción ficticia por personal HRA autorizado. Exigir remitente descriptivo identificado, folio sintético, destino HRA, paciente de la DEMO, fecha de emisión, servicio solicitado y procedencia administrativa de prueba. Rechazar otra alta con el mismo remitente y folio, incluso si cambia el intento. | AC-001–002, AC-004 |
 | FR-002 | RF-038 P1 | Ofrecer bandeja receptora paginada con estado y origen como filtros, restringida por institución, permiso y objeto. | AC-003, AC-008 |
-| FR-003 | RF-039 P1 | Observar una referencia evaluable con motivo administrativo obligatorio e historia atribuible. | AC-005, AC-010 |
-| FR-004 | RF-040 P1 | Incorporar información corregida recibida por el HRA y reenviar la misma referencia a evaluación, conservando motivo, procedencia e historia. | AC-006, AC-009 |
-| FR-005 | RF-041 P1 | Permitir decisiones administrativas válidas de aceptación o rechazo únicamente con permiso de decisión. Registrar motivo de rechazo y separar aceptación de cualquier reserva. | AC-007–010 |
-| FR-006 | RF-042 P1 | Mostrar al titular habilitado el estado propio y, si existe, la cita vinculada confirmada. Aplicar autorización por objeto y proyección mínima. | AC-011–013 |
-| FR-007 | RF-043 P2 | Programar expresamente una cita asociada a una referencia aceptada, con cupo real vigente y concordancia entre titular, destino y atención autorizada. Conservar las garantías y estados de SPEC-004, incluso ante resultado incierto. | AC-014–017 |
-| FR-008 | RF-044 P2 | Registrar contrarreferencia de prueba y documentar el seguimiento y cierre administrativo que corresponda, con permisos, condiciones y trazabilidad. | AC-018–019 |
+| FR-003 | RF-039 P1 | Iniciar la evaluación mediante una acción autorizada y observar la referencia En evaluación mediante un permiso distinto. Ambas acciones respetan la separación respecto de quien preparó la versión. La observación exige motivo administrativo e historia atribuible. | AC-005, AC-010 |
+| FR-004 | RF-040 P1 | Incorporar información corregida recibida por el HRA sobre la fecha de emisión, el servicio solicitado y otros datos administrativos permitidos. Mantener fijos paciente, remitente, folio y destino. Bloquear el reenvío como corregido si se detecta un error en esos datos. Conservar identidad, revisión anterior, campos afectados, motivo, fuente sintética, fecha de recepción de la corrección y actor HRA. | AC-006, AC-009 |
+| FR-005 | RF-041 P1 | Permitir aceptación o rechazo administrativo con permiso de decisión y MFA vigentes por una persona distinta de quien registró o corrigió la versión evaluada. Registrar el motivo administrativo de cada decisión y separar aceptación de cualquier reserva. | AC-007–010 |
+| FR-006 | RF-042 P1 | Mostrar al titular habilitado la identificación, estado administrativo y situación de programación de su trámite. Si consta una cita vinculada confirmada, permitir su consulta propia según SPEC-004. Excluir motivos y notas internas, identidad laboral y datos ajenos. | AC-011–013 |
+| FR-007 | RF-043 P2 | Programar expresamente con permiso propio de `ADMISION_HRA` y MFA una cita referida en cupo válido para una referencia Aceptada, el mismo titular y destino HRA. Mantener una cita activa por referencia y una referencia por cita. Admitir reemplazo solo tras cancelación confirmada. Reconciliar resultados pendientes antes de otro intento y conservar garantías de SPEC-004. | AC-014–017 |
+| FR-008 | RF-044 P2 | Registrar el retorno administrativo de una referencia Aceptada con cita vinculada Atendida o No asistió. Cerrar después por acción expresa, con retorno previo, motivo y sin programación o conciliación pendiente. Cada acción exige MFA, permiso propio de `ADMISION_HRA`, integridad y trazabilidad. | AC-018–019 |
 | FR-009 | RF-045 P1 | Distinguir de REFCON las referencias simuladas en UI y, si existe, en toda exportación aplicable autorizada. RF-045 condiciona el rotulado y no autoriza una capacidad de exportar adicional. | AC-001, AC-011, AC-020 |
 | FR-010 | RN-08, RN-11; Constitución IV | Validar estado y autorización vigentes antes de modificar o devolver un resultado previamente consolidado. Conservar evidencia de actor, objeto, acción, fecha, resultado y correlación. Consolidar juntos el efecto sensible y su evidencia de éxito. | AC-004–010, AC-016, AC-019 |
 | FR-011 | RN-06, RN-19–20; C01/C02 | Mantener el recorrido administrativo y sintético, con validación accesible y sin identidad operativa para el remitente ni dependencia de proveedores reales. | AC-002, AC-008, AC-020–022 |
 
 ### Estados, transiciones y permisos
 
-Son **estados funcionales del borrador**. La forma de ingreso a evaluación y las reglas de cierre quedan sujetas a Clarify. Cita, expediente de referencia y evidencia de contrarreferencia conservan historias diferenciadas.
+Cita, referencia y contrarreferencia conservan historias diferenciadas. El retorno de prueba es un registro del trámite y la acción posterior de cierre cambia el estado de la referencia.
 
 | Estado inicial | Acción permitida | Estado resultante | Condición de autorización |
 | --- | --- | --- | --- |
 | Sin expediente | Registrar recepción | Recibida | Personal HRA con permiso de registro y datos mínimos válidos. |
-| Recibida | Pasar a evaluación | En evaluación | Trámite bajo responsabilidad HRA. La modalidad de ingreso a evaluación está pendiente. |
-| En evaluación | Observar | Observada | Permiso de observar y motivo administrativo. |
-| Observada | Incorporar corrección y reenviar | En evaluación | Permiso de corrección y reenvío, procedencia y versión vigente. |
-| En evaluación | Aceptar o rechazar | Aceptada o Rechazada | Permiso de decisión, versión vigente y motivo de rechazo. |
-| Aceptada | Programar cita asociada | Aceptada | Permiso de programación, acción expresa y condiciones de SPEC-004. |
-| Aceptada | Registrar retorno y efectuar cierre aplicable | Cerrada al consolidar el cierre; de otro modo conserva aceptación | Permiso propio y precondiciones que se ratifiquen. |
+| Recibida | Iniciar evaluación expresamente | En evaluación | Permiso de iniciar evaluación y persona distinta de quien preparó la versión. |
+| En evaluación | Observar | Observada | Permiso de observar, persona distinta de quien preparó la versión y motivo administrativo. |
+| Observada | Incorporar corrección y reenviar | En evaluación | Permisos de corrección y de reenvío, procedencia y versión vigente. El reenvío exige una corrección válida y datos de identidad sin errores detectados. Volver a la bandeja de evaluación no otorga permiso para observar ni decidir sobre la propia corrección. |
+| En evaluación | Aceptar o rechazar | Aceptada o Rechazada | Permiso de decisión, persona distinta de quien preparó la versión, versión vigente y motivo administrativo. |
+| Aceptada | Programar cita referida asociada | Aceptada | Permiso específico de programación referida de `ADMISION_HRA`, MFA, acción expresa, una sola cita activa y condiciones de SPEC-004. |
+| Aceptada | Registrar retorno de prueba | Aceptada | Permiso de retorno y MFA. Asociación válida, cita vinculada Atendida o No asistió y ninguna programación o asociación pendiente. |
+| Aceptada | Cerrar expresamente | Cerrada | Permiso independiente de cierre y MFA. Retorno previo, motivo administrativo y ninguna programación o asociación pendiente. |
 
-Las transiciones se limitan a las consignadas para este borrador. Rechazada y Cerrada quedan en solo lectura dentro del alcance descrito. El paciente titular lee su proyección, el personal HRA actúa con permisos por acción y MFA vigente, y la fiscalización reutiliza los permisos de auditoría existentes. El origen descriptivo no confiere identidad operativa. Una asignación de permisos en especificaciones anteriores no concede por sí sola permisos de referencia.
+Las transiciones se limitan a las consignadas en la tabla. Rechazada y Cerrada quedan en solo lectura. `PACIENTE` consulta únicamente su proyección propia con vínculo vigente. `ADMIN_SEGURIDAD` conserva la fiscalización por los permisos de auditoría existentes. `ADMISION_HRA` requiere permiso explícito para cada acción, incluida la lectura laboral, el registro, el inicio de evaluación, la observación, la corrección, el reenvío, la decisión, la programación referida, el retorno y el cierre. Se comprueban el alcance del objeto y el MFA vigente, y la versión cuando corresponda. Dos personas distintas preparan y evalúan la versión, incluso si ambas tienen los permisos de preparación y evaluación. Retorno y cierre exigen acciones y permisos independientes. El origen descriptivo no confiere identidad operativa. Los permisos de especificaciones anteriores no conceden por sí solos permisos de referencia.
+
+Son obligatorios el motivo de observación, de corrección, de aceptación o rechazo y de cierre, además de las justificaciones de cita ya exigidas por SPEC-004. El expediente laboral conserva los motivos con autorización de lectura. El paciente recibe el estado y el resultado administrativo mínimo de la programación.
 
 ### Non-functional Requirements
 
 | Local | Fuente D4 o superior | Condición verificable |
 | --- | --- | --- |
 | NFR-001 | RNF-001–004; Constitución IV | Cero accesos por objeto no autorizado en casos negativos. Reusar autenticación, MFA y controles de abuso para acciones sensibles. El exceso se rechaza según la política aplicable. Conservar manejo seguro de credenciales y ausencia de secretos en código y CI. |
-| NFR-002 | RNF-005, RNF-021, RNF-035; RN-09, RN-19 | Exclusivamente datos sintéticos. Revisar proyecciones, capturas, errores, trazas y exportaciones aplicables para excluir datos reales, secretos y datos ajenos. |
+| NFR-002 | RNF-005, RNF-021, RNF-035; RN-09, RN-19 | Limitar el flujo a registros, orígenes y fuentes de prueba controlados. Validar la pertenencia de valores identificativos a la DEMO, limitar entradas a datos administrativos e impedir adjuntos de expedientes. Rechazar entradas sin procedencia verificable y revisar proyecciones, capturas, errores, trazas y exportaciones aplicables. Estos controles comprueban pertenencia y procedencia dentro del conjunto de prueba. |
 | NFR-003 | RNF-010, RNF-013; RN-08, RN-11; Constitución II y IV | Cero dobles transiciones, vínculos inválidos, ocupaciones duplicadas o cambios sensibles sin evidencia bajo concurrencia, reintentos y fallos. Retener el objetivo heredado de al menos 100 solicitudes elegibles sobre un cupo compartido cuando se evalúe el nuevo recorrido referido. |
 | NFR-004 | RNF-012, RNF-022 | Paginación sobre 100 000 filas sintéticas para la bandeja, con orden estable para un conjunto fijo y permiso aplicado a cada página. Medir errores y latencia por operación sin datos personales. |
-| NFR-005 | RNF-023–025; Constitución VI | WCAG 2.2 AA en recorridos esenciales. Evaluar manual y automáticamente teclado, foco, contraste, lectura de estados y errores asociados a campos en escritorio y a 360 CSS px. Comprobar también el reflujo a 320 CSS px. |
+| NFR-005 | RNF-023–025; Constitución VI | WCAG 2.2 AA en recorridos esenciales mediante comprobaciones automatizadas y revisión humana de teclado, foco, contraste, lectura de estados y errores asociados a campos en escritorio y a 360 CSS px. A 320 CSS px se verifica el reflujo de las vistas aplicables, como comprobación específica del criterio 1.4.10. |
 | NFR-006 | RNF-018–020, RNF-026, RNF-029; Constitución III y VI | Mantener modularidad, contrato verificable, comprobaciones obligatorias en CI y recorrido reproducible desde Windows. La entrega técnica conserva regresiones de SPEC-001–004. |
 | NFR-007 | RNF-009, RN-20 y delimitación D4 | Preservar el objetivo de reserva p95 < 1 500 ms bajo el perfil base de D4 y medirlo por separado de contienda artificial. La DEMO debe poder completar sus recorridos de referencias sin proveedor externo real. |
 
@@ -157,11 +170,11 @@ Los requisitos de disponibilidad, recuperación, despliegue y publicación del p
 
 ### Key Entities *(include if feature involves data)*
 
-- **Referencia simulada**. Trámite estable con origen descriptivo, destino HRA, paciente sintético identificado, datos administrativos y estado vigente.
-- **Origen remitente**. Identificación mínima del establecimiento que figura en la información recibida. Sirve para procedencia y filtros de la bandeja HRA.
-- **Historial administrativo**. Cadena de recepción, observaciones, correcciones, reenvíos, decisiones, retornos y cierres que preserva secuencia y atribución.
-- **Relación referencia–cita**. Asociación verificable entre una referencia aceptada y una cita de SPEC-004 para su titular. Conserva historial y distingue programación de resolución administrativa.
-- **Contrarreferencia de prueba**. Constancia de retorno o cierre administrativo correspondiente, vinculada al expediente ficticio.
+- **Referencia simulada**. Trámite con identidad interna estable, origen descriptivo, folio sintético, destino HRA, paciente de la DEMO, fecha de emisión, servicio y estado vigente. Remitente y folio identifican la duplicidad de negocio.
+- **Origen remitente**. Identificador estable y denominación descriptiva en el conjunto controlado de orígenes de la DEMO. Sirve para procedencia y filtros de la bandeja HRA. La denominación histórica se conserva aunque cambie la etiqueta descriptiva.
+- **Historial administrativo**. Cadena de recepción, observaciones, correcciones, reenvíos, decisiones, retornos y cierres que preserva secuencia, versiones, procedencia y atribución.
+- **Relación referencia–cita**. Asociación verificable entre una referencia aceptada y una cita de SPEC-004 para su titular. Una cita pertenece a una sola referencia y una referencia puede conservar citas históricas con un máximo de una activa. Un resultado pendiente impide volver a reservar hasta su conciliación.
+- **Contrarreferencia de prueba**. Constancia administrativa del retorno vinculada al expediente ficticio y a la cita Atendida o No asistió. La acción de cierre posterior tiene su propia atribución y motivo.
 - **Titular y personal HRA**. Sujetos y vínculos existentes en SPEC-001. Los permisos y el ámbito determinan la proyección y las operaciones autorizadas.
 
 ### Trazabilidad histórica y futura validación
@@ -184,13 +197,13 @@ PRC-010–012 y VAL-PRC-022–029/043–045 son antecedentes de modelado y valid
 
 ### Measurable Outcomes
 
-- **SC-001.** El 100 % de solicitudes válidas de la muestra crea una referencia con origen, destino HRA, paciente e historia. Cero altas inválidas y cero duplicados por reintento equivalente. AC-001–004.
+- **SC-001.** El 100 % de solicitudes válidas y distintas de la muestra crea una referencia con origen, destino HRA, paciente e historia. Cero altas inválidas, cero duplicados por reintento equivalente y cero segundas altas por remitente y folio, incluso bajo concurrencia. AC-001–004.
 - **SC-002.** El 100 % de observaciones válidas conserva motivo y actor. Cada corrección reenviada preserva observación y procedencia en la misma referencia. Cero transiciones incompatibles consolidadas en las pruebas concurrentes. AC-005–010.
 - **SC-003.** Cero expedientes ajenos expuestos, incluso por filtro, paginación o identificador. La totalidad de titulares habilitados de la muestra puede leer su estado mínimo. La bandeja supera la prueba de 100 000 filas sintéticas. AC-003, AC-008, AC-011–013.
-- **SC-004.** Cero citas o cupos creados por aceptación. Toda programación exitosa de la muestra presenta vínculo válido y ticket coherente. Cero reservas duplicadas, vínculos ficticios o pérdida de historia bajo contienda, repetición y recuperación. AC-007, AC-013–017.
-- **SC-005.** Toda contrarreferencia válida de la muestra conserva referencia, actor, resultado y estado de cierre aplicable. Cero cierres sin condiciones y cero envíos externos. AC-018–019.
+- **SC-004.** Cero citas o cupos creados por aceptación. Toda programación exitosa de la muestra presenta vínculo válido y ticket coherente. Cero expedientes con más de una cita activa, citas vinculadas a más de una referencia, reservas repetidas por incertidumbre ni asociaciones inconsistentes dadas por resueltas. El reemplazo tras cancelación conserva la cita anterior. AC-007, AC-013–017.
+- **SC-005.** El 100 % de los retornos válidos conserva referencia, cita, actor y resultado administrativo registrado. El 100 % de los cierres válidos tiene retorno previo, motivo y evidencia de la acción posterior. Cero cierres automáticos, cierres con conciliación pendiente y envíos externos. AC-018–019.
 - **SC-006.** El 100 % de las pantallas y exportaciones aplicables de la muestra incluye el rótulo inequívoco. Cero datos reales o llamadas obligatorias a proveedores reales en los recorridos de aceptación. AC-020, AC-022.
-- **SC-007.** El 100 % de los recorridos esenciales de la muestra se completa por teclado en escritorio y a 360 CSS px, con cero incumplimientos WCAG 2.2 AA detectados en evaluación automatizada y manual. AC-021.
+- **SC-007.** El 100 % de los recorridos esenciales de la muestra se completa por teclado en escritorio y a 360 CSS px. El 100 % de las vistas aplicables de la muestra satisface la comprobación de reflujo a 320 CSS px. Cero incumplimientos WCAG 2.2 AA detectados mediante la evaluación automatizada y la revisión humana definidas en NFR-005. AC-021.
 
 ## Assumptions
 
@@ -199,10 +212,4 @@ PRC-010–012 y VAL-PRC-022–029/043–045 son antecedentes de modelado y valid
 - SPEC-003 aporta oferta elegible y UUID estable del cupo HRA. SPEC-004 aporta reserva, ticket, autorización, concurrencia e historial de cita. Su modalidad de referencia queda condicionada a que SPEC-005 aporte una referencia aceptada válida. Este borrador no habilita la modalidad ni cambia esos artefactos.
 - Se consultaron los DOCX originales de D3 y D4 en `docs/fuentes/`, el registro de decisiones U-COM-001 en `docs/contexto/registro-discrepancias.md` y los antecedentes `flujo-referencias.md`, `estados-transiciones.md`, `escenarios-validacion.md` y `matriz-trazabilidad-procesos.md` del repositorio histórico `hra-citas`. La Constitución y SPEC-001–004 integradas de HRA Citas V2 gobiernan la compatibilidad actual.
 
-### Decisiones para Clarify
-
-1. [NEEDS CLARIFICATION: ¿Qué perfiles HRA pueden registrar, observar, corregir, reenviar, decidir, programar y cerrar, con qué segregación, y cómo pasa Recibida a En evaluación? Definir también el nivel de detalle visible al titular y el motivo exigido al aceptar, si aplica. PEND-PRC-013.]
-2. [NEEDS CLARIFICATION: ¿Qué información administrativa mínima y evidencia de procedencia se exigen al registrar o corregir, qué campos pueden rectificarse y cuál es la regla de duplicidad de negocio? PEND-PRC-014/015.]
-3. [NEEDS CLARIFICATION: ¿Cuál es la cardinalidad de la asociación con citas, cómo afectan sus cambios al seguimiento y cuándo el retorno de prueba autoriza un cierre, en la misma acción o en otra? PEND-PRC-016/017.]
-
-Mientras se decide, no se presume una concesión operativa, una regla de deduplicación ni un disparador de cierre. Las tres decisiones son condiciones de preparación para Plan.
+Las aclaraciones resuelven PEND-PRC-013–017 para la DEMO de SPEC-005. La conciliación de AC-016 aplica la parte pertinente de PEND-PRC-019. El diseño técnico de la conciliación se define en Plan.

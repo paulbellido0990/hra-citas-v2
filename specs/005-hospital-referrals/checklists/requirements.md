@@ -19,8 +19,8 @@
 
 ## Requirement Completeness
 
-- [ ] Resueltos todos los marcadores de aclaración.
-- [ ] Requisitos verificables y sin ambigüedades materiales. Faltan las tres decisiones identificadas para Clarify.
+- [x] Resueltos todos los marcadores de aclaración.
+- [x] Requisitos verificables y sin ambigüedades materiales. Faltan las tres decisiones identificadas para Clarify.
 - [x] Criterios de éxito medibles.
 - [x] Criterios de éxito independientes de tecnología.
 - [x] Escenarios de aceptación definidos, con condiciones pendientes de ratificación identificadas.
