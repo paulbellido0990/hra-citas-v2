@@ -5,32 +5,16 @@ import { ApiClientError } from '../../shared/api/httpClient';
 import { NotificationConsentPanel } from './NotificationConsentPanel';
 import {
   patientPortalApi,
-  type HospitalRecordDataSource,
   type NotificationConsentSummary,
   type PatientPortalSummaryResponse,
 } from './patient-portal.api';
-
-function formatDataSource(source: HospitalRecordDataSource): string {
-  switch (source) {
-    case 'MANUAL_HRA':
-      return 'Registro manual en Admisión HRA';
-    case 'DEMO_SEED':
-      return 'Semilla sintética de demostración';
-    case 'LEGACY_PRE_SPEC006':
-      return 'Registro sintético previo migrado';
-  }
-}
-
-function formatLimaTimestamp(value: string | null): string {
-  if (!value) return 'Sin registro';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('es-PE', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: 'America/Lima',
-  });
-}
+import {
+  formatAppointmentStateLabel,
+  formatDataSourceLabel,
+  formatLimaDateTime,
+  formatReferralProgrammingLabel,
+  formatReferralStateLabel,
+} from './portal-status-labels';
 
 export function PatientPortalPage() {
   const { state, refresh } = useAuth();
@@ -233,7 +217,7 @@ export function PatientPortalPage() {
                       Procedencia del registro
                     </dt>
                     <dd className="mt-1 text-slate-900">
-                      {formatDataSource(summary.hospitalRecord.dataSource)}
+                      {formatDataSourceLabel(summary.hospitalRecord.dataSource)}
                     </dd>
                   </div>
                   <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -241,9 +225,9 @@ export function PatientPortalPage() {
                       Fecha de registro / última corrección
                     </dt>
                     <dd className="mt-1 text-slate-900">
-                      {formatLimaTimestamp(summary.hospitalRecord.dataRecordedAt)}
+                      {formatLimaDateTime(summary.hospitalRecord.dataRecordedAt)}
                       {summary.hospitalRecord.lastCorrectedAt
-                        ? ` · Corregido: ${formatLimaTimestamp(summary.hospitalRecord.lastCorrectedAt)}`
+                        ? ` · Corregido: ${formatLimaDateTime(summary.hospitalRecord.lastCorrectedAt)}`
                         : ''}
                     </dd>
                   </div>
@@ -361,6 +345,155 @@ export function PatientPortalPage() {
               )}
             </nav>
           </section>
+
+          {summary.account.hasLinkedHospitalRecord && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <section
+                aria-labelledby="portal-appointments-heading"
+                className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="portal-appointments-heading" className="text-lg font-bold text-slate-900">
+                    Tus próximas citas confirmadas
+                  </h2>
+                  <Link
+                    to="/mis-citas"
+                    className="inline-flex min-h-11 items-center text-sm font-semibold text-sky-900 underline"
+                  >
+                    Ver historial completo
+                  </Link>
+                </div>
+
+                {summary.activity.pendingImpactsCount > 0 && (
+                  <div
+                    role="status"
+                    className="rounded-lg border border-amber-700 bg-amber-50 p-3 text-sm font-medium text-amber-950"
+                  >
+                    Tienes {summary.activity.pendingImpactsCount} afectación(es) de horario
+                    pendiente(s). Revísalas en «Mis citas y tickets».
+                  </div>
+                )}
+
+                {summary.activity.upcomingConfirmedAppointments.length === 0 ? (
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+                    <p className="font-semibold text-slate-900">
+                      Aún no tienes citas próximas confirmadas.
+                    </p>
+                    <p>
+                      Puedes revisar las especialidades activas y la disponibilidad publicada del
+                      HRA para solicitar un cupo sintético.
+                    </p>
+                    <Link
+                      to="/disponibilidad"
+                      className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-800"
+                    >
+                      Buscar disponibilidad ahora
+                    </Link>
+                  </div>
+                ) : (
+                  <ul className="space-y-3">
+                    {summary.activity.upcomingConfirmedAppointments.map((appt) => (
+                      <li
+                        key={appt.appointmentId}
+                        className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-slate-950">{appt.specialty}</span>
+                          <span className="inline-flex items-center rounded border border-emerald-800 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-950">
+                            {formatAppointmentStateLabel(appt.state)}
+                          </span>
+                        </div>
+                        <p className="text-slate-800">
+                          Fecha y hora (Lima): {formatLimaDateTime(appt.startsAt)}
+                        </p>
+                        {appt.impactPending && (
+                          <p className="font-semibold text-amber-900">
+                            Aviso: esta cita presenta una afectación pendiente de atención.
+                          </p>
+                        )}
+                        <div>
+                          <Link
+                            to={`/mis-citas/${appt.appointmentId}/tickets/${appt.ticketId}`}
+                            className="inline-flex min-h-11 items-center rounded-md border border-sky-900 bg-white px-3 py-1.5 text-sm font-semibold text-sky-950 hover:bg-sky-50"
+                          >
+                            Ver ticket
+                          </Link>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section
+                aria-labelledby="portal-referrals-heading"
+                className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="portal-referrals-heading" className="text-lg font-bold text-slate-900">
+                    Tus referencias recientes
+                  </h2>
+                  <Link
+                    to="/mis-referencias"
+                    className="inline-flex min-h-11 items-center text-sm font-semibold text-sky-900 underline"
+                  >
+                    Ir a Mis referencias
+                  </Link>
+                </div>
+
+                {summary.activity.latestReferrals.length === 0 ? (
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+                    <p className="font-semibold text-slate-900">
+                      Aún no tienes referencias registradas en el HRA.
+                    </p>
+                    <p>
+                      Cuando un establecimiento de origen remita una referencia a tu nombre, podrás
+                      consultar su estado y confirmar programación asistida desde aquí.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="space-y-3">
+                    {summary.activity.latestReferrals.map((ref) => {
+                      const status = formatReferralProgrammingLabel(ref);
+                      return (
+                        <li
+                          key={ref.referralId}
+                          className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono font-bold break-all text-slate-950">
+                              {ref.folio}
+                            </span>
+                            <span className="inline-flex items-center rounded border border-slate-500 bg-white px-2.5 py-0.5 text-xs font-semibold text-slate-900">
+                              {formatReferralStateLabel(ref.state)}
+                            </span>
+                          </div>
+                          <p className="font-semibold text-slate-900">{status.headline}</p>
+                          <p className="text-slate-700">{status.explanation}</p>
+                          <div className="flex flex-wrap gap-2">
+                            <Link
+                              to={`/mis-referencias/${ref.referralId}`}
+                              className="inline-flex min-h-11 items-center rounded-md border border-slate-500 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-slate-100"
+                            >
+                              Ver detalle de referencia
+                            </Link>
+                            {ref.appointmentId && ref.ticketId && (
+                              <Link
+                                to={`/mis-citas/${ref.appointmentId}/tickets/${ref.ticketId}`}
+                                className="inline-flex min-h-11 items-center rounded-md border border-sky-900 bg-white px-3 py-1.5 text-sm font-semibold text-sky-950 hover:bg-sky-50"
+                              >
+                                Ver ticket asociado
+                              </Link>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          )}
 
           <NotificationConsentPanel
             initialSummary={summary.notificationConsent}
