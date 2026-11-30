@@ -62,7 +62,7 @@ Los nombres de archivos de código indican rutas previstas. Cada par de prueba e
 
 - [x] T029 Ejecutar en HTTP real los contratos nuevos de SPEC-004 y los 49 integrados. Validar esquema y cabeceras, negativas por objeto y matriz 400/401/403/404/409 según operación. Acreditar el caso de reintento tras caducar el TTL genérico en `apps/api/tests/contract/appointments-openapi.contract.test.ts`. (FR-001–FR-017, SC-001–SC-006) Depende de T007, T010, T014, T017, T023, T026.
 - [x] T030 Escribir y ejecutar `apps/api/tests/load/appointment-single-slot.k6.js` y oráculo SQL en `apps/api/tests/integration/appointments-load-oracle.ts`. Guardar RED ante duplicidad, clasificación incorrecta o fixture insuficiente, luego demostrar una confirmación, 99 conflictos, cero duplicados, filtraciones y errores inesperados. (P05, FR-004–FR-005, FR-016, SC-002, SC-008) Depende de T010, T017, T023.
-- [ ] T031 Ejecutar escenarios A–F de `specs/004-appointment-booking/quickstart.md`, regresiones SPEC-001–003, lint, tipos, build, backend, E2E, `scripts/dev/verify-spec001.ps1` y `git diff --check`. Registrar evidencia de SC-001–SC-008, riesgos y límites reales. (FR-018, SC-001–SC-008) Depende de T028, T029, T030.
+- [x] T031 Ejecutar escenarios A–F de `specs/004-appointment-booking/quickstart.md`, regresiones SPEC-001–003, lint, tipos, build, backend, E2E, `scripts/dev/verify-spec001.ps1` y `git diff --check`. Registrar evidencia de SC-001–SC-008, riesgos y límites reales. (FR-018, SC-001–SC-008) Depende de T028, T029, T030.
 
 ## Dependencies & Execution Order
 

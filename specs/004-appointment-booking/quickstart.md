@@ -68,7 +68,7 @@
    agregados, p95 medido, SQL sanitizado y SHA de la revisión. Separar tiempo
    de barrera y ejecución normal. Cerrar el destino TEST conforme al arnés.
 
-## Verificación de cierre futura
+## Verificación de cierre
 
 Ejecutar pruebas RED/GREEN por incremento y finalmente lint, tipos, build,
 pruebas backend y E2E, `scripts/dev/verify-spec001.ps1`, SPEC-002 A–E,
@@ -348,11 +348,39 @@ integración. P01–P04 y H01–H07 se respaldan con las pruebas de reserva
 asistida, concurrencia, elegibilidad, afectaciones, barrido y resultados.
 P05 y H08 se respaldan con las dos campañas diferenciadas de k6.
 
-La aprobación humana eleva el corte a 30/31 tareas. T031 queda pendiente
-de la regresión final.
-Los escenarios A–E tienen evidencia automatizada según las suites
-descritas. El escenario F combina evidencia automatizada y humana con los
-límites registrados en COM-062.
+### Regresión final de T031
+
+Con Node 24.22.3, npm 11.19.1, PostgreSQL TEST local en 5433, Mailpit y
+Chromium, `scripts/dev/verify-spec001.ps1` terminó con código 0. Pasaron
+lint, typecheck, build, 152/152 pruebas backend en 45 archivos, 15/15 E2E
+y `git diff --check`. El primer intento agotó los 30 s de una carrera de
+SPEC-003. La ejecución integral satisfactoria limitó Vitest a tres
+procesos con `VITEST_MAX_WORKERS=3`, conservando el plazo, las aserciones
+y el inventario de pruebas.
+
+- **No regresión.** SPEC-001 A–F y SPEC-003 A–F pasaron las comprobaciones
+  automatizadas del verificador. SPEC-002 A–E se revalidó mediante las
+  suites de catálogos, contrato y navegador. Se verificaron 63 operaciones
+  HTTP acumuladas, con 18 de autenticación, 14 de catálogos, 17 de
+  programación y 14 de citas.
+- **SPEC-004 A–D.** Pasaron las pruebas de reserva y elegibilidad,
+  conformidad y privacidad, cancelación y reprogramación, afectaciones,
+  resultados, autorización antes de replay y rollback.
+- **Escenario E.** Pasaron las pruebas físicas, de concurrencia, migración
+  limpia, actualización sobre SPEC-003 poblada, checksums y doble siembra.
+  Se reutilizó la evidencia k6 de P05 y de RNF-009. El código ejecutado y
+  los arneses permanecen idénticos a la revisión acreditada.
+- **Escenario F.** Chromium revalidó teclado, axe-core, reflujo y contraste.
+  La aprobación humana final de COM-062 acredita la parte manual.
+- **Convergencia.** Se contrastaron los siete principios de la Constitución
+  con el plan, los contratos y la evidencia de implementación. Los 18 FR
+  y 8 SC tienen tareas asociadas. Se conservaron 26 AC, 87 referencias
+  exactas de campos y 31 tareas con dependencias resueltas y sin ciclos.
+
+**Resultado:** T028 y T031 completadas, 31/31 tareas y 8/8 criterios de
+éxito acreditados en el alcance de la DEMO HRA.
+
+### Riesgo residual de dependencias
 
 `npm audit --omit=dev` devolvió código 1 y tres entradas de severidad
 alta en la cadena `prisma@7.10.1` → `@prisma/config@7.10.1` →
@@ -360,8 +388,15 @@ alta en la cadena `prisma@7.10.1` → `@prisma/config@7.10.1` →
 [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw)
 por riesgo de denegación de servicio al procesar entradas no confiables
 con los esquemas `Schema.TemplateLiteral` afectados. La revisión de
-`apps/` no encontró importaciones directas de Effect ni usos de ese
-esquema. La exposición HTTP por dependencias transitivas queda sin
-demostrar. El aviso indica que Effect 3.22.1 corrige el defecto.
-La alternativa que devuelve npm degradaría Prisma a 6.12.0, un cambio
-de versión mayor. Se conserva el riesgo residual y el lockfile.
+la aplicación no encontró importaciones directas de Effect ni usos de
+ese esquema. El import de `prisma/config` está en la configuración de
+la CLI, fuera de los manejadores HTTP, donde las solicitudes de citas
+se validan con Zod. No se identificó un camino HTTP al esquema afectado
+en la revisión estática. La exposición transitiva queda sin demostrar.
+El riesgo de disponibilidad permanece abierto y se considera no
+bloqueante para integrar la DEMO sintética. La configuración de Prisma
+se mantiene bajo control del repositorio y los procesos de mantenimiento
+operan con entradas confiables. La corrección de referencia es Effect
+3.22.1 o posterior mediante una versión compatible de Prisma. La
+alternativa que devuelve npm degradaría Prisma a 6.12.0. Se conserva el
+lockfile.
