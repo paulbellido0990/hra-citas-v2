@@ -41,7 +41,9 @@ export function Layout() {
     ...(state.status === 'authenticated' ? [{ to: '/catalogos', label: 'Catálogos HRA' }] : []),
     ...(canManageCatalogs ? [{ to: '/admin/catalogos', label: 'Administrar catálogos' }] : []),
     ...(canBook ? [{ to: '/mis-citas', label: 'Mis citas' }] : []),
+    ...(canBook ? [{ to: '/mis-referencias', label: 'Mis referencias' }] : []),
     ...(canSchedule ? [{ to: '/admin/citas', label: 'Citas de Admisión' }] : []),
+    ...(canSchedule ? [{ to: '/admin/referencias', label: 'Referencias recibidas' }] : []),
     ...(canViewAvailability ? [{ to: '/disponibilidad', label: 'Disponibilidad' }] : []),
     ...(canSchedule ? [{ to: '/admin/programacion', label: 'Programación médica' }] : []),
     ...(canManageCatalogs

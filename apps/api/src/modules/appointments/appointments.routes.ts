@@ -225,6 +225,7 @@ export function appointmentsRouter(deps: AuthzMiddlewareDependencies, testClock?
     authorize: async ({ tx }, actor, _input, id) => {
       const grant = await grantById(tx, id);
       if (
+        (grant.purpose === 'BOOK' && grant.modality === 'REFERRED') ||
         grant.holderAccountId !== actor.session.accountId ||
         grant.patientId !== (await linkedPatient(tx, actor.session.accountId))
       )
@@ -247,8 +248,12 @@ export function appointmentsRouter(deps: AuthzMiddlewareDependencies, testClock?
     action: 'APPOINTMENT_CONFIRMED',
     admin: true,
     targetAccount: grantHolder,
-    authorize: ({ tx, now }, actor, input) =>
-      activeGrant(tx, input.grantId, actor.session.accountId, now, 'BOOK'),
+    authorize: async ({ tx, now }, actor, input) => {
+      const grant = await activeGrant(tx, input.grantId, actor.session.accountId, now, 'BOOK');
+      const { modality } = grant;
+      if (modality === 'REFERRED') throw missingAppointment();
+      return { ...grant, modality };
+    },
     mutate: async (ctx, grant, actor) => {
       if (grant.consumedAt) throw missingAppointment();
       const body = await confirmAppointment(ctx, {

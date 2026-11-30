@@ -33,12 +33,14 @@ export const grantInput = z
     z.strictObject({
       ...common,
       ...origin,
+      modality: z.enum(['SIS', 'PARTICULAR', 'REFERRED']),
       purpose: z.literal('IMPACT_RESCHEDULE'),
       impactId: uuid,
     }),
     z.strictObject({
       ...common,
       ...origin,
+      modality: z.enum(['SIS', 'PARTICULAR', 'REFERRED']),
       purpose: z.literal('IMPACT_RESOLVE'),
       impactIds: z
         .array(uuid)
@@ -72,7 +74,7 @@ type Grant = {
   sourceAssignmentId: string | null;
   expectedVersion: number | null;
   targetSlotId: string;
-  modality: 'SIS' | 'PARTICULAR';
+  modality: 'SIS' | 'PARTICULAR' | 'REFERRED';
   expiresAt: Date;
   revokedAt: Date | null;
   consumedAt: Date | null;
@@ -126,7 +128,7 @@ export async function activeGrant(
 
 export async function consumeGrant(
   { tx, now }: AppointmentTransactionContext,
-  grant: Grant,
+  grant: Pick<Grant, 'id'>,
   appointmentId: string,
 ) {
   const changed = await tx.$executeRaw`
@@ -136,7 +138,10 @@ export async function consumeGrant(
   if (changed !== 1) throw missingAppointment();
 }
 
-export async function revokeGrant({ tx, now }: AppointmentTransactionContext, grant: Grant) {
+export async function revokeGrant(
+  { tx, now }: AppointmentTransactionContext,
+  grant: Pick<Grant, 'id'>,
+) {
   const changed = await tx.$executeRaw`
     UPDATE appointment_assistance_grants SET revoked_at=${now}
     WHERE id=${grant.id}::uuid AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>${now}
@@ -241,7 +246,7 @@ export async function assignedGrantContext(
   purpose: Purpose,
 ) {
   const g = await activeGrant(tx, id, employee, now, purpose);
-  if (g.consumedAt) throw missingAppointment();
+  if (g.consumedAt || (purpose === 'BOOK' && g.modality === 'REFERRED')) throw missingAppointment();
   const s = await tx.availabilitySlot.findUniqueOrThrow({
     where: { id: g.targetSlotId },
     include: { specialty: true },

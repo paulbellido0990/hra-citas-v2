@@ -935,7 +935,7 @@ components:
               maximum: 2147483647
             modality:
               type: "string"
-              enum: ["SIS","PARTICULAR"]
+              enum: ["SIS","PARTICULAR","REFERRED"]
             confirmed:
               const: true
             impactId:
@@ -966,7 +966,7 @@ components:
               maximum: 2147483647
             modality:
               type: "string"
-              enum: ["SIS","PARTICULAR"]
+              enum: ["SIS","PARTICULAR","REFERRED"]
             confirmed:
               const: true
             impactIds:
@@ -1024,7 +1024,7 @@ components:
           format: "uuid"
         modality:
           type: "string"
-          enum: ["SIS","PARTICULAR"]
+          enum: ["SIS","PARTICULAR","REFERRED"]
         expiresAt:
           type: "string"
           format: "date-time"
@@ -1079,7 +1079,7 @@ components:
           maximum: 2147483647
         modality:
           type: "string"
-          enum: ["SIS","PARTICULAR"]
+          enum: ["SIS","PARTICULAR","REFERRED"]
         state:
           type: "string"
           enum: ["CONFIRMED","CANCELLED","ATTENDED","NO_SHOW"]

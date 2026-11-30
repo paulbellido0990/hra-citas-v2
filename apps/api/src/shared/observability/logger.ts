@@ -205,9 +205,11 @@ export function createHttpLogger(logger: Logger): HttpLogger {
     },
     serializers: {
       req(req) {
+        const path = stripUrlQuery(req.url);
+        const referralPath = /^\/api\/v1\/(?:admin\/)?referrals(?=\/|$)/i.exec(path);
         return {
           method: req.method,
-          path: stripUrlQuery(req.url),
+          path: referralPath?.[0] ?? path,
           remoteAddress: req.socket?.remoteAddress,
         };
       },

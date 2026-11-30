@@ -7,9 +7,16 @@ import type { AuditRepository } from '../../modules/audit/audit.repository.js';
 import { resolveCorrelationId } from '../observability/correlation.js';
 
 export type AbusePolicyName =
-  'login' | 'register' | 'verify_contact' | 'mfa' | 'recovery_request' | 'recovery_confirm';
+  | 'login'
+  | 'register'
+  | 'verify_contact'
+  | 'mfa'
+  | 'recovery_request'
+  | 'recovery_confirm'
+  | 'referral';
 
-export type AbuseAuditScope = 'login' | 'register' | 'verify_contact' | 'mfa' | 'recovery';
+export type AbuseAuditScope =
+  'login' | 'register' | 'verify_contact' | 'mfa' | 'recovery' | 'referrals';
 
 export interface AbusePolicyConfig {
   threshold: number;
@@ -93,6 +100,13 @@ export function buildAbusePoliciesFromEnv(env: AppEnv): Record<AbusePolicyName, 
       blockMinutes: env.ABUSE_RECOVERY_BLOCK_MINUTES,
       auditScope: 'recovery',
       targetResource: 'digital_account',
+    },
+    referral: {
+      threshold: env.ABUSE_REGISTER_THRESHOLD,
+      windowMinutes: env.ABUSE_REGISTER_WINDOW_MINUTES,
+      blockMinutes: env.ABUSE_REGISTER_BLOCK_MINUTES,
+      auditScope: 'referrals',
+      targetResource: 'referral',
     },
   };
 }

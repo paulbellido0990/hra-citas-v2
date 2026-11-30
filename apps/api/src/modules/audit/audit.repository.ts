@@ -28,6 +28,7 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
       'catalog',
       'scheduling',
       'appointments',
+      'referrals',
     ])
     .optional(),
   attempt: z.number().int().min(1).max(1000).optional(),

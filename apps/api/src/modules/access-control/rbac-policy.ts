@@ -2,6 +2,7 @@ import type { AccountStatus } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import { appointmentPermission } from '../appointments/appointment-authz.js';
 import { schedulingPermission } from '../medical-schedules/scheduling-authz.js';
+import { referralPermission } from '../referrals/referral-permissions.js';
 
 export const HRA_PERMISSIONS = [
   { resource: 'digital_account', action: 'read_own' },
@@ -26,6 +27,7 @@ export const HRA_PERMISSIONS = [
   schedulingPermission.resume,
   schedulingPermission.exception,
   ...Object.values(appointmentPermission),
+  ...Object.values(referralPermission),
 ] as const;
 
 export type PermissionPair = { resource: string; action: string };
