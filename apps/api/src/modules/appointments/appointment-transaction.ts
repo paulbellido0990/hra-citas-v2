@@ -1,0 +1,124 @@
+import { Prisma, type AuditAction, type PrismaClient } from '../../generated/prisma/client.js';
+import { HttpError } from '../../shared/http/errors.js';
+import {
+  assertNoSecretsInIdempotentResponse,
+  computeIdempotencyRequestHash,
+  deriveAdvisoryLockKey,
+  parseRequiredIdempotencyKey,
+} from '../../shared/http/idempotency.middleware.js';
+import { secureCompareHexHashes, hashOpaqueToken } from '../../shared/security/tokens.js';
+import type { PermissionPair } from '../access-control/rbac-policy.js';
+import { authorizeInTransaction, type AccessActor } from '../access-control/transactional-authz.js';
+import type { AuditRepository } from '../audit/audit.repository.js';
+import { lockSchedulingEstablishment } from '../medical-schedules/scheduling-transaction.js';
+
+type Tx = Prisma.TransactionClient;
+type Mutation = {
+  status: 200 | 201 | 204;
+  body: Prisma.InputJsonObject | null;
+  targetId: string;
+  reasonCode?: string;
+};
+
+export type AppointmentTransactionContext = {
+  tx: Tx;
+  now: Date;
+  establishmentId: string;
+};
+
+export async function runAppointmentTransaction<T>(options: {
+  prisma: PrismaClient;
+  audit: AuditRepository;
+  actor: AccessActor;
+  permission: PermissionPair;
+  requireMfa: boolean;
+  operation: string;
+  action: AuditAction;
+  suppliedKey: string | undefined;
+  intent: Parameters<typeof computeIdempotencyRequestHash>[0]['body'];
+  auditTargetId?: string;
+  clock?: () => Date;
+  resolveTargetAccount?: (tx: Tx) => Promise<string>;
+  authorizeObject: (context: AppointmentTransactionContext) => Promise<T>;
+  authorizeReplay?: (
+    context: AppointmentTransactionContext,
+    authorized: T,
+    projection: Prisma.JsonValue,
+  ) => Promise<void>;
+  mutate: (context: AppointmentTransactionContext, authorized: T) => Promise<Mutation>;
+}) {
+  const { actor, audit, action, operation, prisma, permission, requireMfa } = options;
+  const actorAccountId = actor.session.accountId;
+  const clock = options.clock ?? (() => new Date());
+  try {
+    const key = parseRequiredIdempotencyKey(options.suppliedKey);
+    const lock = deriveAdvisoryLockKey(actorAccountId, operation, key);
+    const keyDigest = hashOpaqueToken(key);
+    const intentDigest = computeIdempotencyRequestHash({ operation, body: options.intent });
+    const selector = { actorAccountId, operation, keyDigest };
+    return await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lock}::bigint)`;
+        const targetId = await options.resolveTargetAccount?.(tx);
+        await authorizeInTransaction(tx, actor, permission, clock, { requireMfa, targetId });
+        const establishmentId = await lockSchedulingEstablishment(tx);
+        const now =
+          options.clock?.() ??
+          (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
+        await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa, targetId });
+        const context = { tx, now, establishmentId };
+        const authorized = await options.authorizeObject(context);
+        const prior = await tx.appointmentReceipt.findUnique({
+          where: { actorAccountId_operation_keyDigest: selector },
+        });
+        if (prior) {
+          if (!secureCompareHexHashes(prior.intentDigest, intentDigest)) {
+            throw new HttpError(
+              409,
+              'IDEMPOTENCY_CONFLICT',
+              'La clave ya se utilizó con otra solicitud.',
+            );
+          }
+          await options.authorizeReplay?.(context, authorized, prior.resultProjection);
+          return { status: prior.resultStatus, body: prior.resultProjection, replayed: true };
+        }
+
+        const result = await options.mutate(context, authorized);
+        assertNoSecretsInIdempotentResponse(result.body);
+        await audit.recordSuccessInTransaction(tx, {
+          action,
+          targetResource: permission.resource,
+          targetId: result.targetId,
+          actorAccountId,
+          reasonCode: result.reasonCode,
+          ipAddress: actor.ipAddress,
+          metadata: { scope: 'appointments' },
+        });
+        await tx.appointmentReceipt.create({
+          data: {
+            ...selector,
+            intentDigest,
+            resultStatus: result.status,
+            resultProjection: result.body ?? Prisma.DbNull,
+            recordedAt: now,
+          },
+        });
+        return { status: result.status, body: result.body, replayed: false };
+      },
+      { maxWait: 15_000, timeout: 20_000 },
+    );
+  } catch (error) {
+    const status = error instanceof HttpError ? error.statusCode : 500;
+    await audit.recordNonSuccessIndependent({
+      action: status === 401 || status === 403 ? 'AUTHORIZATION_DENIED' : action,
+      targetResource: permission.resource,
+      actorAccountId,
+      targetId: options.auditTargetId,
+      ipAddress: actor.ipAddress,
+      outcome: status < 500 ? 'DENIED' : 'FAILED',
+      reasonCode: error instanceof HttpError ? error.code : 'APPOINTMENT_TRANSACTION_FAILED',
+      metadata: { scope: 'appointments' },
+    });
+    throw error;
+  }
+}

@@ -29,6 +29,8 @@ export function Layout() {
     state.status === 'authenticated' &&
     state.identity.authLevel === 'MFA_VERIFIED' &&
     state.identity.account.roles.includes('ADMISION_HRA');
+  const canBook =
+    state.status === 'authenticated' && state.identity.account.roles.includes('PACIENTE');
   const canViewAvailability =
     state.status === 'authenticated' &&
     state.identity.account.roles.some((role) =>
@@ -38,6 +40,8 @@ export function Layout() {
     ...NAVIGATION_ITEMS,
     ...(state.status === 'authenticated' ? [{ to: '/catalogos', label: 'Catálogos HRA' }] : []),
     ...(canManageCatalogs ? [{ to: '/admin/catalogos', label: 'Administrar catálogos' }] : []),
+    ...(canBook ? [{ to: '/mis-citas', label: 'Mis citas' }] : []),
+    ...(canSchedule ? [{ to: '/admin/citas', label: 'Citas de Admisión' }] : []),
     ...(canViewAvailability ? [{ to: '/disponibilidad', label: 'Disponibilidad' }] : []),
     ...(canSchedule ? [{ to: '/admin/programacion', label: 'Programación médica' }] : []),
     ...(canManageCatalogs
@@ -64,7 +68,8 @@ export function Layout() {
           ? 'Vista de establecimiento y catálogos activos del HRA cargada.'
           : location.pathname === '/admin/catalogos'
             ? 'Administración de establecimiento y catálogos del HRA cargada.'
-            : 'Ruta no encontrada en HRA Citas V2.';
+            : (navItems.find((item) => item.to === location.pathname)?.label ??
+              'Página de HRA Citas V2.');
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">

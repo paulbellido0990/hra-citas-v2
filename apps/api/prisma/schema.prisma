@@ -91,6 +91,14 @@ enum AuditAction {
   SCHEDULE_RESUMED
   SCHEDULE_EXCEPTION_CREATED
   SCHEDULE_EXCEPTION_ENDED
+  APPOINTMENT_CONFIRMED
+  APPOINTMENT_CANCELLED
+  APPOINTMENT_RESCHEDULED
+  APPOINTMENT_OUTCOME_RECORDED
+  APPOINTMENT_GRANT_CREATED
+  APPOINTMENT_GRANT_REVOKED
+  APPOINTMENT_IMPACT_OPENED
+  APPOINTMENT_IMPACT_RESOLVED
 }
 
 enum EstablishmentOperationalStatus {
@@ -106,14 +114,19 @@ enum AuditOutcome {
 }
 
 model DigitalAccount {
-  id                String        @id @default(uuid()) @db.Uuid
-  email             String        @unique @db.VarChar(254)
-  passwordHash      String        @map("password_hash") @db.Text
-  status            AccountStatus @default(PENDING_VERIFICATION)
-  contactVerifiedAt DateTime?     @map("contact_verified_at") @db.Timestamptz(6)
-  mfaStatus         MfaStatus     @default(NOT_REQUIRED) @map("mfa_status")
-  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  grantedAssistance   AssistanceGrant[]    @relation("AssistanceGrantHolder")
+  assignedAssistance  AssistanceGrant[]    @relation("AssistanceGrantEmployee")
+  outcomeScopes       OutcomeScope[]
+  appointmentEvents   AppointmentEvent[]
+  appointmentReceipts AppointmentReceipt[]
+  id                  String               @id @default(uuid()) @db.Uuid
+  email               String               @unique @db.VarChar(254)
+  passwordHash        String               @map("password_hash") @db.Text
+  status              AccountStatus        @default(PENDING_VERIFICATION)
+  contactVerifiedAt   DateTime?            @map("contact_verified_at") @db.Timestamptz(6)
+  mfaStatus           MfaStatus            @default(NOT_REQUIRED) @map("mfa_status")
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   hospitalLink        AccountHospitalLink?  @relation("AccountHospitalLinkOwner")
   linkedHospitalLinks AccountHospitalLink[] @relation("AccountHospitalLinkActor")
@@ -129,14 +142,17 @@ model DigitalAccount {
 }
 
 model HospitalRecord {
-  id             String   @id @default(uuid()) @db.Uuid
-  syntheticDni   String   @unique @map("synthetic_dni") @db.VarChar(16)
-  hraHistoryCode String   @unique @map("hra_history_code") @db.VarChar(32)
-  fullName       String   @map("full_name") @db.VarChar(160)
-  isSynthetic    Boolean  @default(true) @map("is_synthetic")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  assistanceGrants AssistanceGrant[]
+  appointments     Appointment[]
+  id               String            @id @default(uuid()) @db.Uuid
+  syntheticDni     String            @unique @map("synthetic_dni") @db.VarChar(16)
+  hraHistoryCode   String            @unique @map("hra_history_code") @db.VarChar(32)
+  fullName         String            @map("full_name") @db.VarChar(160)
+  isSynthetic      Boolean           @default(true) @map("is_synthetic")
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  accountLink AccountHospitalLink?
+  demoEligibility DemoEligibility[]
+  accountLink     AccountHospitalLink?
 
   @@map("hospital_records")
 }
@@ -408,19 +424,20 @@ enum SchedulingCalendarMode {
 }
 
 model SchedulingPolicyRevision {
-  id              String                       @id @default(uuid()) @db.Uuid
-  establishmentId String                       @map("establishment_id") @db.Uuid
-  version         Int
-  zone            String                       @db.VarChar(64)
-  effectiveFrom   DateTime                     @map("effective_from") @db.Timestamptz(3)
-  effectiveUntil  DateTime?                    @map("effective_until") @db.Timestamptz(3)
-  horizonDays     Int                          @map("horizon_days")
-  slotMinutes     Int                          @map("slot_minutes")
-  weekdays        Int[]
-  establishment   HraEstablishment             @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
-  shifts          SchedulingShiftWindow[]
-  overrides       SchedulingCalendarOverride[]
-  revisions       ScheduleRevision[]
+  impactCheckpoints ImpactCheckpoint[]
+  id                String                       @id @default(uuid()) @db.Uuid
+  establishmentId   String                       @map("establishment_id") @db.Uuid
+  version           Int
+  zone              String                       @db.VarChar(64)
+  effectiveFrom     DateTime                     @map("effective_from") @db.Timestamptz(3)
+  effectiveUntil    DateTime?                    @map("effective_until") @db.Timestamptz(3)
+  horizonDays       Int                          @map("horizon_days")
+  slotMinutes       Int                          @map("slot_minutes")
+  weekdays          Int[]
+  establishment     HraEstablishment             @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  shifts            SchedulingShiftWindow[]
+  overrides         SchedulingCalendarOverride[]
+  revisions         ScheduleRevision[]
 
   @@unique([establishmentId, version])
   @@unique([establishmentId, effectiveFrom])
@@ -499,6 +516,7 @@ model PhysicianAvailability {
 }
 
 model Schedule {
+  outcomeScopes     OutcomeScope[]
   id                String              @id @default(uuid()) @db.Uuid
   establishmentId   String              @map("establishment_id") @db.Uuid
   version           Int                 @default(1)
@@ -559,22 +577,25 @@ model ScheduleOccupancy {
 }
 
 model AvailabilitySlot {
-  id          String                 @id @default(uuid()) @db.Uuid
-  scheduleId  String                 @map("schedule_id") @db.Uuid
-  physicianId String                 @map("physician_id") @db.Uuid
-  specialtyId String                 @map("specialty_id") @db.Uuid
-  roomId      String                 @map("room_id") @db.Uuid
-  startsAt    DateTime               @map("starts_at") @db.Timestamptz(3)
-  endsAt      DateTime               @map("ends_at") @db.Timestamptz(3)
-  schedule    Schedule               @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
-  physician   Physician              @relation(fields: [physicianId], references: [id], onDelete: Restrict)
-  specialty   Specialty              @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
-  room        ConsultationRoom       @relation(fields: [roomId], references: [id], onDelete: Restrict)
-  revisions   ScheduleRevisionSlot[]
-  suppression SlotSuppression?
+  assistanceGrants       AssistanceGrant[]
+  appointmentAssignments AppointmentAssignment[]
+  id                     String                  @id @default(uuid()) @db.Uuid
+  scheduleId             String                  @map("schedule_id") @db.Uuid
+  physicianId            String                  @map("physician_id") @db.Uuid
+  specialtyId            String                  @map("specialty_id") @db.Uuid
+  roomId                 String                  @map("room_id") @db.Uuid
+  startsAt               DateTime                @map("starts_at") @db.Timestamptz(3)
+  endsAt                 DateTime                @map("ends_at") @db.Timestamptz(3)
+  schedule               Schedule                @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  physician              Physician               @relation(fields: [physicianId], references: [id], onDelete: Restrict)
+  specialty              Specialty               @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+  room                   ConsultationRoom        @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  revisions              ScheduleRevisionSlot[]
+  suppression            SlotSuppression?
 
   @@unique([scheduleId, physicianId, specialtyId, roomId, startsAt, endsAt], map: "availability_slots_identity_key")
   @@unique([scheduleId, id])
+  @@unique([id, specialtyId, startsAt, endsAt], map: "availability_slots_appointment_source_key")
   @@index([startsAt, id])
   @@index([physicianId, startsAt])
   @@index([specialtyId, startsAt])
@@ -624,4 +645,259 @@ model ScheduleException {
   @@index([physicianId, startsAt])
   @@index([roomId, startsAt])
   @@map("schedule_exceptions")
+}
+
+enum AppointmentImpactCause {
+  AGENDA
+  CATALOGO
+  CAPACIDAD
+  POLITICA
+  VENCIMIENTO
+}
+
+enum AssistancePurpose {
+  BOOK
+  IMPACT_RESCHEDULE
+  IMPACT_RESOLVE
+}
+
+model AppointmentImpact {
+  id            String                 @id @db.Uuid
+  appointmentId String                 @map("appointment_id") @db.Uuid
+  assignmentId  String                 @map("assignment_id") @db.Uuid
+  causeKind     AppointmentImpactCause @map("cause_kind")
+  causeKey      String                 @map("cause_key")
+  effectiveAt   DateTime               @map("effective_at") @db.Timestamptz(6)
+  detectedAt    DateTime               @map("detected_at") @db.Timestamptz(6)
+  resolvedAt    DateTime?              @map("resolved_at") @db.Timestamptz(6)
+  assignment    AppointmentAssignment  @relation(fields: [appointmentId, assignmentId], references: [appointmentId, id], onDelete: Restrict, onUpdate: NoAction)
+  grants        AssistanceGrant[]
+  grantImpacts  GrantImpact[]
+
+  @@unique([appointmentId, assignmentId, causeKind, causeKey, effectiveAt])
+  @@unique([id, appointmentId, assignmentId])
+  @@map("appointment_impacts")
+}
+
+model AssistanceGrant {
+  id                  String                 @id @db.Uuid
+  patientId           String                 @map("patient_id") @db.Uuid
+  holderAccountId     String                 @map("holder_account_id") @db.Uuid
+  employeeAccountId   String                 @map("employee_account_id") @db.Uuid
+  purpose             AssistancePurpose
+  appointmentId       String?                @map("appointment_id") @db.Uuid
+  sourceAssignmentId  String?                @map("source_assignment_id") @db.Uuid
+  expectedVersion     Int?                   @map("expected_version")
+  targetSlotId        String                 @map("target_slot_id") @db.Uuid
+  modality            AppointmentModality
+  confirmedAt         DateTime               @map("confirmed_at") @db.Timestamptz(6)
+  expiresAt           DateTime               @map("expires_at") @db.Timestamptz(6)
+  revokedAt           DateTime?              @map("revoked_at") @db.Timestamptz(6)
+  consumedAt          DateTime?              @map("consumed_at") @db.Timestamptz(6)
+  resultAppointmentId String?                @map("result_appointment_id") @db.Uuid
+  impactId            String?                @map("impact_id") @db.Uuid
+  demoTermsAccepted   Boolean?               @map("demo_terms_accepted")
+  patient             HospitalRecord         @relation(fields: [patientId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  holder              DigitalAccount         @relation("AssistanceGrantHolder", fields: [holderAccountId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  employee            DigitalAccount         @relation("AssistanceGrantEmployee", fields: [employeeAccountId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  appointment         Appointment?           @relation("AssistanceGrantAppointment", fields: [appointmentId, patientId], references: [id, patientId], onDelete: Restrict, onUpdate: NoAction)
+  original            AppointmentAssignment? @relation(fields: [appointmentId, sourceAssignmentId], references: [appointmentId, id], onDelete: Restrict, onUpdate: NoAction)
+  target              AvailabilitySlot       @relation(fields: [targetSlotId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  result              Appointment?           @relation("AssistanceGrantResult", fields: [resultAppointmentId, patientId], references: [id, patientId], onDelete: Restrict, onUpdate: NoAction)
+  impact              AppointmentImpact?     @relation(fields: [impactId, appointmentId, sourceAssignmentId], references: [id, appointmentId, assignmentId], onDelete: Restrict, onUpdate: NoAction)
+  impacts             GrantImpact[]
+
+  @@map("appointment_assistance_grants")
+}
+
+model GrantImpact {
+  grantId  String            @map("grant_id") @db.Uuid
+  impactId String            @map("impact_id") @db.Uuid
+  grant    AssistanceGrant   @relation(fields: [grantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  impact   AppointmentImpact @relation(fields: [impactId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([grantId, impactId])
+  @@map("appointment_grant_impacts")
+}
+
+model ImpactCheckpoint {
+  scope              String                    @id
+  scannedThrough     DateTime                  @map("scanned_through") @db.Timestamptz(6)
+  boundaryRevisionId String?                   @map("boundary_revision_id") @db.Uuid
+  afterAppointmentId String?                   @map("after_appointment_id") @db.Uuid
+  boundary           SchedulingPolicyRevision? @relation(fields: [boundaryRevisionId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  afterAppointment   Appointment?              @relation(fields: [afterAppointmentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@map("appointment_impact_checkpoints")
+}
+
+model OutcomeScope {
+  employeeAccountId String         @map("employee_account_id") @db.Uuid
+  scheduleId        String         @map("schedule_id") @db.Uuid
+  fixtureRef        String         @map("fixture_ref")
+  employee          DigitalAccount @relation(fields: [employeeAccountId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  schedule          Schedule       @relation(fields: [scheduleId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([employeeAccountId, scheduleId])
+  @@map("appointment_outcome_scope")
+}
+
+enum DemoEligibilityDecision {
+  ELIGIBLE
+  INELIGIBLE
+}
+
+model DemoEligibility {
+  id         String                  @id @db.Uuid
+  patientId  String                  @map("patient_id") @db.Uuid
+  modality   AppointmentModality
+  decision   DemoEligibilityDecision
+  validFrom  DateTime                @map("valid_from") @db.Timestamptz(6)
+  validUntil DateTime?               @map("valid_until") @db.Timestamptz(6)
+  fixtureRef String                  @map("fixture_ref")
+  patient    HospitalRecord          @relation(fields: [patientId], references: [id], onUpdate: NoAction)
+
+  @@map("appointment_demo_eligibility")
+}
+
+enum AppointmentState {
+  CONFIRMED
+  CANCELLED
+  ATTENDED
+  NO_SHOW
+}
+
+enum AppointmentModality {
+  SIS
+  PARTICULAR
+}
+
+enum AppointmentChannel {
+  OWN
+  ASSISTED
+}
+
+enum AppointmentEventKind {
+  CONFIRMED
+  CANCELLED
+  RESCHEDULED
+  ATTENDED
+  NO_SHOW
+  IMPACT_OPENED
+  IMPACT_RESOLVED
+}
+
+enum AppointmentReason {
+  PATIENT_REQUEST
+  SCHEDULE_IMPACT
+  ATTENDANCE_CONFIRMED
+  ABSENCE_CONFIRMED
+  OTHER_ADMINISTRATIVE
+}
+
+model Appointment {
+  assistanceGrants  AssistanceGrant[]       @relation("AssistanceGrantAppointment")
+  completedGrants   AssistanceGrant[]       @relation("AssistanceGrantResult")
+  impactCheckpoints ImpactCheckpoint[]
+  id                String                  @id @db.Uuid
+  patientId         String                  @map("patient_id") @db.Uuid
+  state             AppointmentState
+  version           Int
+  modality          AppointmentModality
+  channel           AppointmentChannel
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  demoTermsAccepted Boolean?                @map("demo_terms_accepted")
+  assignments       AppointmentAssignment[]
+  events            AppointmentEvent[]
+  occupancies       AppointmentOccupancy[]
+  patient           HospitalRecord          @relation(fields: [patientId], references: [id], onUpdate: NoAction)
+
+  @@unique([id, patientId])
+  @@index([patientId, createdAt(sort: Desc), id(sort: Desc)], map: "appointment_patient_history")
+  @@map("appointments")
+}
+
+model AppointmentAssignment {
+  assistanceGrants AssistanceGrant[]
+  impacts          AppointmentImpact[]
+  id               String                 @id @db.Uuid
+  appointmentId    String                 @map("appointment_id") @db.Uuid
+  slotId           String                 @map("slot_id") @db.Uuid
+  ordinal          Int
+  specialtyId      String                 @map("specialty_id") @db.Uuid
+  localDate        DateTime               @map("local_date") @db.Date
+  startsAt         DateTime               @map("starts_at") @db.Timestamptz(6)
+  endsAt           DateTime               @map("ends_at") @db.Timestamptz(6)
+  recordedAt       DateTime               @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  appointment      Appointment            @relation(fields: [appointmentId], references: [id], onUpdate: NoAction)
+  slot             AvailabilitySlot       @relation(fields: [slotId, specialtyId, startsAt, endsAt], references: [id, specialtyId, startsAt, endsAt], onUpdate: NoAction)
+  eventsFrom       AppointmentEvent[]     @relation("AppointmentEventFrom")
+  eventsTo         AppointmentEvent[]     @relation("AppointmentEventTo")
+  occupancies      AppointmentOccupancy[]
+  ticket           AppointmentTicket?
+
+  @@unique([appointmentId, id])
+  @@unique([appointmentId, id, slotId, specialtyId, localDate, startsAt, endsAt])
+  @@unique([appointmentId, ordinal])
+  @@map("appointment_assignments")
+}
+
+model AppointmentEvent {
+  id               String                 @id @db.Uuid
+  appointmentId    String                 @map("appointment_id") @db.Uuid
+  kind             AppointmentEventKind
+  fromAssignmentId String?                @map("from_assignment_id") @db.Uuid
+  toAssignmentId   String?                @map("to_assignment_id") @db.Uuid
+  actorAccountId   String?                @map("actor_account_id") @db.Uuid
+  reasonCode       AppointmentReason?     @map("reason_code")
+  recordedAt       DateTime               @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  correlationId    String                 @map("correlation_id") @db.Uuid
+  actor            DigitalAccount?        @relation(fields: [actorAccountId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  appointment      Appointment            @relation(fields: [appointmentId], references: [id], onUpdate: NoAction)
+  fromAssignment   AppointmentAssignment? @relation("AppointmentEventFrom", fields: [appointmentId, fromAssignmentId], references: [appointmentId, id], onUpdate: NoAction)
+  toAssignment     AppointmentAssignment? @relation("AppointmentEventTo", fields: [appointmentId, toAssignmentId], references: [appointmentId, id], onUpdate: NoAction)
+
+  @@index([appointmentId, recordedAt, id], map: "appointment_events_history")
+  @@map("appointment_events")
+}
+
+model AppointmentOccupancy {
+  appointmentId String                @id @map("appointment_id") @db.Uuid
+  assignmentId  String                @unique @map("assignment_id") @db.Uuid
+  slotId        String                @unique(map: "appointment_slot_taken") @map("slot_id") @db.Uuid
+  patientId     String                @map("patient_id") @db.Uuid
+  specialtyId   String                @map("specialty_id") @db.Uuid
+  localDate     DateTime              @map("local_date") @db.Date
+  startsAt      DateTime              @map("starts_at") @db.Timestamptz(6)
+  endsAt        DateTime              @map("ends_at") @db.Timestamptz(6)
+  assignment    AppointmentAssignment @relation(fields: [appointmentId, assignmentId, slotId, specialtyId, localDate, startsAt, endsAt], references: [appointmentId, id, slotId, specialtyId, localDate, startsAt, endsAt], onUpdate: NoAction)
+  appointment   Appointment           @relation(fields: [appointmentId, patientId], references: [id, patientId], onUpdate: NoAction)
+
+  @@unique([patientId, specialtyId, localDate], map: "appointment_same_specialty_day")
+  @@map("appointment_occupancies")
+}
+
+model AppointmentReceipt {
+  actorAccountId   String         @map("actor_account_id") @db.Uuid
+  operation        String
+  keyDigest        String         @map("key_digest")
+  intentDigest     String         @map("intent_digest")
+  resultStatus     Int            @map("result_status")
+  resultProjection Json?          @map("result_projection")
+  recordedAt       DateTime       @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  actor            DigitalAccount @relation(fields: [actorAccountId], references: [id], onUpdate: NoAction)
+
+  @@id([actorAccountId, operation, keyDigest])
+  @@map("appointment_receipts")
+}
+
+model AppointmentTicket {
+  id                String                @id @db.Uuid
+  assignmentId      String                @unique @map("assignment_id") @db.Uuid
+  establishmentName String                @map("establishment_name")
+  specialtyName     String                @map("specialty_name")
+  issuedAt          DateTime              @default(now()) @map("issued_at") @db.Timestamptz(6)
+  assignment        AppointmentAssignment @relation(fields: [assignmentId], references: [id], onUpdate: NoAction)
+
+  @@map("appointment_tickets")
 }

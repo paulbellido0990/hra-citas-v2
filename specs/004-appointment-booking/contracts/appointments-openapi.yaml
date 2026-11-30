@@ -1,0 +1,1392 @@
+openapi: "3.1.1"
+info:
+  title: "SPEC-004 — Citas y ciclo de vida del HRA"
+  version: "0.1.0"
+  description: "Contrato candidato para DEMO. Reutiliza la oferta de SPEC-003. Lecturas y replay vuelven a comprobar acceso por objeto. El fallo de objeto se oculta con 404."
+servers:
+  -
+    url: "/api/v1"
+security:
+  -
+    SessionCookie: []
+paths:
+  "/appointments":
+    get:
+      operationId: "listOwnAppointments"
+      description: "Historia propia paginada. El cursor queda ligado al titular."
+      x-permissions: ["appointment:read_own"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/Cursor"
+        -
+          "$ref": "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Page"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+    post:
+      operationId: "confirmOwnAppointment"
+      description: "Confirma reserva propia. Particular exige acceptsDemoTerms. SLOT_UNAVAILABLE permite volver a la oferta integrada."
+      x-permissions: ["appointment:book_own"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/Booking"
+      responses:
+        "201":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/appointments/{appointmentId}":
+    get:
+      operationId: "getOwnAppointment"
+      description: "Detalle e historia propios. Advierte afectaciones vigentes incluso si la conciliación todavía está pendiente."
+      x-permissions: ["appointment:read_own"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Detail"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/appointments/{appointmentId}/tickets/{ticketId}":
+    get:
+      operationId: "getOwnTicket"
+      description: "Ticket histórico o vigente de una cita propia. El código no autoriza lectura."
+      x-permissions: ["appointment:read_own"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+        -
+          "$ref": "#/components/parameters/ticketId"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/Ticket"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/appointments/{appointmentId}/cancel":
+    post:
+      operationId: "cancelOwnAppointment"
+      description: "Cancela antes del comienzo y libera solo la ocupación. El replay no modifica estado."
+      x-permissions: ["appointment:cancel_own"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/Confirmation"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/appointments/{appointmentId}/reschedule":
+    post:
+      operationId: "rescheduleOwnAppointment"
+      description: "Reprograma con motivo a un destino elegible, preservando identidad y origen ante fallo."
+      x-permissions: ["appointment:reschedule_own"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/Reschedule"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/appointments/assistance-grants":
+    post:
+      operationId: "createOwnAssistanceGrant"
+      description: "Emite una autorización específica. Particular BOOK exige acceptsDemoTerms. Reprogramar conserva modalidad y exige la asignación de origen."
+      x-permissions: ["appointment:authorize_assistance"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/CreateGrant"
+      responses:
+        "201":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/GrantIssued"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/appointments/assistance-grants/{grantId}/revoke":
+    post:
+      operationId: "revokeOwnAssistanceGrant"
+      description: "Retira una autorización propia, vigente y no consumida."
+      x-permissions: ["appointment:authorize_assistance"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/grantId"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      responses:
+        "204":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/admin/appointments/assistance-grants/{grantId}":
+    get:
+      operationId: "getAssignedAssistanceContext"
+      description: "Requiere MFA, asignación al destinatario y permiso correspondiente al propósito. Proyección mínima del trámite."
+      x-permissions: ["appointment:book_assisted OR appointment:reschedule_impacted OR appointment:resolve_impact"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/grantId"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/GrantContext"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/admin/appointments":
+    post:
+      operationId: "confirmAssistedAppointment"
+      description: "MFA y autorización BOOK vigente y asignada. El titular, destino y modalidad se derivan de la autorización validada."
+      x-permissions: ["appointment:book_assisted"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/AssistedBooking"
+      responses:
+        "201":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+    get:
+      operationId: "listAdmissionAppointments"
+      description: "Listado de trabajo paginado limitado al ámbito vigente y con MFA. Devuelve la proyección mínima necesaria para registrar resultados."
+      x-permissions: ["appointment:record_outcome"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/Cursor"
+        -
+          "$ref": "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/AdmissionPage"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/admin/appointments/{appointmentId}/impact-reschedule":
+    post:
+      operationId: "rescheduleImpactedAppointment"
+      description: "MFA y autorización IMPACT_RESCHEDULE para esa cita, instancia de afectación, origen y destino. Conserva la cita ante fallo."
+      x-permissions: ["appointment:reschedule_impacted"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/AssistedReschedule"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/admin/appointments/{appointmentId}/outcome":
+    post:
+      operationId: "recordAppointmentOutcome"
+      description: "Exige MFA, permiso y asignación de la agenda al empleado. Atención desde el inicio, no asistencia desde el fin."
+      x-permissions: ["appointment:record_outcome"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/Outcome"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/admin/appointments/{appointmentId}/resolve-impact":
+    post:
+      operationId: "resolveOriginalAppointmentImpact"
+      description: "MFA y conformidad IMPACT_RESOLVE de alcance exacto. Conserva asignación, ocupación y ticket. Solo antes del inicio y sin causas activas."
+      x-permissions: ["appointment:resolve_impact"]
+      parameters:
+        -
+          "$ref": "#/components/parameters/Correlation"
+        -
+          "$ref": "#/components/parameters/appointmentId"
+        -
+          "$ref": "#/components/parameters/Csrf"
+        -
+          "$ref": "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/components/schemas/ResolveImpact"
+      responses:
+        "200":
+          description: "Resultado confirmado."
+          headers:
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: "string"
+                format: "uuid"
+            Cache-Control:
+              required: true
+              schema:
+                const: "no-store"
+            Idempotency-Replayed:
+              schema:
+                type: "boolean"
+              description: "Presente como true al devolver un replay autorizado."
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/MutationResult"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+components:
+  securitySchemes:
+    SessionCookie:
+      type: "apiKey"
+      in: "cookie"
+      name: "__Host-hra_sid"
+      description: "Sesión de SPEC-001. El perfil TEST local usa hra_sid."
+  parameters:
+    Correlation:
+      name: "X-Correlation-Id"
+      in: "header"
+      schema:
+        type: "string"
+        format: "uuid"
+    Csrf:
+      name: "X-CSRF-Token"
+      in: "header"
+      required: true
+      schema:
+        type: "string"
+        minLength: 1
+    Idempotency:
+      name: "Idempotency-Key"
+      in: "header"
+      required: true
+      schema:
+        type: "string"
+        minLength: 16
+        maxLength: 128
+    Cursor:
+      name: "cursor"
+      in: "query"
+      schema:
+        type: "string"
+        minLength: 1
+        maxLength: 1024
+    Limit:
+      name: "limit"
+      in: "query"
+      schema:
+        type: "integer"
+        minimum: 1
+        maximum: 100
+        default: 20
+    appointmentId:
+      name: "appointmentId"
+      in: "path"
+      required: true
+      schema:
+        type: "string"
+        format: "uuid"
+    grantId:
+      name: "grantId"
+      in: "path"
+      required: true
+      schema:
+        type: "string"
+        format: "uuid"
+    ticketId:
+      name: "ticketId"
+      in: "path"
+      required: true
+      schema:
+        type: "string"
+        format: "uuid"
+  schemas:
+    Error:
+      type: "object"
+      additionalProperties: false
+      required: ["code","message","correlationId"]
+      properties:
+        code:
+          type: "string"
+          pattern: "^[A-Z][A-Z0-9_]*$"
+          maxLength: 64
+        message:
+          type: "string"
+          maxLength: 400
+        correlationId:
+          type: "string"
+          format: "uuid"
+    SlotUnavailable:
+      type: "object"
+      additionalProperties: false
+      required: ["code","message","correlationId"]
+      properties:
+        code:
+          const: "SLOT_UNAVAILABLE"
+        message:
+          type: "string"
+          maxLength: 400
+        correlationId:
+          type: "string"
+          format: "uuid"
+    Booking:
+      type: "object"
+      additionalProperties: false
+      required: ["targetSlotId","modality","confirmed"]
+      properties:
+        targetSlotId:
+          type: "string"
+          format: "uuid"
+        modality:
+          type: "string"
+          enum: ["SIS","PARTICULAR"]
+        confirmed:
+          const: true
+        acceptsDemoTerms:
+          const: true
+      allOf:
+        -
+          if:
+            properties:
+              modality:
+                const: "PARTICULAR"
+          then:
+            required: ["acceptsDemoTerms"]
+    AssistedBooking:
+      type: "object"
+      additionalProperties: false
+      required: ["grantId","confirmed"]
+      properties:
+        grantId:
+          type: "string"
+          format: "uuid"
+        confirmed:
+          const: true
+    Confirmation:
+      type: "object"
+      additionalProperties: false
+      required: ["expectedVersion","confirmed"]
+      properties:
+        expectedVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        confirmed:
+          const: true
+    Reschedule:
+      type: "object"
+      additionalProperties: false
+      required: ["targetSlotId","expectedVersion","reasonCode","confirmed"]
+      properties:
+        targetSlotId:
+          type: "string"
+          format: "uuid"
+        expectedVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        reasonCode:
+          type: "string"
+          enum: ["PATIENT_REQUEST","SCHEDULE_IMPACT","ATTENDANCE_CONFIRMED","ABSENCE_CONFIRMED","OTHER_ADMINISTRATIVE"]
+        confirmed:
+          const: true
+    AssistedReschedule:
+      type: "object"
+      additionalProperties: false
+      required: ["impactId","grantId","expectedVersion","reasonCode","confirmed"]
+      properties:
+        impactId:
+          type: "string"
+          format: "uuid"
+        grantId:
+          type: "string"
+          format: "uuid"
+        expectedVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        reasonCode:
+          type: "string"
+          enum: ["PATIENT_REQUEST","SCHEDULE_IMPACT","ATTENDANCE_CONFIRMED","ABSENCE_CONFIRMED","OTHER_ADMINISTRATIVE"]
+        confirmed:
+          const: true
+    Outcome:
+      type: "object"
+      additionalProperties: false
+      required: ["result","expectedVersion","reasonCode","confirmed"]
+      properties:
+        result:
+          type: "string"
+          enum: ["ATTENDED","NO_SHOW"]
+        expectedVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        reasonCode:
+          type: "string"
+          enum: ["PATIENT_REQUEST","SCHEDULE_IMPACT","ATTENDANCE_CONFIRMED","ABSENCE_CONFIRMED","OTHER_ADMINISTRATIVE"]
+        confirmed:
+          const: true
+    CreateGrant:
+      oneOf:
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["purpose","employeeAccountId","targetSlotId","modality","confirmed"]
+          properties:
+            purpose:
+              const: "BOOK"
+            employeeAccountId:
+              type: "string"
+              format: "uuid"
+            targetSlotId:
+              type: "string"
+              format: "uuid"
+            modality:
+              type: "string"
+              enum: ["SIS","PARTICULAR"]
+            confirmed:
+              const: true
+            acceptsDemoTerms:
+              const: true
+          allOf:
+            -
+              if:
+                properties:
+                  modality:
+                    const: "PARTICULAR"
+              then:
+                required: ["acceptsDemoTerms"]
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["purpose","employeeAccountId","appointmentId","sourceAssignmentId","targetSlotId","expectedVersion","modality","confirmed","impactId"]
+          properties:
+            purpose:
+              const: "IMPACT_RESCHEDULE"
+            employeeAccountId:
+              type: "string"
+              format: "uuid"
+            appointmentId:
+              type: "string"
+              format: "uuid"
+            sourceAssignmentId:
+              type: "string"
+              format: "uuid"
+            targetSlotId:
+              type: "string"
+              format: "uuid"
+            expectedVersion:
+              type: "integer"
+              minimum: 1
+              maximum: 2147483647
+            modality:
+              type: "string"
+              enum: ["SIS","PARTICULAR"]
+            confirmed:
+              const: true
+            impactId:
+              type: "string"
+              format: "uuid"
+        -
+          type: "object"
+          additionalProperties: false
+          required: ["purpose","employeeAccountId","appointmentId","sourceAssignmentId","targetSlotId","expectedVersion","modality","confirmed","impactIds"]
+          properties:
+            purpose:
+              const: "IMPACT_RESOLVE"
+            employeeAccountId:
+              type: "string"
+              format: "uuid"
+            appointmentId:
+              type: "string"
+              format: "uuid"
+            sourceAssignmentId:
+              type: "string"
+              format: "uuid"
+            targetSlotId:
+              type: "string"
+              format: "uuid"
+            expectedVersion:
+              type: "integer"
+              minimum: 1
+              maximum: 2147483647
+            modality:
+              type: "string"
+              enum: ["SIS","PARTICULAR"]
+            confirmed:
+              const: true
+            impactIds:
+              type: "array"
+              minItems: 1
+              uniqueItems: true
+              items:
+                type: "string"
+                format: "uuid"
+    GrantIssued:
+      type: "object"
+      additionalProperties: false
+      required: ["id","purpose","targetSlotId","appointmentId","expiresAt","confirmedAt"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        purpose:
+          type: "string"
+          enum: ["BOOK","IMPACT_RESCHEDULE","IMPACT_RESOLVE"]
+        targetSlotId:
+          type: "string"
+          format: "uuid"
+        appointmentId:
+          type: ["string","null"]
+          format: "uuid"
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        confirmedAt:
+          type: "string"
+          format: "date-time"
+    GrantContext:
+      type: "object"
+      additionalProperties: false
+      required: ["id","purpose","targetSlotId","appointmentId","expectedVersion","modality","expiresAt","startsAt","endsAt","specialty","eligibility"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        purpose:
+          type: "string"
+          enum: ["BOOK","IMPACT_RESCHEDULE","IMPACT_RESOLVE"]
+        targetSlotId:
+          type: "string"
+          format: "uuid"
+        appointmentId:
+          type: ["string","null"]
+          format: "uuid"
+        expectedVersion:
+          type: ["integer","null"]
+          minimum: 1
+        impactId:
+          type: "string"
+          format: "uuid"
+        modality:
+          type: "string"
+          enum: ["SIS","PARTICULAR"]
+        expiresAt:
+          type: "string"
+          format: "date-time"
+        startsAt:
+          type: "string"
+          format: "date-time"
+        endsAt:
+          type: "string"
+          format: "date-time"
+        specialty:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+        eligibility:
+          type: "string"
+          enum: ["ELIGIBLE","UNAVAILABLE"]
+          description: "Solo indica si el trámite aún es confirmable por modalidad; no acredita cobertura ni revela datos del paciente."
+    Appointment:
+      type: "object"
+      additionalProperties: false
+      required: ["appointmentId","assignmentId","slotId","startsAt","endsAt","localDate","specialty","establishment","version","modality","state","channel","ticketId","impactPending"]
+      properties:
+        appointmentId:
+          type: "string"
+          format: "uuid"
+        assignmentId:
+          type: "string"
+          format: "uuid"
+        slotId:
+          type: "string"
+          format: "uuid"
+        startsAt:
+          type: "string"
+          format: "date-time"
+        endsAt:
+          type: "string"
+          format: "date-time"
+        localDate:
+          type: "string"
+          format: "date"
+        specialty:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+        establishment:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+        version:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        modality:
+          type: "string"
+          enum: ["SIS","PARTICULAR"]
+        state:
+          type: "string"
+          enum: ["CONFIRMED","CANCELLED","ATTENDED","NO_SHOW"]
+        channel:
+          type: "string"
+          enum: ["OWN","ASSISTED"]
+        ticketId:
+          type: "string"
+          format: "uuid"
+        impactPending:
+          type: "boolean"
+    HistoryEntry:
+      type: "object"
+      additionalProperties: false
+      required: ["kind","recordedAt","fromAssignmentId","toAssignmentId"]
+      properties:
+        kind:
+          type: "string"
+          enum: ["CONFIRMED","CANCELLED","RESCHEDULED","ATTENDED","NO_SHOW","IMPACT_OPENED","IMPACT_RESOLVED"]
+        recordedAt:
+          type: "string"
+          format: "date-time"
+        fromAssignmentId:
+          type: ["string","null"]
+          format: "uuid"
+        toAssignmentId:
+          type: ["string","null"]
+          format: "uuid"
+    Impact:
+      type: "object"
+      additionalProperties: false
+      required: ["id","effectiveAt","resolvedAt"]
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        effectiveAt:
+          type: "string"
+          format: "date-time"
+        resolvedAt:
+          type: ["string","null"]
+          format: "date-time"
+    Detail:
+      type: "object"
+      additionalProperties: false
+      required: ["appointment","history","impacts"]
+      properties:
+        appointment:
+          "$ref": "#/components/schemas/Appointment"
+        history:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/HistoryEntry"
+        impacts:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Impact"
+    Ticket:
+      type: "object"
+      additionalProperties: false
+      required: ["appointmentId","assignmentId","slotId","startsAt","endsAt","localDate","specialty","establishment","id","issuedAt","validity","canPresent"]
+      properties:
+        appointmentId:
+          type: "string"
+          format: "uuid"
+        assignmentId:
+          type: "string"
+          format: "uuid"
+        slotId:
+          type: "string"
+          format: "uuid"
+        startsAt:
+          type: "string"
+          format: "date-time"
+        endsAt:
+          type: "string"
+          format: "date-time"
+        localDate:
+          type: "string"
+          format: "date"
+        specialty:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+        establishment:
+          type: "string"
+          minLength: 1
+          maxLength: 120
+        id:
+          type: "string"
+          format: "uuid"
+        issuedAt:
+          type: "string"
+          format: "date-time"
+        validity:
+          type: "string"
+          enum: ["CURRENT","AFFECTED","HISTORICAL"]
+        canPresent:
+          type: "boolean"
+    MutationResult:
+      type: "object"
+      additionalProperties: false
+      required: ["appointmentId","assignmentId","ticketId","version","outcome"]
+      properties:
+        appointmentId:
+          type: "string"
+          format: "uuid"
+        assignmentId:
+          type: "string"
+          format: "uuid"
+        ticketId:
+          type: "string"
+          format: "uuid"
+        version:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        outcome:
+          type: "string"
+          enum: ["CONFIRMED","CANCELLED","RESCHEDULED","ATTENDED","NO_SHOW","IMPACT_RESOLVED"]
+    Page:
+      type: "object"
+      additionalProperties: false
+      required: ["items","nextCursor"]
+      properties:
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/Appointment"
+        nextCursor:
+          type: ["string","null"]
+          maxLength: 1024
+    Conflict:
+      oneOf:
+        -
+          "$ref": "#/components/schemas/SlotUnavailable"
+        -
+          allOf:
+            -
+              "$ref": "#/components/schemas/Error"
+            -
+              properties:
+                code:
+                  not:
+                    const: "SLOT_UNAVAILABLE"
+    ResolveImpact:
+      type: "object"
+      additionalProperties: false
+      required: ["grantId","expectedVersion","reasonCode","confirmed"]
+      properties:
+        grantId:
+          type: "string"
+          format: "uuid"
+        expectedVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 2147483647
+        reasonCode:
+          type: "string"
+          enum: ["PATIENT_REQUEST","SCHEDULE_IMPACT","ATTENDANCE_CONFIRMED","ABSENCE_CONFIRMED","OTHER_ADMINISTRATIVE"]
+        confirmed:
+          const: true
+    AdmissionPage:
+      type: "object"
+      additionalProperties: false
+      required: ["items","nextCursor"]
+      properties:
+        items:
+          type: "array"
+          items:
+            type: "object"
+            additionalProperties: false
+            required: ["appointmentId","version","slotId","startsAt","endsAt","specialty","impactPending"]
+            properties:
+              appointmentId:
+                type: "string"
+                format: "uuid"
+              version:
+                type: "integer"
+                minimum: 1
+                maximum: 2147483647
+              slotId:
+                type: "string"
+                format: "uuid"
+              startsAt:
+                type: "string"
+                format: "date-time"
+              endsAt:
+                type: "string"
+                format: "date-time"
+              specialty:
+                type: "string"
+              impactPending:
+                type: "boolean"
+        nextCursor:
+          type: ["string","null"]
+          maxLength: 1024
+  responses:
+    Error400:
+      description: "Entrada inválida o falta el identificador de idempotencia."
+      headers:
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        Cache-Control:
+          required: true
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Error401:
+      description: "Sesión ausente, vencida o pendiente de MFA."
+      headers:
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        Cache-Control:
+          required: true
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Error403:
+      description: "Permiso de acción o protección CSRF insuficiente."
+      headers:
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        Cache-Control:
+          required: true
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Error404:
+      description: "Recurso inexistente o ajeno, respuesta uniforme."
+      headers:
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        Cache-Control:
+          required: true
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Error500:
+      description: "Fallo interno sin información sensible."
+      headers:
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        Cache-Control:
+          required: true
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Error503:
+      description: "Autoridad o programación temporalmente no verificable."
+      headers:
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        Cache-Control:
+          required: true
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Error"
+    Error409:
+      description: "Intención incompatible, versión, estado, trámite, límite o cupo en conflicto. SLOT_UNAVAILABLE señala el destino agotado o no elegible e indica que se puede buscar otro cupo."
+      headers:
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+        Cache-Control:
+          required: true
+          schema:
+            const: "no-store"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/Conflict"

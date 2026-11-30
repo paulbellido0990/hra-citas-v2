@@ -137,7 +137,7 @@ it('migrates a populated SPEC-002 database and preserves historical migrations, 
     fixture.deploy();
     const after = (await history()).rows;
     expect(after.slice(0, 2)).toEqual(previous);
-    expect(after.slice(2).map((row) => row.migration_name)).toEqual([
+    expect(after.slice(2, 4).map((row) => row.migration_name)).toEqual([
       '0003_medical_schedules',
       '0004_scheduling_audit_actions',
     ]);

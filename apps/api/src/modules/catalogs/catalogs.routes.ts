@@ -1,3 +1,7 @@
+import {
+  currentAttendableAppointments,
+  registerAppointmentImpacts,
+} from '../appointments/appointment-impact.service.js';
 import { suppressIneligibleSlots } from '../medical-schedules/availability.service.js';
 import { beginSchedulingWrite } from '../medical-schedules/scheduling-transaction.js';
 import { Router, type Request, type Response } from 'express';
@@ -86,8 +90,15 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
           const result = await idemReq.idempotency!.executeAtomic<Prisma.InputJsonObject>(
             async (tx) => {
               const context = await beginSchedulingWrite(tx, actor, [options.permission], clock);
+              const prior = await currentAttendableAppointments(tx, context.now);
               const body = await options.execute(tx, actor, req);
               await suppressIneligibleSlots(tx, context.now, 'RESOURCE_UNAVAILABLE');
+              await registerAppointmentImpacts(tx, authzDeps.auditRepository, prior, {
+                now: context.now,
+                actorAccountId: actor.session.accountId,
+                cause: 'CATALOGO',
+                key: options.operation,
+              });
               return { status: options.status, body };
             },
             async (tx) => {

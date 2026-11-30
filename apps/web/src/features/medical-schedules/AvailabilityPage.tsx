@@ -1,3 +1,5 @@
+import { Link } from 'react-router';
+import { useAuth } from '../../app/AuthContext';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { catalogsApi, type SpecialtyDto } from '../catalogs/catalogs.api';
 import { all, get, routes, type Offer } from './scheduling.api';
@@ -16,6 +18,9 @@ import {
 } from './SchedulingControls';
 
 function Availability() {
+  const { state } = useAuth();
+  const canBook =
+    state.status === 'authenticated' && state.identity.account.roles.includes('PACIENTE');
   const [offer, setOffer] = useState<Offer>();
   const [specialties, setSpecialties] = useState<SpecialtyDto[]>([]);
   const [filters, setFilters] = useState({ date: '', specialtyId: '', physicianId: '' });
@@ -116,6 +121,14 @@ function Availability() {
                 <br />
                 {slot.date} · {timeFormat.format(new Date(slot.startsAt))}–
                 {timeFormat.format(new Date(slot.endsAt))}
+                {canBook && (
+                  <p>
+                    <Link className="text-sky-900 underline" to={'/reservar?cupo=' + slot.id}>
+                      Reservar cupo de {slot.specialtyName} a las{' '}
+                      {timeFormat.format(new Date(slot.startsAt))}
+                    </Link>
+                  </p>
+                )}
               </li>
             ))}
           </ul>

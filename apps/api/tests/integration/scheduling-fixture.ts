@@ -11,13 +11,16 @@ const root = path.resolve(import.meta.dirname, '../../../..');
 const apiDir = path.join(root, 'apps/api');
 export const legacyMigrations = ['0001_init_auth_roles', '0002_hra_catalogs'] as const;
 
-function loopbackTestUrl() {
+function loopbackTestUrl(requiredPort?: string) {
   dotenv.config({ path: path.join(root, '.env') });
   const url = new URL(process.env.DATABASE_URL ?? '');
   const safeHost = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname);
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
     !safeHost ||
+    (requiredPort !== undefined &&
+      url.port !== requiredPort &&
+      !(process.env.CI === 'true' && url.port === '5432' && url.pathname === '/hra_citas_v2_ci')) ||
     ['host', 'hostaddr', 'service', 'port', 'options'].some((key) => url.searchParams.has(key))
   ) {
     throw new Error('SPEC-003 tests require the loopback PostgreSQL service.');
@@ -27,10 +30,12 @@ function loopbackTestUrl() {
   return url;
 }
 
-export async function createSchedulingTestDatabase() {
-  const maintenance = loopbackTestUrl();
+export async function createSchedulingTestDatabase(
+  options: { prefix?: 'hra_test_appointments_'; requiredPort?: '5433' } = {},
+) {
+  const maintenance = loopbackTestUrl(options.requiredPort);
   const admin = new Client({ connectionString: maintenance.href });
-  const name = 'hra_test_scheduling_' + randomUUID().replaceAll('-', '');
+  const name = (options.prefix ?? 'hra_test_scheduling_') + randomUUID().replaceAll('-', '');
   const url = new URL('/' + name, maintenance);
   const connections = new Set<Client>();
   await admin.connect();
@@ -73,9 +78,9 @@ export async function createSchedulingTestDatabase() {
     url: url.href,
     connect,
     deploy: () => prisma('migrate', 'deploy'),
-    async deployLegacy() {
+    async deployLegacy(migrations: readonly string[] = legacyMigrations) {
       const client = await connect();
-      for (const migration of legacyMigrations) {
+      for (const migration of migrations) {
         await client.query(
           readFileSync(path.join(apiDir, 'prisma/migrations', migration, 'migration.sql'), 'utf8'),
         );
