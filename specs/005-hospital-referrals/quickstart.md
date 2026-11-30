@@ -1,10 +1,10 @@
-# Quickstart — Validación prevista de SPEC-005
+# Quickstart — Validación de SPEC-005
 
 [Especificación](spec.md) · [Plan](plan.md) · [Modelo](data-model.md) · [Contrato](contracts/referrals-openapi.yaml)
 
 ## Preparación
 
-Usar Windows/PowerShell con Node 24, npm del proyecto, PostgreSQL local TEST, Mailpit para regresión y Chromium. El arnés valida destino TEST, crear una base aleatoria sobre loopback, identificarla antes de migrar y cerrarla al terminar. No apuntar a desarrollo ni cargar datos personales. Preparar dos titulares y al menos dos personas distintas de Admisión, roles vigentes, MFA, permisos laborales explícitos por acción, una cuenta ADMISION_HRA sin concesiones de referencia, otra revocable y un usuario de seguridad para auditar. Proveer orígenes, folios, referencias, cupos y proveniencias de prueba.
+Usar Windows/PowerShell con Node 24, npm del proyecto, PostgreSQL local TEST, Mailpit para regresión y Chromium. El arnés valida el destino TEST, crea una base aleatoria sobre loopback, la identifica antes de migrar y la cierra al terminar. No apuntar a desarrollo ni cargar datos personales. Preparar dos titulares y al menos dos personas distintas de Admisión, roles vigentes, MFA, permisos laborales explícitos por acción, una cuenta ADMISION_HRA sin concesiones de referencia, otra revocable y un usuario de seguridad para auditar. Proveer orígenes, folios, referencias, cupos y proveniencias de prueba.
 
 Al implementar, sobre el destino aislado confirmado, ejecutar `npm ci`, `npm run db:generate`, `npm run db:migrate`, dos `npm run db:seed:synthetic` y verificar checksums e idempotencia. Repetir migración en copia poblada de SPEC-001–004. Las sentencias físicas de prueba se ejecutan exclusivamente sobre esa base. El arnés debe limpiar los recursos que cree.
 
@@ -35,7 +35,7 @@ En C, el E2E debe hacer la selección con los controles de la aplicación. Proba
 - Escala: 100 000 referencias sintéticas con diversidad de fechas, estados y orígenes. Recorrer páginas de un conjunto fijo, exigir orden estable y ausencia de omisiones, duplicados o filtración. Intentar cursores cruzados entre filtros, actores y ámbitos. Registrar percentiles/errores y plan de consulta. Usar datos controlados para distinguir páginas en ejecución de cambios durante la navegación.
 - Contienda: al menos **100 solicitudes válidas**, con referencias, titulares, conformidades y claves independientes, para un solo cupo. No aceptar reintentos automáticos. Usar barrera comprobable del HRA y oráculo SQL. Una confirmación, las demás `SLOT_UNAVAILABLE`, cero duplicados, respuestas inesperadas o filtraciones. Probar contienda adicional por mismo expediente y destinos distintos.
 - Línea base RNF-009: 30 s de calentamiento a 1 VU, separación de 5 s, 180 s con 10 VU y pausa 1,25 s por VU, cupos suficientes, sin barrera y sin reintentos. Medir desde la solicitud de programación referida hasta la respuesta, con conformidades válidas preparadas. Registrar entorno, volumen, p50/p95/p99, fallos y conflictos por separado. Exigir p95 < 1 500 ms, errores inesperados < 1 % y cero conflictos de cupo en este escenario. Conservar protocolo y referencia del perfil documentado en [SPEC-004](../004-appointment-booking/quickstart.md#rnf-009--línea-base-de-reserva-sin-barrera).
-- Al cierre ejecutar `npm run lint`, `npm run typecheck`, `npm run build`, `npm test`, `npm run test:e2e`, `powershell -NoProfile -File scripts/dev/verify-spec001.ps1` y `git diff --check`. Revalidar SPEC-002 A–E, SPEC-003 A–F y SPEC-004 A–F con evidencia pertinente. No registrar resultados de ejecución durante Plan.
+- Para la verificación integral T048, ejecutar `npm run lint`, `npm run typecheck`, `npm run build`, `npm test`, `npm run test:e2e`, `powershell -NoProfile -File scripts/dev/verify-spec001.ps1` y `git diff --check`. Revalidar SPEC-002 A–E, SPEC-003 A–F y SPEC-004 A–F con evidencia pertinente.
 
 ## Revisión humana compacta al cierre
 
@@ -43,7 +43,7 @@ Una sesión sintética en escritorio y otra a 360 CSS px con los mismos recorrid
 
 ## Línea base de implementación T002
 
-Rama en `05d2c6f`. Instalación reproducible en árbol aislado con Node 24.22.3 y npm 11.19.1. El verificador `scripts/dev/verify-spec001.ps1` devolvi? 0 con `VITEST_MAX_WORKERS=2`: lint, typecheck, build, 152/152 backend, 15/15 E2E, escenarios A–F y verificaciones automatizadas de SPEC-001 y SPEC-003. Con el paralelismo inicial hubo cinco tiempos agotados en suites heredadas. La repetición focalizada con un worker pas? 14/14 sin elevar tiempos ni cambiar aserciones.
+Rama en `05d2c6f`. Instalación reproducible en árbol aislado con Node 24.22.3 y npm 11.19.1. El verificador `scripts/dev/verify-spec001.ps1` devolvió 0 con `VITEST_MAX_WORKERS=2`: lint, typecheck, build, 152/152 backend, 15/15 E2E, escenarios A–F y verificaciones automatizadas de SPEC-001 y SPEC-003. Con el paralelismo inicial hubo cinco tiempos agotados en suites heredadas. La repetición focalizada con un worker pasó 14/14 sin elevar tiempos ni cambiar aserciones.
 
 SHA-256 sobre los bytes versionados con finales LF de la línea base. El arnés comprueba los checksums almacenados por Prisma sobre ambos caminos de migración.
 
@@ -76,7 +76,7 @@ rechazaron cursores ajenos o con filtros distintos.
 build, 197/197 pruebas backend en 65 archivos y 21/21 E2E en Chromium, seis de
 SPEC-005. Las comprobaciones automatizadas de la matriz cubrieron teclado, nombres
 y foco, axe-core en escritorio y a 360 CSS px, y reflujo a 320 CSS px. Secciones
-A–F de SPEC-005 se trazan en la tabla. La revisión humana de F sigue pendiente.
+A–F de SPEC-005 se trazan en la tabla. La revisión humana de F se documenta en T049.
 
 | Recorrido | Evidencia ejecutada |
 | --- | --- |
@@ -134,32 +134,118 @@ Cada categoría tuvo 1 fila en contienda y 1 259 en el perfil normal (incluye
 calentamiento). Las latencias de contienda corresponden a la barrera del escenario
 concurrente. RNF-009 se acredita con el perfil normal.
 
-## Revisión humana pendiente T049
+## Evidencia humana de cierre T049
 
-Usar el mismo entorno TEST de los recorridos A–F, con dos titulares sintéticos vinculados
-y personal HRA con MFA y las concesiones individuales de cada acción. Preparar de
-antemano una referencia observada para corrección, una aceptada con oferta elegible y
-otra con cita vinculada y resultado registrado. Usar únicamente orígenes y fuentes
-controlados de la DEMO.
+El 30/11/2026 (America/Lima), el revisor comunicó su **aprobación expresa general de la revisión funcional y de accesibilidad**. La auditoría externa informó la revisión de **once capturas**. Cada evidencia conserva su alcance:
 
-Para reproducir la preparación con Chromium visible, ejecutar desde la raíz
-`npm exec --workspace apps/web -- playwright test --debug spec005-referral-intake.spec.ts spec005-referral-review.spec.ts spec005-referral-scheduling.spec.ts spec005-referral-return.spec.ts`.
-El Inspector permite avanzar hasta cada vista y revisar allí con el lector de
-pantalla del equipo. El arnés crea las cuentas, bases y servidores efímeros de
-cada recorrido. Las sesiones de navegador son fixtures TEST con nivel ya
-acreditado para probar las vistas. Esta preparación no mide un nuevo enrolamiento
-MFA ni acredita la revisión humana. No copiar cookies ni valores de sesión a las
-evidencias. Cerrar al terminar para que el arnés descarte la base.
-
-| Recorrido | Acción esencial de la revisión |
+| Fuente | Evidencia acreditada |
 | --- | --- |
-| A–B | Recorrer recepción, filtro de bandeja y evaluación. Provocar una omisión de campo, corregirla y verificar foco, asociación del mensaje y confirmación. |
-| C–D | Consultar como titular. Elegir destinatario y cupo con el teclado. En Admisión recuperar la conformidad de la bandeja y verificar las diferencias entre pendiente, confirmada y agotada o sin opciones. Leer el ticket. |
-| E–F | Registrar contrarreferencia y cerrar mediante acciones separadas. Leer estados, mensajes y rótulos de simulación sin depender del color. |
+| Capturas, según la auditoría externa | Recepción, bandeja, seguimiento propio, estados diferenciados y rótulo de simulación. Se verificó visualmente el alta exitosa de `T049-RECEPCION-ESCRITORIO`. El laboratorio conservaba ese folio en `RECEIVED` con un evento exitoso de recepción. |
+| Conformidad humana funcional | Aprobación general de la sesión. El registro comunicado no incluye un resultado humano individual por cada transición, control o tamaño. |
+| Conformidad humana de accesibilidad | Navegación por teclado, foco visible y orden lógico. Narrador de Windows en escritorio, teclado y Narrador a 360 CSS px y reflujo a 320 CSS px confirmados por el revisor. |
+| Evidencia automatizada T047–T048 | Pruebas Chromium y axe-core del producto. Semántica de controles, teclado, foco, validación y contraste automatizado en escritorio y a 360 CSS px, y comprobaciones de reflujo a 320 CSS px. Esta evidencia se conserva separada de lo observado por el revisor. |
+| Evidencia técnica previa | Regresión acumulada de 197 pruebas backend y 21 E2E, contratos, casos PostgreSQL, carga y paginación. La CI del corte ejecutable está archivada en [run 46351162641](https://github.com/paulbellido0990/hra-citas-v2/actions/runs/46351162641). |
 
-Hacer los recorridos esenciales con teclado y lector en escritorio y a 360 CSS px.
-Registrar navegador y versión, lector y versión, ancho y alto reales del viewport,
-vistas revisadas, contraste pertinente, foco, nombres accesibles, mensajes y cualquier
-incidencia. A 320 CSS px verificar específicamente el reflujo de las vistas aplicables.
-Los oráculos SQL, los análisis de axe-core y las mediciones de carga son evidencia
-automatizada. T049 y SC-007 esperan la revisión humana.
+**Metadatos verificables del laboratorio.** El arranque quedó registrado el
+30/11/2026 a las 11:19:21 (America/Lima), en loopback, con cuentas sintéticas,
+MFA verificado para los perfiles laborales y PostgreSQL 16.16 en una base
+efímera. El equipo inspeccionado informa Windows 11 Home Single Language 25H2,
+compilación 26200.9974, Chrome instalado 158.0.8127.37 y Narrador instalado
+10.0.26100.9949 (ProductVersion). Esas versiones son del equipo consultado al
+cierre. Las versiones exactas durante la sesión humana no quedaron
+consignadas. El revisor confirmó los anchos de 360 y 320 CSS px. El viewport
+exacto de escritorio, las alturas, DPR, relaciones manuales de contraste y el
+detalle de cada anuncio o movimiento del foco no quedaron consignados.
+La aprobación humana general y la evaluación automatizada de la muestra
+acreditan T049, AC-021, NFR-005 y SC-007 en el alcance de la DEMO.
+
+**OBS-005-11, resuelta.** En el laboratorio se reprodujo el mensaje exacto con
+Evaluación. La bandeja devolvió 200 y la consulta de remitentes 403
+`FORBIDDEN`. Evaluación y Programación disponían de MFA y del permiso RBAC
+`referral:receive` por rol, pero solo Recepción tenía la concesión individual
+HRA `receive`. La solicitud original carece de atribución verificable del actor.
+Con Recepción, remitentes y especialidades devolvieron 200 y ambas fichas
+precargaron los siete campos. El diagnóstico también detectó un 429 al usar la
+cuota consumida por el aprovisionamiento. El arranque local quedó preparado
+con actores de revisión separados de los actores que crean expedientes. En la
+instancia activa el bloqueo venció por el plazo normal y el folio técnico
+`T049-DIAG-OBS00511` se registró con 201 y un único evento de recepción. Este
+folio es una comprobación técnica. El folio humano
+`T049-RECEPCION-ESCRITORIO` es una evidencia distinta.
+
+El laboratorio se cerró a las 11:50:19 (America/Lima) mediante su señal de
+parada. Se verificó la retirada de su base TEST y de sus listeners. PostgreSQL
+y Mailpit compartidos y la base de desarrollo permanecieron disponibles.
+
+## Matriz de cierre T050
+
+La tabla consolida la trazabilidad de los recorridos ejecutados. Las rutas de
+pruebas que siguen son relativas a `apps/api/tests/` o `apps/web/tests/e2e/`
+según el tipo de evidencia.
+
+| Recorrido | Requisitos y aceptación | Evidencia de implementación y pruebas |
+| --- | --- | --- |
+| A. Recepción y bandeja | RF-037/038, FR-001/002/009/010/011, AC-001–004 y E2E-07 | `referral-intake.service.ts`, migración 0011, `referrals-intake.contract.test.ts`, `referrals-intake.test.ts`, `referrals-security.test.ts`, `referrals-pagination-scale.test.ts` y `spec005-referral-intake.spec.ts`. Recepción humana y acceso a bandeja según capturas. |
+| B. Evaluación y corrección | RF-039–041, FR-003–005/010/011, AC-005–010, UT-09, UT-11 y E2E-08 | `referral-review.service.ts`, `referral-review.unit.test.ts`, `referrals-review.contract.test.ts`, `referrals-review.test.ts` y `spec005-referral-review.spec.ts`. Motivo, historial, segregación, versiones, carreras, revocación y fallo de auditoría. |
+| C. Consulta y cita | RF-042/043, FR-006/007/009, AC-011–015, UT-10 y E2E-09 | `referral-own.service.ts`, `referral-consent.service.ts`, `referrals-own.contract.test.ts`, `referrals-own.test.ts`, `referrals-scheduling.contract.test.ts`, `spec005-referral-own.spec.ts` y `spec005-referral-scheduling.spec.ts`. Proyección mínima, elegibilidad, conformidad, reserva explícita y ticket. Capturas de seguimiento propio y estados. |
+| D. Consistencia y ciclo de vida | RF-043, FR-007/010, AC-015–017 y E2E-09 | `referral-scheduling.service.ts`, migraciones 0013/0014, `referrals-scheduling-persistence.test.ts`, `referrals-reconciliation.test.ts`, `referrals-scheduling.test.ts`, `referrals-appointment-compat.test.ts` y campañas T045 con oráculo independiente. Consistencia, exclusividad, conciliación, historial y compatibilidad con SPEC-004. |
+| E. Retorno y cierre | RF-044, FR-008/010, AC-018–019 | `referral-return.service.ts`, migración 0015, `referrals-return.contract.test.ts`, `referrals-return.test.ts` y `spec005-referral-return.spec.ts`. Retorno con resultado verificable y cierre posterior, evidencia inmutable, dos permisos, rollback y replay. |
+| F. Rotulado, accesibilidad y frontera local | RF-045, FR-009/011, AC-020–022 | `ReferralFeedback.tsx`, `ReferralReturnPanel.tsx`, `referrals-privacy.test.ts`, `spec005-referral-accessibility.spec.ts` y revisión humana. Rótulos y mensajes accesibles, reflujo y recorrido sintético local. Las exportaciones siguen condicionadas a una capacidad previamente autorizada. |
+
+| NFR | Evidencia de cierre |
+| --- | --- |
+| NFR-001 | Autorización por objeto, rol, MFA, concesión individual y cuota, con negativas en contratos y `referrals-security.test.ts`. |
+| NFR-002 | Validación de orígenes, paciente sintético y fuente de prueba en recepción, proyección propia mínima y ausencia de cadenas privadas en la regresión de privacidad. |
+| NFR-003 | PostgreSQL físico, transacciones y auditoría, intercalaciones deterministas y 100 solicitudes de T045. |
+| NFR-004 | Paginación de 100 000 filas, sin omisiones ni duplicados, con oráculo SQL y cursor ligado a filtros y ámbito. |
+| NFR-005 | T047 y T049, con evaluación automatizada y constatación humana separadas. |
+| NFR-006 | Regresión acumulada de 85 operaciones, 22 de SPEC-005 y 63 de SPEC-001–004, y CI sobre el corte ejecutable. |
+| NFR-007 | Perfil normal D4 de T045 aprobado y recorrido local de la DEMO con datos sintéticos. |
+
+| Criterio | Dictamen | Evidencia decisiva |
+| --- | --- | --- |
+| SC-001 | Acreditado | Altas válidas, negativas de validación, deduplicación en contienda y alta humana confirmada. A. |
+| SC-002 | Acreditado | Motivo, actor, corrección con historia, segregación y decisiones concurrentes incompatibles. B. |
+| SC-003 | Acreditado | Aislamiento de expedientes, proyección propia y paginación de 100 000 filas. A y C. |
+| SC-004 | Acreditado | Aceptación sin reserva, cita y ticket coherentes, exclusividad física, recuperación idempotente y vínculo histórico. C y D. |
+| SC-005 | Acreditado | Retorno con cita y resultado, cierre expreso posterior, motivo y auditoría. E. |
+| SC-006 | Acreditado | Rótulos verificados, datos controlados de la DEMO y recorrido local. F. |
+| SC-007 | Acreditado | Conformidad humana de accesibilidad, verificación automatizada en Chromium/axe-core y reflujo a 320 CSS px. F. |
+
+### Convergencia técnica
+
+Se aplicó el flujo nativo `speckit-converge` sobre la especificación,
+la planificación y las 50 tareas. Se contrastaron 11 FR, 7 NFR,
+22 AC, 7 SC, las decisiones R01–R06 y los siete principios
+constitucionales con el modelo, los contratos, la implementación,
+las pruebas y esta evidencia. Se comprobaron 101 dependencias de tareas
+sin ciclos y se verificó la existencia de 31 archivos de evidencia
+citados en la matriz. El resultado fue convergente, con cero brechas
+accionables y sin fase adicional de tareas.
+
+En el cierre se ejecutaron 20 pruebas focalizadas en 14 archivos de
+contrato, unidad, privacidad y reconciliación. Todas pasaron. La
+partición del contrato acumulado es 18 + 14 + 17 + 14 + 22 = 85
+operaciones, con 31 esquemas en SPEC-005. La configuración de Docker
+Compose también se validó. El delta documental conserva los bytes
+del corte ejecutable `963dd13`. Las campañas previas de carga,
+contienda y escala siguen siendo la evidencia aplicable. Los SHA-256
+de las diez migraciones históricas y del lockfile coinciden con la
+línea base integrada. El checklist documental queda en 16/16.
+
+### Observaciones y riesgos residuales
+
+- **Prisma–Effect:** se conserva la evaluación y el riesgo transitivo consignados
+  en [R06](research.md#r06-verificación-y-riesgo-residual).
+- **Contienda extrema:** el p95 de 12 301,73 ms bajo barrera en 100 solicitudes se
+  registra como antecedente de optimización para SPEC-009. RNF-009 se acredita
+  con el p95 normal D4 de 360,76 ms y 0 % de errores inesperados.
+- **Motivos administrativos de la DEMO:** la respuesta expresa «Autorizar el
+  catálogo mínimo para la DEMO» antecede al [commit 21249a4](https://github.com/paulbellido0990/hra-citas-v2/commit/21249a43cd8588311696015eb26c9f382223ed8a).
+  El commit registra el catálogo en especificación y contrato, incluida la
+  restricción de `IDENTITY_ERROR`.
+- **Mejoras futuras de usabilidad:** OBS-005-12, mostrar nombres de especialidades
+  en lugar de UUID. OBS-005-13, selector de pacientes sintéticos autorizados.
+  OBS-005-14, selector descriptivo de origen. OBS-005-15, mejora de presentación
+  de la bandeja. Se registran como oportunidades de evolución sin modificar los
+  criterios de aceptación ni el alcance ratificado.
