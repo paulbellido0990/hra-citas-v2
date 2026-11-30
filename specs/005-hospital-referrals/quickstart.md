@@ -60,3 +60,12 @@ SHA-256 sobre los bytes versionados con finales LF de la l?nea base. El arn?s co
 | `0009_appointment_impact_checkpoint` | `7202a9c757b0294e4933822ef0d002f9d1d71b4a2aff74f4071fe5e9d32b4a19` |
 | `0010_appointment_outcome_scope` | `7ed59b7200f8372142018d67fff569d263de44ece8531b0aa76b3b90c31aa41e` |
 | `package-lock.json` | `ea2250a922ed3660265d7bbff8c19a588eae6b9732058097c6c78d4eba683f3d` |
+
+## Escala de la bandeja T046
+
+PostgreSQL TEST efímero, Node 24.22.3 y solicitudes HTTP secuenciales sin datos reales.
+Se compararon 100 000 referencias sintéticas en 1 000 páginas de 100 con el orden
+SQL independiente. No hubo omisiones, duplicados, filtraciones ni errores inesperados.
+p50 42,70 ms, p95 57,17 ms y máximo 105,33 ms. El EXPLAIN de la consulta con estado
+y origen usó `referrals_work_order_idx`. Se denegó al actor sin ámbito y se
+rechazaron cursores ajenos o con filtros distintos.
