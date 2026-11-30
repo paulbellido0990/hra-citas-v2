@@ -6,7 +6,7 @@
 
 **Feature**: [SPEC-005](../spec.md)
 
-**Review Ownership**: Las marcas corresponden a la revisión documental de Specify y quedan disponibles para auditoría externa.
+**Review Ownership**: Las marcas corresponden a la revisión documental tras Specify y Clarify y quedan disponibles para auditoría externa.
 
 **Marker Semantics**: Una marca acredita calidad documental, no implementación ni ejecución de pruebas.
 
@@ -20,10 +20,10 @@
 ## Requirement Completeness
 
 - [x] Resueltos todos los marcadores de aclaración.
-- [x] Requisitos verificables y sin ambigüedades materiales. Faltan las tres decisiones identificadas para Clarify.
+- [x] Requisitos verificables y sin ambigüedades materiales.
 - [x] Criterios de éxito medibles.
 - [x] Criterios de éxito independientes de tecnología.
-- [x] Escenarios de aceptación definidos, con condiciones pendientes de ratificación identificadas.
+- [x] Escenarios de aceptación definidos y condiciones de ratificación registradas.
 - [x] Casos límite identificados.
 - [x] Alcance delimitado al HRA receptor y a una DEMO sintética.
 - [x] Dependencias y supuestos identificados.
@@ -37,6 +37,6 @@
 
 ## Notes
 
-- Resultado de Specify: 14/16. Las decisiones sobre autoridad y evaluación, datos y corrección, y relación con cita y cierre requieren Clarify antes de Plan.
+- Resultado de Specify: 14/16. Las decisiones sobre autoridad y evaluación, datos y corrección, y relación con cita y cierre requerían Clarify antes de Plan.
 - RF-037–045 y UT-09–11/E2E-07–09 están trazados. C01/C02 se aplican a la adaptación de actores y bandejas.
-- Este corte no acredita resultados de pruebas, implementación, aceptación institucional ni preparación para Plan.
+- Resultado vigente tras Clarify y verificado al cierre documental: 16/16. Las tres agrupaciones pendientes en Specify quedaron ratificadas y trazadas en la especificación. Esta lista acredita calidad documental. Los resultados funcionales y de aceptación de la DEMO se registran en [quickstart.md](../quickstart.md).
