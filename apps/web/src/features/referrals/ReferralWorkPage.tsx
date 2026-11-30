@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ReferralReviewPanel } from './ReferralReviewPanel';
+import { ReferralSimulationLabel } from './ReferralFeedback';
 import { Link, useParams } from 'react-router';
 import { httpClient } from '../../shared/api/httpClient';
 import {
@@ -16,7 +17,6 @@ import {
 import {
   referralRoot,
   referralStates,
-  simulationLabel,
   type Page,
   type WorkDetail,
   type WorkItem,
@@ -65,7 +65,7 @@ function ReferralWorklist() {
   return (
     <section className={panel}>
       <h1 className="text-2xl font-bold">Referencias recibidas</h1>
-      <p>{simulationLabel}</p>
+      <ReferralSimulationLabel />
       <Link to={workPath + '/recepcion'} className={link}>
         Registrar recepción
       </Link>
@@ -131,7 +131,7 @@ function ReferralDetail({ id }: { id: string }) {
       <h1 className="text-2xl font-bold break-all">
         {detail ? 'Referencia ' + detail.item.folio : 'Detalle de referencia'}
       </h1>
-      <p>{simulationLabel}</p>
+      <ReferralSimulationLabel />
       <Feedback {...feedback} />
       {detail && (
         <dl className={grid}>

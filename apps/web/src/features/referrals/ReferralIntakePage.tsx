@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { catalogsApi, createIdempotencyKey, type SpecialtyDto } from '../catalogs/catalogs.api';
 import { httpClient } from '../../shared/api/httpClient';
+import { ReferralSimulationLabel, ReferralValidationMessage } from './ReferralFeedback';
 import {
   button,
   field,
@@ -10,14 +11,12 @@ import {
   Label,
   panel,
   SchedulingAccess,
-  Select,
   useFeedback,
 } from '../medical-schedules/SchedulingControls';
 import {
   listReferralOrigins,
   receiptSources,
   referralRoot,
-  simulationLabel,
   type Page,
   type ReferralOrigin,
 } from './referrals.api';
@@ -37,6 +36,7 @@ function Intake() {
     nextCursor: null,
   });
   const [invalid, setInvalid] = useState<string[]>([]);
+  const [ready, setReady] = useState(false);
   const invalidSummary = useRef<HTMLParagraphElement>(null);
   const attempt = useRef<{ intent: string; key: string } | null>(null);
   const feedback = useFeedback();
@@ -45,6 +45,7 @@ function Intake() {
     void run(async () => {
       setOrigins(await listReferralOrigins());
       setSpecialties((await catalogsApi.listActiveSpecialties({ limit: 50 })).data);
+      setReady(true);
     });
   }, [run]);
   useEffect(() => {
@@ -91,7 +92,7 @@ function Intake() {
   return (
     <section className={panel}>
       <h1 className="text-2xl font-bold">Registrar recepción</h1>
-      <p>{simulationLabel}</p>
+      <ReferralSimulationLabel />
       <form onSubmit={(event) => void submit(event)} className={grid} noValidate>
         <Label title="Establecimiento remitente">
           <select name="originId" className={field} required {...errorAttrs('originId')}>
@@ -129,8 +130,17 @@ function Intake() {
             <option key={id} value={id} label={name} />
           ))}
         </datalist>
-        <Select name="sourceRef" title="Fuente administrativa de prueba" options={receiptSources} />
-        <button className={button} disabled={feedback.busy} type="submit">
+        <Label title="Fuente administrativa de prueba">
+          <select className={field} name="sourceRef" required {...errorAttrs('sourceRef')}>
+            <option value="">Selecciona una fuente</option>
+            {receiptSources.map(([code, name]) => (
+              <option key={code} value={code}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Label>
+        <button className={button} disabled={feedback.busy || !ready} type="submit">
           Registrar referencia
         </button>
       </form>
@@ -171,15 +181,11 @@ function Intake() {
         </button>
       )}
       {invalid.length > 0 && (
-        <p
+        <ReferralValidationMessage
           ref={invalidSummary}
-          tabIndex={-1}
           id="intake-error"
-          role="alert"
-          className="text-red-800"
-        >
-          Revise los campos obligatorios o inválidos.
-        </p>
+          text="Revise los campos obligatorios o inválidos."
+        />
       )}
       <Feedback {...feedback} />
       <Link

@@ -8,7 +8,8 @@ import {
   SchedulingAccess,
   useFeedback,
 } from '../medical-schedules/SchedulingControls';
-import { referralStates, simulationLabel, type Page } from './referrals.api';
+import { referralStates, type Page } from './referrals.api';
+import { ReferralSimulationLabel } from './ReferralFeedback';
 
 const ownPath = '/mis-referencias';
 const link = 'inline-flex min-h-11 items-center text-sky-900 underline break-all';
@@ -50,7 +51,7 @@ function OwnList() {
   return (
     <section className={panel}>
       <h1 className="text-2xl font-bold">Mis referencias</h1>
-      <p>{simulationLabel}</p>
+      <ReferralSimulationLabel />
       <Feedback {...feedback} />
       {rows?.items.length === 0 && <p role="status">No tienes referencias para consultar.</p>}
       {!!rows?.items.length && (
@@ -90,7 +91,7 @@ function OwnDetail({ id }: { id: string }) {
       <h1 className="text-2xl font-bold break-all">
         {item ? 'Referencia ' + item.folio : 'Mi referencia'}
       </h1>
-      <p>{simulationLabel}</p>
+      <ReferralSimulationLabel />
       <Feedback {...feedback} />
       {item && (
         <dl className="space-y-2">

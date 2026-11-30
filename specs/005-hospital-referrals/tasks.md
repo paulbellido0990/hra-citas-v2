@@ -94,11 +94,11 @@ description: "Tareas de implementación de SPEC-005 para referencias hospitalari
 
 ### Tests for User Story 6
 
-- [ ] T024 [US6] Escribir y ejecutar RED Playwright en `apps/web/tests/e2e/spec005-referral-accessibility.spec.ts` para rótulo inequívoco, teclado, foco, anuncios y contraste en escritorio y 360 CSS px, más reflujo puntual a 320 CSS px. Cubrir la exclusión de datos reales y que el recorrido opere sin proveedores oficiales. AC-020–022, FR-009/011, NFR-005/007, SC-006/007. Depende de T013, T018, T023.
+- [X] T024 [US6] Escribir y ejecutar RED Playwright en `apps/web/tests/e2e/spec005-referral-accessibility.spec.ts` para rótulo inequívoco, teclado, foco, anuncios y contraste en escritorio y 360 CSS px, más reflujo puntual a 320 CSS px. Cubrir la exclusión de datos reales y que el recorrido opere sin proveedores oficiales. AC-020–022, FR-009/011, NFR-005/007, SC-006/007. Depende de T013, T018, T023.
 
 ### Implementation for User Story 6
 
-- [ ] T025 [US6] Implementar rótulos y mensajes accesibles reutilizables en `apps/web/src/features/referrals/ReferralFeedback.tsx`, `apps/web/src/features/referrals/ReferralIntakePage.tsx`, `apps/web/src/features/referrals/ReferralWorkPage.tsx` y `apps/web/src/features/referrals/OwnReferralsPage.tsx`. Llevar T024 a GREEN. Verificar el rótulo de una exportación solo cuando exista una capacidad aplicable autorizada. RF-045, recorrido F. Depende de T024.
+- [X] T025 [US6] Implementar rótulos y mensajes accesibles reutilizables en `apps/web/src/features/referrals/ReferralFeedback.tsx`, `apps/web/src/features/referrals/ReferralIntakePage.tsx`, `apps/web/src/features/referrals/ReferralWorkPage.tsx` y `apps/web/src/features/referrals/OwnReferralsPage.tsx`. Llevar T024 a GREEN. Verificar el rótulo de una exportación solo cuando exista una capacidad aplicable autorizada. RF-045, recorrido F. Depende de T024.
 
 ## Phase 7: User Story 4 - Programar expresamente una cita asociada (Priority: P2)
 
