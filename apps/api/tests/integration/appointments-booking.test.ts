@@ -111,6 +111,45 @@ it('confirms a synthetic patient, removes the slot from the offer and isolates t
     const subject = await f.db.prisma.accountHospitalLink.findUniqueOrThrow({
       where: { accountId: other.account.id },
     });
+    for (const adverse of [
+      { decision: 'INELIGIBLE', validUntil: null },
+      { decision: 'ELIGIBLE', validUntil: clock.now() },
+    ] as const) {
+      const condition = await f.db.prisma.demoEligibility.create({
+        data: {
+          id: randomUUID(),
+          patientId: subject.hospitalRecordId,
+          modality: 'PARTICULAR',
+          validFrom: new Date('2026-11-30T12:00:00Z'),
+          fixtureRef: 'PARTICULAR_NEGATIVE',
+          ...adverse,
+        },
+      });
+      const refusal = await other
+        .send(
+          'post',
+          '/appointments',
+          {
+            ...input,
+            targetSlotId: rollbackSlot,
+            modality: 'PARTICULAR',
+            acceptsDemoTerms: true,
+          },
+          randomUUID(),
+        )
+        .expect(403);
+      expect(refusal.body.code).toBe('DEMO_ELIGIBILITY_REQUIRED');
+      expectAppointmentResponse(
+        'confirmOwnAppointment',
+        refusal,
+        403,
+        refusal.headers['x-correlation-id']!,
+      );
+      expect(
+        await f.db.prisma.appointmentOccupancy.findUnique({ where: { slotId: rollbackSlot } }),
+      ).toBeNull();
+      await f.db.prisma.demoEligibility.delete({ where: { id: condition.id } });
+    }
     await f.db.prisma.demoEligibility.create({
       data: {
         id: randomUUID(),
