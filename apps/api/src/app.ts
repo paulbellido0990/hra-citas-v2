@@ -21,6 +21,7 @@ import { createAdminMfaRouter } from './modules/access-control/admin-mfa.routes.
 import { createMfaRouter } from './modules/auth/mfa.routes.js';
 import { MfaService } from './modules/auth/mfa.service.js';
 import { appointmentsRouter } from './modules/appointments/appointments.routes.js';
+import { referralsRouter } from './modules/referrals/referrals.routes.js';
 import { schedulingRouter } from './modules/medical-schedules/scheduling.routes.js';
 import { AuditQueryService } from './modules/audit/audit-query.service.js';
 import { createAuditRouter } from './modules/audit/audit.routes.js';
@@ -215,13 +216,17 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createAuditRouter(auditQuery, authzDeps));
   apiRouter.use(createCsrfRouter(csrf));
   // Protección CSRF centralizada para toda ruta mutadora bajo /api/v1 (métodos seguros exentos).
-  apiRouter.use(['/appointments', '/admin/appointments'], (_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    next();
-  });
+  apiRouter.use(
+    ['/appointments', '/admin/appointments', '/referrals', '/admin/referrals'],
+    (_req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      next();
+    },
+  );
   apiRouter.use(csrf.csrfProtectionMiddleware);
   apiRouter.use(schedulingRouter(authzDeps, options.clock));
   apiRouter.use(appointmentsRouter(authzDeps, options.clock));
+  apiRouter.use(referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock));
 
   apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
 

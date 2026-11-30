@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
+import {
+  seedSyntheticData,
+  seedSyntheticReferralOrigins,
+} from '../../prisma/seeds/synthetic.seed.js';
+import { createApp } from '../../src/app.js';
+import { parseEnv } from '../../src/config/env.js';
+import { createLogger } from '../../src/shared/observability/logger.js';
 import { createAppointmentsTestDatabase, queryOne } from './appointments-fixture.js';
+import { schedulingActor, schedulingOrigin } from './scheduling-http-fixture.js';
 
 export const historicalReferralMigrations = [
   '0001_init_auth_roles',
@@ -81,6 +89,56 @@ export async function createReferralsTestDatabase() {
     };
   } catch (error) {
     await fixture.dispose();
+    throw error;
+  }
+}
+
+export async function createReferralHttpFixture() {
+  const database = await createReferralsTestDatabase();
+  try {
+    database.deploy();
+    const prisma = database.db.prisma;
+    const now = new Date();
+    await seedSyntheticData(prisma);
+    await seedSyntheticReferralOrigins(prisma);
+    const app = createApp({
+      db: database.db,
+      clock: () => new Date(now),
+      logger: createLogger({ level: 'silent' }),
+      env: parseEnv({
+        ...process.env,
+        DATABASE_URL: database.url,
+        NODE_ENV: 'test',
+        COOKIE_SECURE: 'false',
+        WEB_BASE_URL: schedulingOrigin,
+      }),
+    });
+    const origins = await prisma.referralOrigin.findMany({ orderBy: { code: 'asc' } });
+    const patient = await prisma.hospitalRecord.findFirstOrThrow();
+    const specialty = await prisma.specialty.findFirstOrThrow();
+    return {
+      ...database,
+      app,
+      origins,
+      async employee(actions: readonly string[]) {
+        const employee = await schedulingActor(app, 'ADMISION_HRA');
+        await database.grantReferralScope(employee.account.id, actions);
+        return employee;
+      },
+      intake(folio: string, originId = origins[0]!.id) {
+        return {
+          originId,
+          folio,
+          patientId: patient.id,
+          requestedSpecialtyId: specialty.id,
+          issueDate: now.toISOString().slice(0, 10),
+          sourceRef: 'SYN-SOURCE-001',
+          sourceReceivedAt: now.toISOString(),
+        };
+      },
+    };
+  } catch (error) {
+    await database.dispose();
     throw error;
   }
 }

@@ -1,0 +1,124 @@
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import { HttpError } from '../../shared/http/errors.js';
+import { IDEMPOTENCY_KEY_HEADER } from '../../shared/http/idempotency.middleware.js';
+import { resolveCorrelationId } from '../../shared/observability/correlation.js';
+import type { AbuseProtectionStore } from '../../shared/security/abuse-protection.js';
+import {
+  requireSession,
+  type AuthenticatedRequest,
+  type AuthzMiddlewareDependencies,
+} from '../access-control/authz.middleware.js';
+import { rethrowWithAccessAudit, type AccessActor } from '../access-control/transactional-authz.js';
+import { enforceReferralBudget } from './referral-authorization.js';
+import {
+  getReferralWork,
+  intakeInput,
+  listReferralOrigins,
+  listReferralWork,
+  pageInput,
+  readReferralWork,
+  receiveReferral,
+  referralState,
+  referralUuid,
+} from './referral-intake.service.js';
+import { referralPermission as p } from './referral-permissions.js';
+import { runReferralTransaction } from './referral-transaction.js';
+
+function actorFrom(req: Request): AccessActor {
+  return { session: (req as AuthenticatedRequest).authSession!, ipAddress: req.ip };
+}
+
+export function referralsRouter(
+  deps: AuthzMiddlewareDependencies,
+  abuse: AbuseProtectionStore,
+  key: string,
+  testClock?: () => Date,
+) {
+  const router = Router();
+  const clock = testClock ?? (() => new Date());
+  const protect = requireSession(deps, { touchActivity: false });
+  const root = '/admin/referrals';
+  const { prisma, auditRepository } = deps;
+
+  router.get(root + '/origins', protect, async (req, res) => {
+    const actor = actorFrom(req);
+    const page = z.strictObject(pageInput).parse(req.query);
+    const result = await readReferralWork(
+      prisma,
+      actor,
+      clock,
+      (tx, establishmentId) => {
+        const binding = ['origins', actor.session.accountId, establishmentId];
+        return listReferralOrigins(tx, binding, key, page.limit, page.cursor);
+      },
+      p.receive,
+    );
+    res.json(result);
+  });
+
+  router.get(root, protect, async (req, res) => {
+    const actor = actorFrom(req);
+    const query = z
+      .strictObject({
+        ...pageInput,
+        originId: referralUuid.optional(),
+        state: referralState.optional(),
+      })
+      .parse(req.query);
+    const result = await readReferralWork(prisma, actor, clock, (tx, establishmentId) =>
+      listReferralWork(tx, establishmentId, actor.session.accountId, key, query),
+    );
+    res.json(result);
+  });
+
+  router.get(root + '/:referralId', protect, async (req, res) => {
+    const actor = actorFrom(req);
+    const id = referralUuid.parse(req.params.referralId);
+    const result = await readReferralWork(prisma, actor, clock, (tx, establishmentId) =>
+      getReferralWork(tx, establishmentId, id),
+    );
+    res.json(result);
+  });
+
+  router.post(root, protect, async (req, res) => {
+    const actor = actorFrom(req);
+    const correlationId = resolveCorrelationId();
+    const input = intakeInput.safeParse(req.body);
+    if (!input.success) {
+      return rethrowWithAccessAudit(
+        auditRepository,
+        actor,
+        'referral',
+        new HttpError(400, 'VALIDATION_ERROR', 'La solicitud contiene datos inválidos.'),
+        'REFERRAL_RECEIVED',
+      );
+    }
+    const operation = 'receiveSyntheticReferral';
+    await enforceReferralBudget(abuse, actor, operation, correlationId);
+    const result = await runReferralTransaction({
+      prisma,
+      audit: auditRepository,
+      actor,
+      correlationId,
+      permission: p.receive,
+      operation,
+      action: 'REFERRAL_RECEIVED',
+      clock: testClock,
+      suppliedKey: req.get(IDEMPOTENCY_KEY_HEADER),
+      intent: input.data,
+      mutate: ({ tx, establishmentId, now }) =>
+        receiveReferral(
+          tx,
+          establishmentId,
+          now,
+          actor.session.accountId,
+          correlationId,
+          input.data,
+        ),
+    });
+    if (result.replayed) res.set('Idempotency-Replayed', 'true');
+    res.status(result.status).json(result.body);
+  });
+  return router;
+}
