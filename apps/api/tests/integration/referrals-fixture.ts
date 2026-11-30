@@ -114,22 +114,37 @@ export async function createReferralHttpFixture() {
       }),
     });
     const origins = await prisma.referralOrigin.findMany({ orderBy: { code: 'asc' } });
-    const patient = await prisma.hospitalRecord.findFirstOrThrow();
+    const patients = await prisma.hospitalRecord.findMany({ orderBy: { id: 'asc' } });
     const specialty = await prisma.specialty.findFirstOrThrow();
     return {
       ...database,
       app,
       origins,
+      async holder(linkedByAccountId: string, index?: number) {
+        const user = await schedulingActor(app, 'PACIENTE');
+        const record = index === undefined ? undefined : patients[index];
+        if (record) {
+          await prisma.accountHospitalLink.create({
+            data: {
+              accountId: user.account.id,
+              hospitalRecordId: record.id,
+              linkedByAccountId,
+              reason: 'Vínculo sintético para referencia',
+            },
+          });
+        }
+        return user;
+      },
       async employee(actions: readonly string[]) {
         const employee = await schedulingActor(app, 'ADMISION_HRA');
         await database.grantReferralScope(employee.account.id, actions);
         return employee;
       },
-      intake(folio: string, originId = origins[0]!.id) {
+      intake(folio: string, originId = origins[0]!.id, patientIndex = 0) {
         return {
           originId,
           folio,
-          patientId: patient.id,
+          patientId: patients[patientIndex]!.id,
           requestedSpecialtyId: specialty.id,
           issueDate: now.toISOString().slice(0, 10),
           sourceRef: 'SYN-SOURCE-001',

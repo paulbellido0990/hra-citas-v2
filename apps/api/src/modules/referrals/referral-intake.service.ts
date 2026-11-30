@@ -159,24 +159,25 @@ export function makeReferralCursor(anchor: string | number, binding: CursorBindi
   return payload + '.' + signature;
 }
 
-const invalidCursor = () =>
-  new HttpError(400, 'INVALID_CURSOR', 'El cursor no corresponde a la consulta.');
+export const invalidReferralCursor = () =>
+  new HttpError(400, 'VALIDATION_ERROR', 'El cursor no corresponde a la consulta.');
 
 export function parseReferralCursor(cursor: string, binding: CursorBinding, key: string) {
   const [payload] = cursor.split('.');
-  if (!payload || !/^[0-9a-zA-Z_-]+\.[0-9a-zA-Z_-]{43}$/.test(cursor)) throw invalidCursor();
+  if (!payload || !/^[0-9a-zA-Z_-]+\.[0-9a-zA-Z_-]{43}$/.test(cursor))
+    throw invalidReferralCursor();
   let anchor: unknown;
   try {
     anchor = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   } catch {
-    throw invalidCursor();
+    throw invalidReferralCursor();
   }
   const valid = cursorAnchor.safeParse(anchor);
-  if (!valid.success) throw invalidCursor();
+  if (!valid.success) throw invalidReferralCursor();
   const actual = Buffer.from(cursor);
   const expected = Buffer.from(makeReferralCursor(valid.data, binding, key));
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
-    throw invalidCursor();
+    throw invalidReferralCursor();
   return valid.data;
 }
 
@@ -237,11 +238,11 @@ export async function listReferralOrigins(
   cursor?: string,
 ) {
   const anchor = cursor ? parseReferralCursor(cursor, binding, key) : undefined;
-  if (anchor !== undefined && typeof anchor !== 'string') throw invalidCursor();
+  if (anchor !== undefined && typeof anchor !== 'string') throw invalidReferralCursor();
   const previous = anchor
     ? await tx.referralOrigin.findUnique({ where: { id: anchor } })
     : undefined;
-  if (anchor && !previous) throw invalidCursor();
+  if (anchor && !previous) throw invalidReferralCursor();
   const rows = await tx.referralOrigin.findMany({
     where: previous ? { code: { gt: previous.code } } : undefined,
     orderBy: { code: 'asc' },
@@ -268,12 +269,12 @@ export async function listReferralWork(
   const binding = ['work', actorId, establishmentId, state ?? null, originId ?? null];
   const where = { establishmentId, state, originId };
   const anchor = cursor ? parseReferralCursor(cursor, binding, key) : undefined;
-  if (anchor !== undefined && typeof anchor !== 'string') throw invalidCursor();
+  if (anchor !== undefined && typeof anchor !== 'string') throw invalidReferralCursor();
   if (
     anchor &&
     !(await tx.referral.findFirst({ where: { ...where, id: anchor }, select: { id: true } }))
   ) {
-    throw invalidCursor();
+    throw invalidReferralCursor();
   }
   const rows = await tx.referral.findMany({
     where,

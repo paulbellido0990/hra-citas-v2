@@ -25,6 +25,7 @@ import {
 } from './referral-intake.service.js';
 import { referralPermission as p } from './referral-permissions.js';
 import { runReferralTransaction } from './referral-transaction.js';
+import { readOwnReferral, listOwnReferrals, getOwnReferral } from './referral-own.service.js';
 import {
   authorizeReviewer,
   correctionInput,
@@ -50,6 +51,26 @@ export function referralsRouter(
   const protect = requireSession(deps, { touchActivity: false });
   const root = '/admin/referrals';
   const { prisma, auditRepository } = deps;
+
+  router.get('/referrals', protect, async (req, res) => {
+    const actor = actorFrom(req);
+    const page = z.strictObject(pageInput).parse(req.query);
+    res.json(
+      await readOwnReferral(prisma, actor, clock, (tx, patientId, establishmentId) =>
+        listOwnReferrals(tx, patientId, establishmentId, actor.session.accountId, key, page),
+      ),
+    );
+  });
+
+  router.get('/referrals/:referralId', protect, async (req, res) => {
+    const actor = actorFrom(req);
+    const id = referralUuid.parse(req.params.referralId);
+    res.json(
+      await readOwnReferral(prisma, actor, clock, (tx, patientId, establishmentId) =>
+        getOwnReferral(tx, patientId, establishmentId, id),
+      ),
+    );
+  });
 
   router.get(root + '/origins', protect, async (req, res) => {
     const actor = actorFrom(req);

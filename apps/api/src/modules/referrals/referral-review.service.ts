@@ -6,6 +6,7 @@ import { forbiddenAccess } from '../access-control/rbac-policy.js';
 import {
   checkReferralSource,
   dateAndSource,
+  invalidReferralCursor,
   makeReferralCursor,
   parseReferralCursor,
   projectReferralRevision,
@@ -205,7 +206,7 @@ export async function loadReferralHistory(
   const binding = ['history', actorId, establishmentId, id];
   const anchor = options.cursor ? parseReferralCursor(options.cursor, binding, key) : undefined;
   if (anchor !== undefined && typeof anchor !== 'number') {
-    throw new HttpError(400, 'INVALID_CURSOR', 'El cursor no corresponde a la consulta.');
+    throw invalidReferralCursor();
   }
   const rows = await tx.referralEvent.findMany({
     where: { referralId: id, sequence: anchor === undefined ? undefined : { lt: anchor } },

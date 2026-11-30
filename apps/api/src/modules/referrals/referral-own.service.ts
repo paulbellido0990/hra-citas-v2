@@ -1,0 +1,102 @@
+import type { Prisma, PrismaClient, Referral } from '../../generated/prisma/client.js';
+import { HttpError } from '../../shared/http/errors.js';
+import { forbiddenAccess } from '../access-control/rbac-policy.js';
+import { authorizeInTransaction, type AccessActor } from '../access-control/transactional-authz.js';
+import { linkedPatient } from '../appointments/booking.service.js';
+import {
+  invalidReferralCursor,
+  makeReferralCursor,
+  parseReferralCursor,
+  referralLabel,
+} from './referral-intake.service.js';
+import { referralPermission } from './referral-permissions.js';
+
+type Tx = Prisma.TransactionClient;
+
+export async function readOwnReferral<T>(
+  prisma: PrismaClient,
+  actor: AccessActor,
+  clock: () => Date,
+  read: (tx: Tx, patientId: string, establishmentId: string) => Promise<T>,
+) {
+  return prisma.$transaction(async (tx) => {
+    await authorizeInTransaction(tx, actor, referralPermission.readOwn, clock);
+    const role = await tx.accountRole.findFirst({
+      where: { accountId: actor.session.accountId, role: { code: 'PACIENTE' } },
+      select: { roleId: true },
+    });
+    if (!role) throw forbiddenAccess();
+    const patientId = await linkedPatient(tx, actor.session.accountId);
+    const hra = await tx.hraEstablishment.findUnique({
+      where: { singletonKey: 1 },
+      select: { id: true },
+    });
+    if (!hra) throw new HttpError(503, 'SERVICE_UNAVAILABLE', 'El servicio no está disponible.');
+    return read(tx, patientId, hra.id);
+  });
+}
+
+const ownFields = { id: true, folio: true, state: true, version: true } as const;
+
+function projectOwn(row: Pick<Referral, keyof typeof ownFields>) {
+  return {
+    referralId: row.id,
+    folio: row.folio,
+    state: row.state,
+    referenceVersion: row.version,
+    programming: 'NOT_SCHEDULED',
+    appointmentId: null,
+    ticketId: null,
+    simulationLabel: referralLabel,
+  };
+}
+
+export async function listOwnReferrals(
+  tx: Tx,
+  patientId: string,
+  establishmentId: string,
+  actorId: string,
+  key: string,
+  page: { limit: number; cursor?: string },
+) {
+  const scope = { patientId, establishmentId };
+  const binding = ['own', actorId, patientId, establishmentId];
+  const previous = page.cursor ? parseReferralCursor(page.cursor, binding, key) : undefined;
+  if (
+    typeof previous === 'number' ||
+    (previous &&
+      !(await tx.referral.findFirst({ where: { ...scope, id: previous }, select: { id: true } })))
+  ) {
+    throw invalidReferralCursor();
+  }
+  const rows = await tx.referral.findMany({
+    where: scope,
+    select: ownFields,
+    orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+    cursor: previous ? { id: previous } : undefined,
+    skip: previous ? 1 : 0,
+    take: page.limit + 1,
+  });
+  const items = rows.slice(0, page.limit).map(projectOwn);
+  return {
+    items,
+    nextCursor:
+      rows.length > page.limit
+        ? makeReferralCursor(items[page.limit - 1]!.referralId, binding, key)
+        : null,
+  };
+}
+
+export async function getOwnReferral(
+  tx: Tx,
+  patientId: string,
+  establishmentId: string,
+  id: string,
+) {
+  const row = await tx.referral.findFirst({
+    where: { id, patientId, establishmentId },
+    select: ownFields,
+  });
+  if (!row) throw new HttpError(404, 'NOT_FOUND', 'Referencia no encontrada.');
+  return projectOwn(row);
+}
