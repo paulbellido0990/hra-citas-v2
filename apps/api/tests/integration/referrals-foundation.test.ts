@@ -74,7 +74,10 @@ beforeAll(async () => {
   await upgrade.deployHistoricalPrefix();
   await seedSyntheticData(upgrade.db.prisma);
   originalPatients = (
-    await upgrade.db.prisma.hospitalRecord.findMany({ orderBy: { id: 'asc' } })
+    await upgrade.db.prisma.hospitalRecord.findMany({
+      orderBy: { id: 'asc' },
+      select: { id: true },
+    })
   ).map(({ id }) => id);
   upgrade.deploy();
   await seedSyntheticData(clean.db.prisma);

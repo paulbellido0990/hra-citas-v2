@@ -112,6 +112,29 @@ enum AuditAction {
   APPOINTMENT_GRANT_REVOKED
   APPOINTMENT_IMPACT_OPENED
   APPOINTMENT_IMPACT_RESOLVED
+  HOSPITAL_RECORD_CREATED
+  HOSPITAL_RECORD_LOOKUP
+  HOSPITAL_RECORD_CORRECTED
+  SIS_COVERAGE_UPDATED
+  NOTIFICATION_CONSENT_UPDATED
+}
+
+enum HospitalRecordDataSource {
+  MANUAL_HRA
+  DEMO_SEED
+  LEGACY_PRE_SPEC006
+}
+
+enum HospitalRecordCorrectionReason {
+  NAME_TYPO_CORRECTION
+  SIS_COVERAGE_VERIFICATION_UPDATE
+  ADMINISTRATIVE_DATA_CORRECTION
+}
+
+enum SisCoverageDisplayStatus {
+  SIS_SIMULATED_ELIGIBLE
+  SIS_UNVERIFIED
+  SIS_SIMULATED_INELIGIBLE
 }
 
 enum EstablishmentOperationalStatus {
@@ -154,25 +177,39 @@ model DigitalAccount {
   mfaFactor           MfaFactor?
   sessions            Session[]
   oneTimeTokens       OneTimeToken[]
-  auditLogs           SecurityAuditLog[]
-  idempotencyRecords  IdempotencyRecord[]
+  auditLogs                 SecurityAuditLog[]
+  idempotencyRecords        IdempotencyRecord[]
+  createdHospitalRecords    HospitalRecord[]                  @relation("HospitalRecordCreator")
+  hospitalRecordScopes      HospitalRecordScope[]
+  hospitalRecordCorrections HospitalRecordCorrection[]
+  notificationConsent       PatientNotificationConsent?
+  notificationConsentEvents PatientNotificationConsentEvent[]
 
   @@map("digital_accounts")
 }
 
 model HospitalRecord {
-  referrals        Referral[]
-  assistanceGrants AssistanceGrant[]
-  appointments     Appointment[]
-  id               String            @id @default(uuid()) @db.Uuid
-  syntheticDni     String            @unique @map("synthetic_dni") @db.VarChar(16)
-  hraHistoryCode   String            @unique @map("hra_history_code") @db.VarChar(32)
-  fullName         String            @map("full_name") @db.VarChar(160)
-  isSynthetic      Boolean           @default(true) @map("is_synthetic")
-  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  referrals            Referral[]
+  assistanceGrants     AssistanceGrant[]
+  appointments         Appointment[]
+  id                   String                    @id @default(uuid()) @db.Uuid
+  syntheticDni         String                    @unique @map("synthetic_dni") @db.VarChar(16)
+  hraHistoryCode       String                    @unique @map("hra_history_code") @db.VarChar(32)
+  fullName             String                    @map("full_name") @db.VarChar(160)
+  isSynthetic          Boolean                   @default(true) @map("is_synthetic")
+  createdAt            DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  dataSource           HospitalRecordDataSource  @default(LEGACY_PRE_SPEC006) @map("data_source")
+  dataRecordedAt       DateTime                  @default(now()) @map("data_recorded_at") @db.Timestamptz(6)
+  createdByAccountId   String?                   @map("created_by_account_id") @db.Uuid
+  lastCorrectionSource HospitalRecordDataSource? @map("last_correction_source")
+  lastCorrectedAt      DateTime?                 @map("last_corrected_at") @db.Timestamptz(6)
+  updatedAt            DateTime                  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  version              Int                       @default(1)
 
-  demoEligibility DemoEligibility[]
-  accountLink     AccountHospitalLink?
+  createdByAccount DigitalAccount?            @relation("HospitalRecordCreator", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+  demoEligibility  DemoEligibility[]
+  accountLink      AccountHospitalLink?
+  corrections      HospitalRecordCorrection[]
 
   @@map("hospital_records")
 }
@@ -371,8 +408,9 @@ model HraEstablishment {
   createdAt          DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  specialties       Specialty[]
-  consultationRooms ConsultationRoom[]
+  specialties          Specialty[]
+  consultationRooms    ConsultationRoom[]
+  hospitalRecordScopes HospitalRecordScope[]
 
   @@map("hra_establishment")
 }
@@ -1104,4 +1142,71 @@ model AppointmentTicket {
   assignment        AppointmentAssignment @relation(fields: [assignmentId], references: [id], onUpdate: NoAction)
 
   @@map("appointment_tickets")
+}
+
+model HospitalRecordScope {
+  accountId       String    @map("account_id") @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  action          String    @db.VarChar(32)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  account       DigitalAccount   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  establishment HraEstablishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+
+  @@id([accountId, establishmentId, action])
+  @@map("hospital_record_scopes")
+}
+
+model HospitalRecordCorrection {
+  id               String                         @id @db.Uuid
+  hospitalRecordId String                         @map("hospital_record_id") @db.Uuid
+  sequence         Int
+  actorAccountId   String                         @map("actor_account_id") @db.Uuid
+  reasonCode       HospitalRecordCorrectionReason @map("reason_code")
+  changedFields    String[]                       @map("changed_fields")
+  previousFullName String?                        @map("previous_full_name") @db.VarChar(160)
+  newFullName      String?                        @map("new_full_name") @db.VarChar(160)
+  sisStatusBefore  SisCoverageDisplayStatus?      @map("sis_status_before")
+  sisStatusAfter   SisCoverageDisplayStatus?      @map("sis_status_after")
+  dataSource       HospitalRecordDataSource       @map("data_source")
+  occurredAt       DateTime                       @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  correlationId    String                         @map("correlation_id") @db.Uuid
+
+  hospitalRecord HospitalRecord @relation(fields: [hospitalRecordId], references: [id], onDelete: Restrict)
+  actorAccount   DigitalAccount @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@unique([hospitalRecordId, sequence])
+  @@index([hospitalRecordId, sequence(sort: Desc)], map: "idx_hospital_record_corrections_record_seq")
+  @@map("hospital_record_corrections")
+}
+
+model PatientNotificationConsent {
+  accountId      String    @id @map("account_id") @db.Uuid
+  granted        Boolean   @default(false)
+  consentVersion String    @map("consent_version") @db.VarChar(32)
+  version        Int       @default(1)
+  grantedAt      DateTime? @map("granted_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  account DigitalAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@map("patient_notification_consents")
+}
+
+model PatientNotificationConsentEvent {
+  id             String   @id @db.Uuid
+  accountId      String   @map("account_id") @db.Uuid
+  sequence       Int
+  granted        Boolean
+  consentVersion String   @map("consent_version") @db.VarChar(32)
+  channel        String   @default("VERIFIED_ACCOUNT_EMAIL") @db.VarChar(32)
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  correlationId  String   @map("correlation_id") @db.Uuid
+
+  account DigitalAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@unique([accountId, sequence])
+  @@index([accountId, sequence(sort: Desc)], map: "idx_patient_notification_consent_events_account_seq")
+  @@map("patient_notification_consent_events")
 }

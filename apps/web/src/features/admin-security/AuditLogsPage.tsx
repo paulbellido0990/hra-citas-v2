@@ -58,6 +58,11 @@ const actions = [
   'CONSULTATION_ROOM_UPDATED',
   'CONSULTATION_ROOM_DEACTIVATED',
   'CONSULTATION_ROOM_REACTIVATED',
+  'HOSPITAL_RECORD_CREATED',
+  'HOSPITAL_RECORD_LOOKUP',
+  'HOSPITAL_RECORD_CORRECTED',
+  'SIS_COVERAGE_UPDATED',
+  'NOTIFICATION_CONSENT_UPDATED',
 ] as const;
 const outcomes = { SUCCESS: 'Éxito', DENIED: 'Denegado', FAILED: 'Fallido', BLOCKED: 'Bloqueado' };
 const uuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';

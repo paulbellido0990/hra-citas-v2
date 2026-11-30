@@ -84,7 +84,7 @@ export async function createPatientPortalTestDatabase() {
           `;
         }
       },
-      async verifyHistoricalChecksums(count = HISTORICAL_SPEC001_005_MIGRATIONS.length) {
+      async verifyHistoricalChecksums(count: number = HISTORICAL_SPEC001_005_MIGRATIONS.length) {
         const expected = HISTORICAL_SPEC001_005_MIGRATIONS.slice(0, count);
         const applied = await client.query<{ migration_name: string; checksum: string }>(
           `SELECT migration_name, checksum FROM _prisma_migrations

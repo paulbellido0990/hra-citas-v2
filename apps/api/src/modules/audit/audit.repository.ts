@@ -29,6 +29,7 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
       'scheduling',
       'appointments',
       'referrals',
+      'patient_portal',
     ])
     .optional(),
   attempt: z.number().int().min(1).max(1000).optional(),
@@ -66,6 +67,11 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   policyBeforeId: z.uuid().optional(),
   policyAfterId: z.uuid().optional(),
   idempotencyReplayed: z.boolean().optional(),
+  lookupKind: z.enum(['SYNTHETIC_DNI', 'HRA_HISTORY_CODE', 'RECORD_ID', 'CORRECTIONS']).optional(),
+  consentGranted: z.boolean().optional(),
+  sisStatusAfter: z
+    .enum(['SIS_SIMULATED_ELIGIBLE', 'SIS_UNVERIFIED', 'SIS_SIMULATED_INELIGIBLE'])
+    .optional(),
 });
 
 const schedulingOnlyMetadata = new Set([
