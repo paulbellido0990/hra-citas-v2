@@ -69,10 +69,10 @@ test('SPEC-005 schedules and reads a referred ticket through the holder and priv
     await page.getByRole('button', { name: 'Confirmar cita referida' }).press('Enter');
     await expect(page.getByRole('alert')).toBeVisible();
     await page.getByRole('button', { name: 'Confirmar cita referida' }).press('Enter');
+    await expect(page.getByText('Cita referida confirmada.', { exact: true })).toBeVisible();
     expect(retryKeys).toHaveLength(2);
     expect(retryKeys[0]).toBeTruthy();
     expect(retryKeys[1]).toBe(retryKeys[0]);
-    await expect(page.getByText('Cita referida confirmada.', { exact: true })).toBeVisible();
     await checkReferralViewports(page);
     await signInReferralBrowser(page, f.patient.cookie);
     await page.goto('/mis-referencias');
