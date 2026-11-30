@@ -231,20 +231,39 @@ En móvil revisó Mis citas, cancelación y reprogramación, tickets históricos
 y vigentes, disponibilidad y el panel de Admisión. La resolución objetivo
 fue 320 × 720 px. El revisor no observó superposiciones ni desbordamiento
 horizontal visible. Algunas capturas carecen de las dimensiones del
-navegador. El revisor identificó Google Chrome. Quedan sin registro su
-versión, la versión del Narrador, tamaño de escritorio ni una comprobación manual de contraste,
-orden y retorno del foco y anuncios de todos los estados de AC-025 por
-recorrido y tamaño.
+navegador.
+
+### Evidencia humana complementaria
+
+| Dato | Resultado informado por el revisor |
+| --- | --- |
+| Navegador | Google Chrome oficial 158.0.8127.37, Stable, 64 bits. |
+| Sistema y lector | Windows 11 Home Single Language 25H2, compilación 26200.9974. Narrador con FileVersion y ProductVersion 10.0.26100.9949. |
+| Escritorio | 1365 × 911 CSS px, DPR 1. |
+| Emulación móvil | 320 × 720 CSS px, DPR 2. |
+| Reflujo observado | En las páginas medidas, `clientWidth` y `scrollWidth` coincidieron y `horizontalOverflow` fue `false`. |
+| Disponibilidad | Búsqueda vacía el 03/12/2026 y ocho cupos el 02/12/2026. |
+| Teclado y lector | Navegación por teclado, foco visible, lectura de etiquetas, anuncio de carga y anuncio automático de búsqueda vacía. El revisor confirmó el funcionamiento general del Narrador y el foco. |
+| Contraste manual | «Consultar disponibilidad», 9,46:1 en Chrome DevTools. Texto `#FFFFFF` de 16 px y fondo `oklch(0.391 0.09 240.876)`. Control de 208,94 × 44 CSS px, nombre accesible «Consultar disponibilidad», rol `button` y enfocable por teclado según DevTools. |
 
 **OBS-001.** Alineación visual mejorable de la casilla de confirmación de
 cancelación en pantallas móviles estrechas. La revisión la clasifica como
 menor y no bloqueante. El código de interfaz queda fuera de esta observación.
 
-La evidencia humana complementa los resultados de Chromium, axe-core y
-contraste automatizado de este quickstart. T028 y SC-007 permanecen
-pendientes de los datos y comprobaciones manuales faltantes. T031 conserva
-su dependencia de T028. Los resultados comunicados aplican al escenario
-observado y no constituyen certificación integral WCAG 2.2 AA.
+La evidencia de T027 aporta por separado teclado y reflujo automatizados,
+axe-core y las mediciones automatizadas de contraste descritas arriba.
+La evidencia acumulada de etiquetas, teclado, foco visible, lectura de
+ticket, contraste y reflujo respalda AC-024 y AC-026 en los recorridos
+revisados. La confirmación general del lector y del foco en la sesión
+humana no establece si se anunciaron conflicto, validación, confirmación y
+cambio de estado, ni si quedó un punto de foco útil en esas acciones.
+Esa comprobación específica de AC-025 sigue pendiente. Basta registrar
+si el Narrador anunció cada estado y dónde quedó el foco en escritorio y
+a 320 CSS px. Una transcripción literal y un inventario exhaustivo del
+retorno del foco no son requisitos de aceptación.
+
+T028 y SC-007 permanecen pendientes por AC-025. T031 depende de T028.
+Los resultados se limitan a los recorridos observados.
 
 COM-062 identifica esta intervención local de SPEC-004. En el Anexo A de
 D3 y D4, COM-062 identifica una intervención de referencias. Se preserva
@@ -314,7 +333,7 @@ El artefacto Windows amd64 de k6 utilizado tiene SHA-256
 | SC-004 | Integración de reprogramación y cancelación, destino único, versión, rollback, motivo y tickets históricos. |
 | SC-005 | Carreras de afectación y barrido histórico, H01–H07 y una sola transición al competir atención y no asistencia. |
 | SC-006 | Autorización por objeto y permiso antes de replay, MFA, CSRF, rollback con auditoría independiente y consumo único de conformidad. |
-| SC-007 | Pendiente. COM-062 aportó revisión humana favorable con OBS-001 y las limitaciones indicadas arriba. |
+| SC-007 | Pendiente de la comprobación del Narrador y foco útil en los cuatro estados de AC-025 indicados en COM-062. Se conserva OBS-001. |
 | SC-008 | PostgreSQL TEST efímero, fixtures sintéticos y recorridos sin proveedores externos obligatorios. |
 
 El contraste mantiene 18 FR, 26 AC, 8 SC, 31 tareas sin ciclos de
@@ -329,7 +348,16 @@ P05 y H08 se respaldan con las dos campañas diferenciadas de k6.
 El corte conserva 29/31 tareas. T028 y T031 siguen abiertas con SC-007.
 Los escenarios A–E tienen evidencia automatizada según las suites
 descritas. El escenario F combina evidencia automatizada y humana con los
-límites registrados en COM-062. Sigue presente el riesgo transitivo de
-Effect en la cadena `prisma` → `@prisma/config` → `effect`. La nueva
-consulta `npm audit --omit=dev` reportó tres entradas de severidad alta
-en esa cadena. Se conservó el lockfile.
+límites registrados en COM-062.
+
+`npm audit --omit=dev` devolvió código 1 y tres entradas de severidad
+alta en la cadena `prisma@7.10.1` → `@prisma/config@7.10.1` →
+`effect@3.20.0`. Corresponden a un único aviso
+[GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw)
+por riesgo de denegación de servicio al procesar entradas no confiables
+con los esquemas `Schema.TemplateLiteral` afectados. La revisión de
+`apps/` no encontró importaciones directas de Effect ni usos de ese
+esquema. La exposición HTTP por dependencias transitivas queda sin
+demostrar. El aviso indica que Effect 3.22.1 corrige el defecto.
+La alternativa que devuelve npm degradaría Prisma a 6.12.0, un cambio
+de versión mayor. Se conserva el riesgo residual y el lockfile.
