@@ -17,13 +17,19 @@ paths:
       operationId: getPatientPortalSummary
       summary: Resumen administrativo propio unificado del titular autenticado
       description: >-
-        Proyección mínima de solo lectura para /mi-portal. Resuelve automáticamente el vínculo
-        hospitalario vigente sin exigir UUID manual, deriva el estado SIS desde la autoridad única
-        de elegibilidad simulada (SPEC-004), expone procedencia/momento, consentimiento opt-in y
-        resúmenes compactos de citas y referencias propias. Si no existe vínculo vigente, devuelve
-        hospitalRecord=null y guía de coordinación con Admisión HRA.
+        Proyección mínima de solo lectura para /mi-portal ejecutada en transacción REPEATABLE READ.
+        Exige explícitamente rol PACIENTE, contacto verificado, ámbito HRA y los permisos aplicables
+        a cada recurso proyectado (sin ampliar permisos respecto de SPEC-001/004/005). Reutiliza
+        inspectReferralScheduling de SPEC-005: evidencia pendiente o incompatible proyecta
+        PENDING_VERIFICATION con appointmentId=null y ticketId=null y se refleja en
+        pendingVerificationReferralsCount.
+      x-required-role: PACIENTE
       x-permissions:
         - digital_account:read_own
+        - notification_consent:read_own
+        - hospital_record:read_own_linked (si existe vínculo)
+        - appointment:read_own (si existe vínculo)
+        - referral:read_own (si existe vínculo)
       x-mfa-required: false
       parameters:
         - $ref: '#/components/parameters/CorrelationIdHeader'
@@ -51,9 +57,10 @@ paths:
       operationId: getOwnNotificationConsent
       summary: Consultar consentimiento opt-in propio de notificaciones futuras (RF-015)
       description: >-
-        Devuelve el estado vigente (desactivado por defecto), el correo sintético verificado de la
-        cuenta digital (SPEC-001), versión optimista, aviso de que la entrega sigue diferida a
-        SPEC-007 e historial reciente inmutable de decisiones del titular.
+        Exclusivo del rol PACIENTE con sesión vigente. Devuelve el estado vigente (desactivado por
+        defecto), el correo sintético verificado de la cuenta digital (SPEC-001), versión optimista,
+        aviso de que la entrega sigue diferida a SPEC-007 e historial reciente inmutable.
+      x-required-role: PACIENTE
       x-permissions:
         - notification_consent:read_own
       x-mfa-required: false
@@ -83,8 +90,12 @@ paths:
       summary: Otorgar o revocar expresamente el consentimiento opt-in de notificaciones (RF-015)
       description: >-
         Exclusivo del titular autenticado (PACIENTE). Opera únicamente sobre el correo sintético ya
-        verificado de la cuenta (SPEC-001). Exige CSRF, control optimista expectedVersion e
-        Idempotency-Key opcional; no altera sesiones ni conformidades asistidas.
+        verificado de la cuenta (SPEC-001) y valida consentVersion contra la versión activa del
+        servidor (optin-v1). Exige CSRF, Idempotency-Key obligatoria y expectedVersion. Un
+        otorgamiento o revocación repetidos con nueva clave y versión vigente devuelven 200 con el
+        estado sin cambios, sin incrementar versión ni duplicar eventos; replay equivalente devuelve
+        Idempotency-Replayed: true; versión obsoleta devuelve 409 VERSION_CONFLICT.
+      x-required-role: PACIENTE
       x-permissions:
         - notification_consent:manage_own
       x-mfa-required: false
@@ -100,12 +111,14 @@ paths:
               $ref: '#/components/schemas/UpdateNotificationConsentRequest'
       responses:
         '200':
-          description: Consentimiento opt-in actualizado y auditado de forma indivisible.
+          description: Consentimiento opt-in actualizado (o confirmado sin cambio duplicado) y auditado.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
           content:
             application/json:
               schema:
@@ -126,10 +139,12 @@ paths:
       operationId: createSyntheticHospitalRecord
       summary: Registrar manualmente un paciente ficticio del HRA (RF-009, RF-011, RF-014)
       description: >-
-        Exclusivo de ADMISION_HRA con MFA verificado, permiso hospital_record:create_manual y
-        concesión individual HRA vigente. Crea un HospitalRecord sintético con dataSource=MANUAL_HRA
-        y opcionalmente su decisión inicial SIS en appointment_demo_eligibility (por defecto
-        SIS_UNVERIFIED). Nunca crea cuenta digital ni vínculo automático.
+        Exclusivo de ADMISION_HRA con MFA verificado, permiso hospital_record:create_manual,
+        concesión individual HRA vigente e Idempotency-Key obligatoria. Crea un HospitalRecord
+        sintético con dataSource=MANUAL_HRA y opcionalmente su decisión inicial SIS en
+        appointment_demo_eligibility (por defecto SIS_UNVERIFIED). Nunca crea cuenta digital ni
+        vínculo automático.
+      x-required-role: ADMISION_HRA
       x-permissions:
         - hospital_record:create_manual
       x-mfa-required: true
@@ -152,6 +167,8 @@ paths:
               $ref: '#/components/headers/CorrelationId'
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
           content:
             application/json:
               schema:
@@ -173,9 +190,11 @@ paths:
       summary: Consulta puntual protegida de paciente sintético por DNI o código HRA (RF-012)
       description: >-
         Coincidencia exacta únicamente (sin listados masivos, prefijos ni comodines). Usa POST para
-        evitar exponer DNI sintéticos en URLs o logs. Aplica una cuota compartida de abuso por actor
-        entre SYNTHETIC_DNI y HRA_HISTORY_CODE, exige MFA, permiso hospital_record:lookup y
-        concesión individual vigente, y audita cada consulta y bloqueo sin almacenar DNI en claro.
+        evitar exponer DNI sintéticos en URLs o logs. Aplica la cuota anti-abuso compartida
+        hospital_record_lookup por actor (persistida fuera de la transacción de negocio para que
+        404/429 no reviertan el consumo) entre SYNTHETIC_DNI, HRA_HISTORY_CODE y lecturas GET por
+        recordId. Exige MFA, permiso hospital_record:lookup y concesión individual vigente.
+      x-required-role: ADMISION_HRA
       x-permissions:
         - hospital_record:lookup
       x-mfa-required: true
@@ -219,8 +238,11 @@ paths:
       operationId: getAdminHospitalRecord
       summary: Consultar detalle administrativo autorizado de un registro hospitalario sintético
       description: >-
-        Lectura puntual por identificador interno UUID tras alta o búsqueda autorizada. Devuelve
-        metadatos de procedencia, versión optimista, cobertura SIS derivada y estado de vínculo.
+        Lectura puntual por identificador interno UUID tras alta o búsqueda autorizada. Sujeta a la
+        misma cuota anti-abuso compartida hospital_record_lookup por actor para impedir evasión o
+        enumeración por UUID. Devuelve procedencia original y de última corrección, versión
+        optimista, cobertura SIS derivada y estado de vínculo.
+      x-required-role: ADMISION_HRA
       x-permissions:
         - hospital_record:lookup
       x-mfa-required: true
@@ -248,6 +270,8 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -256,9 +280,15 @@ paths:
       summary: Corrección controlada de nombre o cobertura SIS simulada (RF-013, RF-014)
       description: >-
         Permite corregir únicamente fullName y/o sisCoverageStatus (sobre la autoridad única
-        appointment_demo_eligibility, solo modality=SIS). Exige expectedVersion, reasonCode
-        controlado, MFA, permiso hospital_record:correct y concesión individual vigente. Rechaza
-        cualquier intento de modificar syntheticDni o hraHistoryCode y registra historial inmutable.
+        appointment_demo_eligibility, solo modality=SIS). Exige al menos un campo permitido, un
+        cambio efectivo (no-op devuelve 400 NO_EFFECTIVE_CHANGE), expectedVersion (obsoleta devuelve
+        409 VERSION_CONFLICT), Idempotency-Key obligatoria (replay devuelve Idempotency-Replayed:
+        true; payload distinto devuelve 409 IDEMPOTENCY_CONFLICT), reasonCode controlado, MFA,
+        permiso hospital_record:correct y concesión individual vigente. Rechaza conflictos
+        temporales SIS (valid_from = now o períodos futuros) con 409 COVERAGE_PERIOD_CONFLICT sin
+        actualizar decisiones in-place ni borrar filas históricas. Rechaza cualquier intento de
+        alterar syntheticDni o hraHistoryCode.
+      x-required-role: ADMISION_HRA
       x-permissions:
         - hospital_record:correct
       x-mfa-required: true
@@ -282,6 +312,8 @@ paths:
               $ref: '#/components/headers/CorrelationId'
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
           content:
             application/json:
               schema:
@@ -304,8 +336,10 @@ paths:
       operationId: listHospitalRecordCorrections
       summary: Listar historial inmutable paginado de correcciones del registro hospitalario
       description: >-
-        Paginación por cursor opaco en orden descendente de secuencia. Exige MFA, permiso
-        hospital_record:lookup y concesión individual vigente.
+        Paginación por cursor opaco HMAC ligado a actor, recordId y ámbito HRA en orden descendente
+        de secuencia. Sujeta a cuota anti-abuso compartida hospital_record_lookup para impedir
+        enumeración de recordId. Exige MFA, permiso hospital_record:lookup y concesión individual.
+      x-required-role: ADMISION_HRA
       x-permissions:
         - hospital_record:lookup
       x-mfa-required: true
@@ -335,6 +369,8 @@ paths:
           $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/NotFoundError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -357,6 +393,11 @@ components:
       schema:
         type: string
         const: no-store
+    IdempotencyReplayed:
+      description: Presente con valor 'true' únicamente cuando la respuesta proviene de replay idempotente.
+      schema:
+        type: string
+        const: 'true'
     RetryAfter:
       description: Segundos de espera tras superar el límite anti-abuso compartido.
       schema:
@@ -381,7 +422,7 @@ components:
     IdempotencyKeyHeader:
       name: Idempotency-Key
       in: header
-      required: false
+      required: true
       schema:
         type: string
         minLength: 16
@@ -456,6 +497,8 @@ components:
         - fullName
         - dataSource
         - dataRecordedAt
+        - lastCorrectionSource
+        - lastCorrectedAt
         - updatedAt
         - sisCoverage
       properties:
@@ -464,7 +507,8 @@ components:
           format: uuid
         hraHistoryCode:
           type: string
-          pattern: '^HRA-SYN-[0-9]{4,}$'
+          minLength: 3
+          maxLength: 32
         maskedSyntheticDni:
           type: string
           pattern: '^\*{4}[0-9]{4}$'
@@ -476,6 +520,13 @@ components:
           $ref: '#/components/schemas/HospitalRecordDataSource'
         dataRecordedAt:
           type: string
+          format: date-time
+        lastCorrectionSource:
+          oneOf:
+            - $ref: '#/components/schemas/HospitalRecordDataSource'
+            - type: 'null'
+        lastCorrectedAt:
+          type: [string, 'null']
           format: date-time
         updatedAt:
           type: string
@@ -567,7 +618,7 @@ components:
           maxLength: 254
         consentVersion:
           type: string
-          pattern: '^optin-v[0-9]+$'
+          const: optin-v1
         version:
           type: integer
           minimum: 0
@@ -600,7 +651,7 @@ components:
           type: boolean
         consentVersion:
           type: string
-          pattern: '^optin-v[0-9]+$'
+          const: optin-v1
         channel:
           type: string
           const: VERIFIED_ACCOUNT_EMAIL
@@ -636,7 +687,7 @@ components:
           minimum: 0
         consentVersion:
           type: string
-          pattern: '^optin-v[0-9]+$'
+          const: optin-v1
 
     PatientPortalSummaryResponse:
       type: object
@@ -685,6 +736,7 @@ components:
             - upcomingConfirmedAppointments
             - activeReferralsCount
             - acceptedWithoutAppointmentCount
+            - pendingVerificationReferralsCount
             - latestReferrals
           properties:
             totalAppointmentsCount:
@@ -702,6 +754,9 @@ components:
               type: integer
               minimum: 0
             acceptedWithoutAppointmentCount:
+              type: integer
+              minimum: 0
+            pendingVerificationReferralsCount:
               type: integer
               minimum: 0
             latestReferrals:
@@ -757,6 +812,9 @@ components:
       type: object
       additionalProperties: false
       required: [expectedVersion, reasonCode]
+      anyOf:
+        - required: [fullName]
+        - required: [sisCoverageStatus]
       properties:
         expectedVersion:
           type: integer
@@ -781,6 +839,8 @@ components:
         - isSynthetic
         - dataSource
         - dataRecordedAt
+        - lastCorrectionSource
+        - lastCorrectedAt
         - createdAt
         - updatedAt
         - version
@@ -792,7 +852,8 @@ components:
           format: uuid
         hraHistoryCode:
           type: string
-          pattern: '^HRA-SYN-[0-9]{4,}$'
+          minLength: 3
+          maxLength: 32
         maskedSyntheticDni:
           type: string
           pattern: '^\*{4}[0-9]{4}$'
@@ -807,6 +868,13 @@ components:
           $ref: '#/components/schemas/HospitalRecordDataSource'
         dataRecordedAt:
           type: string
+          format: date-time
+        lastCorrectionSource:
+          oneOf:
+            - $ref: '#/components/schemas/HospitalRecordDataSource'
+            - type: 'null'
+        lastCorrectedAt:
+          type: [string, 'null']
           format: date-time
         createdAt:
           type: string
@@ -899,7 +967,7 @@ components:
 
   responses:
     ValidationError:
-      description: Error de validación de entrada, cursor, campo inmutable o ausencia de cambios.
+      description: Error de validación de entrada, cursor, campo inmutable, consentVersion inválida o NO_EFFECTIVE_CHANGE.
       headers:
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
@@ -917,7 +985,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     ForbiddenError:
-      description: Token CSRF inválido, permiso RBAC insuficiente o concesión individual ausente.
+      description: Token CSRF inválido, rol distinto de PACIENTE/ADMISION_HRA, permiso RBAC insuficiente o concesión individual ausente.
       headers:
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
@@ -937,7 +1005,7 @@ components:
     ConflictError:
       description: >-
         Conflicto de negocio, duplicidad (DUPLICATE_SYNTHETIC_DNI, DUPLICATE_HRA_HISTORY_CODE),
-        versión obsoleta (VERSION_CONFLICT), vigencia SIS (COVERAGE_PERIOD_CONFLICT) o
+        versión obsoleta (VERSION_CONFLICT), conflicto temporal SIS (COVERAGE_PERIOD_CONFLICT) o
         idempotencia (IDEMPOTENCY_CONFLICT).
       headers:
         X-Correlation-Id:
@@ -947,7 +1015,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     RateLimitError:
-      description: Límite anti-abuso superado en consulta puntual por DNI/código HRA.
+      description: Límite anti-abuso compartido superado en consultas administrativas de registros hospitalarios.
       headers:
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
