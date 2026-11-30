@@ -18,6 +18,14 @@
 - Q: ¿Puede el HRA programar otra cita para la misma referencia aceptada después de cancelar la cita asociada? → A: Una sola cita activa por referencia y una sola referencia por cita. Tras una cancelación confirmada, se puede programar expresamente otra cita válida conservando el historial. Reprogramar conserva la identidad de la misma cita.
 - Q: ¿En qué condiciones debe el HRA registrar la contrarreferencia de prueba y cerrar administrativamente la referencia? → A: Dos acciones con permisos independientes. Con una cita asociada Atendida o No asistió, `ADMISION_HRA` puede registrar el retorno de prueba y, en una acción posterior, cerrar con motivo. Ante inasistencia, el retorno deja constancia de ese resultado.
 
+**Precisión ratificada durante Implement para la DEMO.** Se autoriza el catálogo mínimo
+de motivos por acción. Observación admite información administrativa incompleta y error
+de identidad. Corrección admite información administrativa rectificada. Aceptación
+consigna requisitos administrativos cumplidos, rechazo consigna requisitos administrativos
+incumplidos y cierre consigna seguimiento administrativo completado. El error de
+identidad conserva el bloqueo de reenvío ya aprobado. Las opciones son sintéticas y no
+representan causales oficiales del HRA.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Registrar y localizar una referencia recibida (Priority: P1)

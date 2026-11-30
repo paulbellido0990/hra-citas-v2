@@ -1177,10 +1177,7 @@ components:
           minimum: 1
         reasonCode:
           type: string
-          pattern: ^[A-Z][A-Z0-9_]{0,47}$
-          description: >-
-            Código administrativo de la lista permitida para esta acción. Se rechazan códigos ajenos
-            al contexto y texto libre.
+          const: ADMINISTRATIVE_FOLLOWUP_COMPLETED
     Observe:
       type: object
       additionalProperties: false
@@ -1193,7 +1190,9 @@ components:
           minimum: 1
         reasonCode:
           type: string
-          pattern: ^[A-Z][A-Z0-9_]{0,47}$
+          enum:
+            - ADMINISTRATIVE_INFORMATION_INCOMPLETE
+            - IDENTITY_ERROR
           description: Motivo administrativo permitido. IDENTITY_ERROR bloquea el reenvio como corregido.
     Correct:
       type: object
@@ -1224,10 +1223,7 @@ components:
           format: date-time
         reasonCode:
           type: string
-          pattern: ^[A-Z][A-Z0-9_]{0,47}$
-          description: >-
-            Código administrativo de la lista permitida para esta acción. Se rechazan códigos ajenos
-            al contexto y texto libre.
+          const: ADMINISTRATIVE_INFORMATION_CORRECTED
     Decide:
       type: object
       additionalProperties: false
@@ -1246,10 +1242,20 @@ components:
             - REJECT
         reasonCode:
           type: string
-          pattern: ^[A-Z][A-Z0-9_]{0,47}$
-          description: >-
-            Código administrativo de la lista permitida para esta acción. Se rechazan códigos ajenos
-            al contexto y texto libre.
+          enum:
+            - ADMINISTRATIVE_REQUIREMENTS_MET
+            - ADMINISTRATIVE_REQUIREMENTS_NOT_MET
+      oneOf:
+        - properties:
+            decision:
+              const: ACCEPT
+            reasonCode:
+              const: ADMINISTRATIVE_REQUIREMENTS_MET
+        - properties:
+            decision:
+              const: REJECT
+            reasonCode:
+              const: ADMINISTRATIVE_REQUIREMENTS_NOT_MET
     SchedulingRecipient:
       type: object
       additionalProperties: false
