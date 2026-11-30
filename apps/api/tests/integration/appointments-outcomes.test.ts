@@ -210,14 +210,14 @@ it('keeps administrative results atomic, checks active impacts, and authorizes b
       .expect(200);
 
     await at('2026-12-01T13:00:01Z');
-    const submit = (key: string) =>
+    const submit = (key: string, result: 'ATTENDED' | 'NO_SHOW' = 'ATTENDED') =>
       admission.send(
         'post',
         uri,
         {
-          result: 'ATTENDED',
+          result,
           expectedVersion: 2,
-          reasonCode,
+          reasonCode: result === 'ATTENDED' ? reasonCode : 'ABSENCE_CONFIRMED',
           confirmed: true,
         },
         key,
@@ -264,15 +264,20 @@ it('keeps administrative results atomic, checks active impacts, and authorizes b
     expect(await f.db.prisma.appointmentOccupancy.count()).toBe(1);
     await f.db.prisma.outcomeScope.create({ data: { ...scope, fixtureRef: 'OUTCOME_ATOMIC' } });
     const keys = [randomUUID(), randomUUID()];
-    const both = await Promise.all(keys.map(submit));
+    await at('2026-12-01T13:20:00Z');
+    const outcomes = ['ATTENDED', 'NO_SHOW'] as const;
+    const both = await Promise.all(keys.map((key, index) => submit(key, outcomes[index]!)));
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
     const winner = both.findIndex((r) => r.status === 200);
-    const replay = await submit(keys[winner]!).expect(200);
+    expect(both[winner]?.body.outcome).toBe(outcomes[winner]);
+    const replay = await submit(keys[winner]!, outcomes[winner]!).expect(200);
     expect(replay.headers['idempotency-replayed']).toBe('true');
     expect(replay.body).toEqual(both[winner]!.body);
     await f.db.prisma.outcomeScope.delete({ where: { employeeAccountId_scheduleId: scope } });
-    await submit(keys[winner]!).expect(404);
-    expect(await f.db.prisma.appointmentEvent.count({ where: { kind: 'ATTENDED' } })).toBe(1);
+    await submit(keys[winner]!, outcomes[winner]!).expect(404);
+    expect(
+      await f.db.prisma.appointmentEvent.count({ where: { kind: { in: [...outcomes] } } }),
+    ).toBe(1);
     expect(await f.db.prisma.appointmentOccupancy.count()).toBe(0);
   } finally {
     await f.dispose();
