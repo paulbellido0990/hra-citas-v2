@@ -31,6 +31,8 @@ Preparadores: persona que registró la recepción y persona(s) que materializaro
 
 Índice único parcial en `appointments(referral_id)` para `referral_id IS NOT NULL AND state <> 'CANCELLED'`. Además de impedir dos citas activas, impide reemplazar ATTENDED o NO_SHOW. No es un índice de oferta ni modifica las restricciones de ocupación de SPEC-004. El índice tolera varias citas canceladas históricas. Una cita afectada sigue CONFIRMED y satisface el predicado. El catálogo de especialidad se valida al reservar o reprogramar, y se revalidan referencia y relación en reprogramación propia/asistida referida sin modificar las reglas de SIS y PARTICULAR.
 
+**Incidencia de consistencia derivada.** La proyección laboral y las guardas de programación, retorno y cierre derivan la incompatibilidad de los vínculos, estados y evidencias de origen bajo la coordinación de [R04](research.md#r04-consolidación-y-recuperación-ac-016). La derivación compara también las citas referidas con intentos y recibos, y distingue cambios válidos registrados en historia. No se añade estado al intento ni una bandera paralela. COMMITTED y NOT_COMMITTED son terminales. Si la evidencia discrepa, la incidencia bloquea sin vencer por tiempo y conserva la cita, su vínculo inmutable, el ticket y el recibo. Solo evidencia verificable puede acreditar una representación conciliada.
+
 ## Transiciones y invariantes SQL
 
 | Origen | Operación | Destino y evidencia |

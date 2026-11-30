@@ -79,6 +79,51 @@ paths:
           $ref: "#/components/responses/Error500"
         "503":
           $ref: "#/components/responses/Error503"
+  /referrals/{referralId}/scheduling-options:
+    get:
+      operationId: listOwnReferredSchedulingOptions
+      description: >-
+        Devuelve opciones paginadas de destinatario y especialidad para esta referencia propia
+        ACCEPTED y su version. La interfaz reusa la oferta filtrada de SPEC-003. Una lista vacia
+        significa que no hay destinatario habilitado. Cuota de lectura por cuenta y operacion.
+      x-permissions:
+        - referral:authorize_schedule
+        - appointment:authorize_assistance
+      x-mfa-required: false
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/ExpectedVersion"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchedulingOptions"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
   /referrals/{referralId}/scheduling-grants:
     post:
       operationId: createOwnReferredSchedulingGrant
@@ -282,6 +327,49 @@ paths:
           $ref: "#/components/responses/Error401"
         "403":
           $ref: "#/components/responses/Error403"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/assigned-scheduling-grants:
+    get:
+      operationId: listAssignedReferredSchedulingGrants
+      description: >-
+        Bandeja paginada. Devuelve solo conformidades vigentes y utilizables para la cuenta
+        autenticada, con MFA, ambos permisos y concesion vigente por objeto. Excluye conformidades
+        ajenas, revocadas, consumidas o vencidas. Cuota de lectura por cuenta y operacion.
+      x-permissions:
+        - referral:schedule
+        - appointment:book_assisted
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssignedSchedulingGrantPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
         "409":
           $ref: "#/components/responses/Error409"
         "429":
@@ -791,6 +879,8 @@ paths:
           $ref: "#/components/responses/Error403"
         "404":
           $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
         "500":
           $ref: "#/components/responses/Error500"
         "503":
@@ -955,6 +1045,13 @@ components:
       schema:
         type: string
         format: uuid
+    ExpectedVersion:
+      name: expectedVersion
+      in: query
+      required: true
+      schema:
+        type: integer
+        minimum: 1
     Grant:
       name: grantId
       in: query
@@ -1153,21 +1250,84 @@ components:
           description: >-
             Código administrativo de la lista permitida para esta acción. Se rechazan códigos ajenos
             al contexto y texto libre.
+    SchedulingRecipient:
+      type: object
+      additionalProperties: false
+      required:
+        - recipientOption
+        - alias
+      properties:
+        recipientOption:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{43}$
+        alias:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Alias sintetico sin identificador de cuenta ni nombre personal.
+    SchedulingOptions:
+      type: object
+      additionalProperties: false
+      required:
+        - referenceVersion
+        - requestedSpecialtyId
+        - items
+        - nextCursor
+        - simulationLabel
+      properties:
+        referenceVersion:
+          type: integer
+          minimum: 1
+        requestedSpecialtyId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/SchedulingRecipient"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+            - type: "null"
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    AssignedSchedulingGrantPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/AssignedContext"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+            - type: "null"
     ConsentRequest:
       type: object
       additionalProperties: false
       required:
         - expectedVersion
-        - employeeAccountId
+        - recipientOption
         - targetSlotId
         - confirmed
       properties:
         expectedVersion:
           type: integer
           minimum: 1
-        employeeAccountId:
+        recipientOption:
           type: string
-          format: uuid
+          pattern: "^[A-Za-z0-9_-]{43}$"
+          description: Opcion opaca ligada al titular, referencia, version y destinatario.
         targetSlotId:
           type: string
           format: uuid
@@ -1432,6 +1592,7 @@ components:
         - revision
         - identityError
         - pendingAttemptId
+        - consistencyIncident
         - programming
         - return
       properties:
@@ -1444,6 +1605,9 @@ components:
           $ref: "#/components/schemas/AdminRevision"
         identityError:
           type: boolean
+        consistencyIncident:
+          type: boolean
+          description: Indicador derivado de evidencia incompatible, incluso para intentos terminales.
         pendingAttemptId:
           anyOf:
             - type: string
@@ -1513,6 +1677,7 @@ components:
         - requestedSpecialtyId
         - startsAt
         - endsAt
+        - expiresAt
         - modality
         - simulationLabel
       properties:
@@ -1532,6 +1697,9 @@ components:
           type: string
           format: date-time
         endsAt:
+          type: string
+          format: date-time
+        expiresAt:
           type: string
           format: date-time
         modality:
@@ -1734,6 +1902,7 @@ components:
                     type: string
                     enum:
                       - VALIDATION_ERROR
+                      - INVALID_IDEMPOTENCY_KEY
     Error401:
       description: Sesion ausente, vencida o MFA pendiente.
       headers:
@@ -1769,6 +1938,7 @@ components:
                     type: string
                     enum:
                       - FORBIDDEN
+                      - PATIENT_LINK_REQUIRED
                       - CSRF_FORBIDDEN
                       - REFERRAL_SEGREGATION_REQUIRED
     Error404:
@@ -1814,10 +1984,11 @@ components:
                       - ACTIVE_REFERRED_APPOINTMENT
                       - REFERRAL_SCHEDULING_PENDING
                       - SLOT_UNAVAILABLE
-                      - APPOINTMENT_CONFLICT
+                      - PATIENT_SPECIALTY_DATE_CONFLICT
+                      - PATIENT_TIME_CONFLICT
                       - APPOINTMENT_INTENT_NOT_COMMITTED
                       - REFERRAL_ELIGIBILITY_FAILED
-                      - APPOINTMENT_LIMIT
+                      - REFERRAL_EVIDENCE_INCONSISTENT
     Error429:
       description: Umbral de abuso aplicable alcanzado.
       headers:
