@@ -16,6 +16,7 @@ import { RecoveryRequestPage } from '../features/auth/RecoveryRequestPage';
 import { RecoveryConfirmPage } from '../features/auth/RecoveryConfirmPage';
 import { ActiveCatalogsPage } from '../features/catalogs/ActiveCatalogsPage';
 import { AdminCatalogsPage } from '../features/catalogs/AdminCatalogsPage';
+import { AdminPatientsPage } from '../features/patient-portal/AdminPatientsPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { AuthProvider } from './AuthContext';
 import { RegisterPage } from '../features/auth/RegisterPage';
@@ -155,6 +156,7 @@ export function App() {
           <Route path="/recovery/confirm" element={<RecoveryConfirmPage />} />
           <Route path="/admin/audit-logs" element={<AuditLogsPage />} />
           <Route path="/admin/account-access" element={<AccountAccessPage />} />
+          <Route path="/admin/pacientes" element={<AdminPatientsPage />} />
           <Route path="/admin/catalogos" element={<AdminCatalogsPage />} />
           <Route path="/catalogos" element={<ActiveCatalogsPage />} />
           <Route path="/reservar" element={<AppointmentBookingPage />} />
