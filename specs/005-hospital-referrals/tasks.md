@@ -79,12 +79,12 @@ description: "Tareas de implementación de SPEC-005 para referencias hospitalari
 
 - [X] T019 [P] [US3] Escribir y ejecutar RED en `apps/api/tests/contract/referrals-own.contract.test.ts` para `listOwnReferrals` y `getOwnReferral`, con esquemas, propiedad, cursores cruzados, 404 uniforme y campos mínimos. Depende de T012.
 - [X] T020 [P] [US3] Escribir y ejecutar RED en `apps/api/tests/integration/referrals-own.test.ts` para titular con vínculo vigente, cuenta ajena o sin vínculo, sesión revocada y expediente aceptado sin cita. Limitar el RED/GREEN de US3 a casos disponibles, incluida referencia aceptada sin cita. Los casos pendiente, confirmado e histórico se ejecutan por primera vez en T028 antes de integrar US4. AC-011–013, SC-003, UT-10 y E2E-09. Depende de T017.
-- [ ] T021 [P] [US3] Escribir y ejecutar RED Playwright en `apps/web/tests/e2e/spec005-referral-own.spec.ts` para lista, estado, vacío, acceso ajeno y diferenciación de aceptación y programación. Recorrido C. Depende de T013.
+- [X] T021 [P] [US3] Escribir y ejecutar RED Playwright en `apps/web/tests/e2e/spec005-referral-own.spec.ts` para lista, estado, vacío, acceso ajeno y diferenciación de aceptación y programación. Recorrido C. Depende de T013.
 
 ### Implementation for User Story 3
 
 - [X] T022 [US3] Implementar consultas del titular en `apps/api/src/modules/referrals/referral-own.service.ts` y `apps/api/src/modules/referrals/referrals.routes.ts`, con revalidación por objeto, proyección sin actores ni motivos laborales y estado de programación fiel. Llevar T019/T020 a GREEN de US3 para acceso propio y estado sin programación confirmada. La evidencia de ese GREEN no incluye proyecciones de US4. RF-042/045, FR-006/009, AC-011–013, SC-003/006. Depende de T019, T020, T017.
-- [ ] T023 [US3] Implementar seguimiento propio en `apps/web/src/features/referrals/OwnReferralsPage.tsx`, `apps/web/src/app/App.tsx` y `apps/web/src/app/Layout.tsx`, reutilizando consulta propia de cita y ticket cuando exista vínculo comprobado. Llevar T021 a GREEN para estados disponibles. Depende de T021, T022, T018.
+- [X] T023 [US3] Implementar seguimiento propio en `apps/web/src/features/referrals/OwnReferralsPage.tsx`, `apps/web/src/app/App.tsx` y `apps/web/src/app/Layout.tsx`, reutilizando consulta propia de cita y ticket cuando exista vínculo comprobado. Llevar T021 a GREEN para estados disponibles. Depende de T021, T022, T018.
 
 ## Phase 6: User Story 6 - Reconocer y usar el recorrido simulado (Priority: P1)
 

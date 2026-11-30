@@ -3,6 +3,7 @@ import { MyAppointmentsPage } from '../features/appointments/MyAppointmentsPage'
 import { AdmissionAppointmentsPage } from '../features/appointments/AdmissionAppointmentsPage';
 import { ReferralIntakePage } from '../features/referrals/ReferralIntakePage';
 import { ReferralWorkPage } from '../features/referrals/ReferralWorkPage';
+import { OwnReferralsPage } from '../features/referrals/OwnReferralsPage';
 import { Link, Route, Routes } from 'react-router';
 import { MfaEnrollPage } from '../features/mfa/MfaEnrollPage';
 import { MfaVerifyPage } from '../features/mfa/MfaVerifyPage';
@@ -157,6 +158,8 @@ export function App() {
           <Route path="/catalogos" element={<ActiveCatalogsPage />} />
           <Route path="/reservar" element={<AppointmentBookingPage />} />
           <Route path="/mis-citas" element={<MyAppointmentsPage />} />
+          <Route path="/mis-referencias" element={<OwnReferralsPage />} />
+          <Route path="/mis-referencias/:referralId" element={<OwnReferralsPage />} />
           <Route
             path="/mis-citas/:appointmentId/tickets/:ticketId"
             element={<MyAppointmentsPage />}
