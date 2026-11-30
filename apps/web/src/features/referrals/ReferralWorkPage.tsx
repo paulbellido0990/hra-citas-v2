@@ -1,0 +1,170 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useParams } from 'react-router';
+import { httpClient } from '../../shared/api/httpClient';
+import {
+  button,
+  field,
+  Feedback,
+  grid,
+  Label,
+  panel,
+  SchedulingAccess,
+  Select,
+  useFeedback,
+} from '../medical-schedules/SchedulingControls';
+import {
+  referralRoot,
+  referralStates,
+  simulationLabel,
+  type Page,
+  type WorkDetail,
+  type WorkItem,
+} from './referrals.api';
+
+const workPath = '/admin/referencias';
+const link = 'inline-flex min-h-11 items-center text-sky-900 underline';
+const dateFormat = new Intl.DateTimeFormat('es-PE', {
+  timeZone: 'America/Lima',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+function ReferralWorklist() {
+  const [rows, setRows] = useState<Page<WorkItem>>();
+  const [filters, setFilters] = useState({ state: '', originId: '' });
+  const feedback = useFeedback();
+  const { run } = feedback;
+  useEffect(() => {
+    void run(async () => {
+      setRows((await httpClient.get<Page<WorkItem>>(referralRoot)).data);
+    });
+  }, [run]);
+  async function load(nextFilters: typeof filters, cursor?: string) {
+    const query = new URLSearchParams({ limit: '25' });
+    if (nextFilters.state) query.set('state', nextFilters.state);
+    if (nextFilters.originId) query.set('originId', nextFilters.originId);
+    if (cursor) query.set('cursor', cursor);
+    await run(async () => {
+      const { data } = await httpClient.get<Page<WorkItem>>(referralRoot + '?' + query);
+      setRows((current) => ({
+        ...data,
+        items: cursor ? [...(current?.items ?? []), ...data.items] : data.items,
+      }));
+      setFilters(nextFilters);
+    });
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void load({
+      state: String(data.get('state') ?? ''),
+      originId: String(data.get('originId') ?? '').trim(),
+    });
+  }
+  return (
+    <section className={panel}>
+      <h1 className="text-2xl font-bold">Referencias recibidas</h1>
+      <p>{simulationLabel}</p>
+      <Link to={workPath + '/recepcion'} className={link}>
+        Registrar recepción
+      </Link>
+      <form onSubmit={submit} className={grid}>
+        <Select
+          name="state"
+          title="Estado"
+          options={Object.entries(referralStates)}
+          required={false}
+        />
+        <Label title="Identificador de origen (opcional)">
+          <input className={field} name="originId" />
+        </Label>
+        <button className={button} disabled={feedback.busy}>
+          Filtrar referencias
+        </button>
+      </form>
+      <Feedback {...feedback} />
+      {rows && rows.items.length === 0 && (
+        <p role="status">No hay referencias para esta consulta.</p>
+      )}
+      {rows && rows.items.length > 0 && (
+        <ul className="divide-y divide-slate-300">
+          {rows.items.map((row) => (
+            <li key={row.referralId} className="py-2">
+              <Link className={link + ' break-all'} to={workPath + '/' + row.referralId}>
+                {row.folio}
+              </Link>
+              <p>
+                {row.originLabel} · {referralStates[row.state]} ·{' '}
+                {dateFormat.format(new Date(row.receivedAt))}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rows?.nextCursor && (
+        <button
+          type="button"
+          className={button}
+          disabled={feedback.busy}
+          onClick={() => void load(filters, rows.nextCursor ?? undefined)}
+        >
+          Cargar más referencias
+        </button>
+      )}
+    </section>
+  );
+}
+
+function ReferralDetail({ id }: { id: string }) {
+  const [detail, setDetail] = useState<WorkDetail>();
+  const feedback = useFeedback();
+  const { run } = feedback;
+  useEffect(() => {
+    void run(async () => {
+      setDetail(
+        (await httpClient.get<WorkDetail>(referralRoot + '/' + encodeURIComponent(id))).data,
+      );
+    });
+  }, [id, run]);
+  return (
+    <section className={panel}>
+      <h1 className="text-2xl font-bold break-all">
+        {detail ? 'Referencia ' + detail.item.folio : 'Detalle de referencia'}
+      </h1>
+      <p>{simulationLabel}</p>
+      <Feedback {...feedback} />
+      {detail && (
+        <dl className={grid}>
+          <div>
+            <dt className="font-semibold">Origen administrativo</dt>
+            <dd>{detail.item.originLabel}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold">Estado</dt>
+            <dd>{referralStates[detail.item.state]}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold">Fecha de emisión</dt>
+            <dd>{detail.revision.issueDate}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold">Revisión</dt>
+            <dd>{detail.revision.ordinal}</dd>
+          </div>
+        </dl>
+      )}
+      <Link to={workPath} className={link}>
+        Volver a referencias recibidas
+      </Link>
+    </section>
+  );
+}
+
+export function ReferralWorkPage() {
+  const { referralId } = useParams();
+  return (
+    <SchedulingAccess roles={['ADMISION_HRA']} admin>
+      {referralId ? <ReferralDetail key={referralId} id={referralId} /> : <ReferralWorklist />}
+    </SchedulingAccess>
+  );
+}
