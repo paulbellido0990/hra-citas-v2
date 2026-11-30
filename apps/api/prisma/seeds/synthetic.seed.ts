@@ -10,6 +10,7 @@ import { getEnv } from '../../src/config/env.js';
 import { HRA_PERMISSIONS } from '../../src/modules/access-control/rbac-policy.js';
 import { appointmentGrants } from '../../src/modules/appointments/appointment-authz.js';
 import { schedulingGrants } from '../../src/modules/medical-schedules/scheduling-authz.js';
+import { referralRoleGrants } from '../../src/modules/referrals/referral-permissions.js';
 
 export { HRA_PERMISSIONS };
 
@@ -39,6 +40,7 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
   [RoleCode.PACIENTE]: [
     ...schedulingGrants.PACIENTE,
     ...appointmentGrants.PACIENTE,
+    ...referralRoleGrants.PACIENTE,
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'session', action: 'manage_own' },
     { resource: 'hospital_record', action: 'read_own_linked' },
@@ -48,6 +50,7 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
   [RoleCode.ADMISION_HRA]: [
     ...schedulingGrants.ADMISION_HRA,
     ...appointmentGrants.ADMISION_HRA,
+    ...referralRoleGrants.ADMISION_HRA,
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'session', action: 'manage_own' },
     { resource: 'hospital_record', action: 'link_account' },
@@ -207,7 +210,8 @@ export async function seedSyntheticData(
       return (
         !options.historicalCatalogsOnly ||
         (!schedulingPermissions.has(permission.resource + ':' + permission.action) &&
-          permission.resource !== 'appointment')
+          permission.resource !== 'appointment' &&
+          permission.resource !== 'referral')
       );
     }
 
