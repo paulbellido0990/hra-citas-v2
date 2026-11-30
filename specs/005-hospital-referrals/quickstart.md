@@ -4,7 +4,7 @@
 
 ## Preparación
 
-Usar Windows/PowerShell con Node 24, npm del proyecto, PostgreSQL local TEST, Mailpit para regresión y Chromium. El arnés futuro debe validar destino TEST, crear una base aleatoria sobre loopback, identificarla antes de migrar y cerrarla al terminar. No apuntar a desarrollo ni cargar datos personales. Preparar dos titulares y al menos dos personas distintas de Admisión, roles vigentes, MFA, permisos laborales explícitos por acción, una cuenta ADMISION_HRA sin concesiones de referencia, otra revocable y un usuario de seguridad para auditar. Proveer orígenes, folios, referencias, cupos y proveniencias de prueba.
+Usar Windows/PowerShell con Node 24, npm del proyecto, PostgreSQL local TEST, Mailpit para regresión y Chromium. El arnés valida destino TEST, crear una base aleatoria sobre loopback, identificarla antes de migrar y cerrarla al terminar. No apuntar a desarrollo ni cargar datos personales. Preparar dos titulares y al menos dos personas distintas de Admisión, roles vigentes, MFA, permisos laborales explícitos por acción, una cuenta ADMISION_HRA sin concesiones de referencia, otra revocable y un usuario de seguridad para auditar. Proveer orígenes, folios, referencias, cupos y proveniencias de prueba.
 
 Al implementar, sobre el destino aislado confirmado, ejecutar `npm ci`, `npm run db:generate`, `npm run db:migrate`, dos `npm run db:seed:synthetic` y verificar checksums e idempotencia. Repetir migración en copia poblada de SPEC-001–004. Las sentencias físicas de prueba se ejecutan exclusivamente sobre esa base. El arnés debe limpiar los recursos que cree.
 
@@ -41,11 +41,11 @@ En C, el E2E debe hacer la selección con los controles de la aplicación. Proba
 
 Una sesión sintética en escritorio y otra a 360 CSS px con los mismos recorridos esenciales. Capturar navegador y lector con versión, viewport, operador sintético, pasos, foco visible y útil, etiquetas y anuncios de confirmación, error y estado. Complementar contraste, teclado, errores y estados con resultados de Chromium/axe-core y revisión humana proporcional. Comprobar reflujo a 320 CSS px en vistas aplicables como evidencia específica, sin repetir allí toda la sesión manual. Conservar diferencias entre resultados humanos y automatizados. Si falta revisión humana, SC-007 sigue pendiente.
 
-## L?nea base de implementaci?n T002
+## Línea base de implementación T002
 
-Rama en `05d2c6f`. Instalaci?n reproducible en ?rbol aislado con Node 24.22.3 y npm 11.19.1. El verificador `scripts/dev/verify-spec001.ps1` devolvi? 0 con `VITEST_MAX_WORKERS=2`: lint, typecheck, build, 152/152 backend, 15/15 E2E, escenarios A?F y verificaciones automatizadas de SPEC-001 y SPEC-003. Con el paralelismo inicial hubo cinco tiempos agotados en suites heredadas. La repetici?n focalizada con un worker pas? 14/14 sin elevar tiempos ni cambiar aserciones.
+Rama en `05d2c6f`. Instalación reproducible en árbol aislado con Node 24.22.3 y npm 11.19.1. El verificador `scripts/dev/verify-spec001.ps1` devolvi? 0 con `VITEST_MAX_WORKERS=2`: lint, typecheck, build, 152/152 backend, 15/15 E2E, escenarios A–F y verificaciones automatizadas de SPEC-001 y SPEC-003. Con el paralelismo inicial hubo cinco tiempos agotados en suites heredadas. La repetición focalizada con un worker pas? 14/14 sin elevar tiempos ni cambiar aserciones.
 
-SHA-256 sobre los bytes versionados con finales LF de la l?nea base. El arn?s comprueba los checksums almacenados por Prisma sobre ambos caminos de migraci?n.
+SHA-256 sobre los bytes versionados con finales LF de la línea base. El arnés comprueba los checksums almacenados por Prisma sobre ambos caminos de migración.
 
 | Artefacto | SHA-256 |
 | --- | --- |
@@ -69,3 +69,97 @@ SQL independiente. No hubo omisiones, duplicados, filtraciones ni errores inespe
 p50 42,70 ms, p95 57,17 ms y máximo 105,33 ms. El EXPLAIN de la consulta con estado
 y origen usó `referrals_work_order_idx`. Se denegó al actor sin ámbito y se
 rechazaron cursores ajenos o con filtros distintos.
+
+## Evidencia automatizada del corte
+
+`scripts/dev/verify-spec001.ps1` terminó con código 0. Pasaron lint, typecheck,
+build, 197/197 pruebas backend en 65 archivos y 21/21 E2E en Chromium, seis de
+SPEC-005. Las comprobaciones automatizadas de la matriz cubrieron teclado, nombres
+y foco, axe-core en escritorio y a 360 CSS px, y reflujo a 320 CSS px. Secciones
+A–F de SPEC-005 se trazan en la tabla. La revisión humana de F sigue pendiente.
+
+| Recorrido | Evidencia ejecutada |
+| --- | --- |
+| A | Recepción HTTP, clave repetida y folio en contienda, cursores vinculados al filtro y al actor, y bandeja en Chromium. SC-001 y SC-003. |
+| B | Observación y reenvío con procedencia, segregación, ambas decisiones en contienda, revocación durante espera y rollback de auditoría. SC-002. |
+| C | Proyección propia mínima, aceptación sin reserva, selector y conformidad de cupo exacto, bandeja del destinatario y ticket tras confirmación. SC-003 y SC-004. |
+| D | Ambas intercalaciones ejecutor–conciliador, respuesta perdida, recuperación por la misma clave, incompatibilidad de evidencia en ambas direcciones, reemplazo tras cancelación y cuotas de ocupación. SC-004. |
+| E | Resultado existente, retorno e inicio de cierre bajo sus permisos, evidencia inmutable, cierre expreso y rollback por fallo de auditoría. SC-005. |
+| F | Rótulos, respuesta y auditoría sin datos sensibles, redacción de rutas en Pino, axe-core, teclado y reflujo comprobados en Chromium. SC-006 y parte automatizada de SC-007. |
+
+El contrato conserva los códigos `SLOT_UNAVAILABLE`,
+`PATIENT_SPECIALTY_DATE_CONFLICT`, `PATIENT_TIME_CONFLICT`,
+`REFERRAL_EVIDENCE_INCONSISTENT` y `REFERRAL_ELIGIBILITY_FAILED`.
+La suite verifica 22 operaciones nuevas y el inventario de 31 esquemas, además
+de la regresión de 63 operaciones acumuladas de SPEC-001–004.
+
+La instalación `npm ci` y la generación Prisma se ejecutaron en el árbol aislado.
+Se aplicaron las migraciones 0011–0015 en un destino limpio y a partir del prefijo
+0001–0010 poblado. Se verificaron los checksums históricos en ambas rutas y la
+doble siembra conservó las identidades preexistentes. `prisma migrate diff` entre
+la base limpia migrada y el esquema no generó SQL. Docker Compose validó su
+configuración con `config -q`. El lockfile y la configuración de desarrollo se
+conservaron.
+
+El RED físico inicial reprodujo la falta de restricciones con SQL en un destino
+aislado. También se comprobaron rutas HTTP ausentes y el foco de validación sin
+la corrección. La regresión de privacidad reprodujo un segmento inválido visible
+en Pino antes de su corrección. Las suites verdes verifican los invariantes
+directamente contra PostgreSQL y Chromium.
+
+`npm audit` y `npm audit --omit=dev` mantienen tres entradas altas de la cadena
+Prisma 7 / @prisma/config / Effect, asociadas a [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw).
+La revisión no identificó una ruta HTTP directa al esquema afectado. El riesgo
+se conserva en [R06](research.md#r06-verificación-y-riesgo-residual). No se aplicó
+la sustitución de versión mayor propuesta por npm.
+
+## Carga y contienda T045
+
+Se ejecutaron dos campañas en bases PostgreSQL TEST distintas, creadas por el
+arnés y eliminadas al terminar. Equipo local Windows 11, Intel Core i7-12650H
+(16 procesadores lógicos), Node 24.22.3, contenedor `postgres:16-alpine` y k6 2.3.0.
+El controlador `apps/api/tests/integration/referral-load-oracle.ts` ejecuta el perfil
+de contienda por omisión y el normal con `--normal`. Requiere `HRA_K6_BINARY` si
+k6 no está en PATH. Ejecutar uno por vez y cargar la configuración TEST sin
+persistirla en nuevas copias de `.env`.
+
+| Perfil | Configuración y volumen | Latencia p50 / p95 / p99 | Resultado |
+| --- | --- | --- | --- |
+| Contienda de un cupo | 100 solicitudes elegibles alcanzaron la barrera. Liberación a los 550 ms, ocho esperas observadas. | 11 669,72 / 12 301,73 / 12 355,33 ms | 1 confirmación, 99 `SLOT_UNAVAILABLE`, 0 errores inesperados, 0 filtraciones. k6 salió con 0. |
+| RNF-009 normal D4 | Sin barrera. 30 s a 1 VU, separación 5 s, 180 s a 10 VU, pausa 1,25 s por VU. 1 619 destinos preparados, 21 reservas de calentamiento y 1 238 medidas. | 176,07 / 360,76 / 812,07 ms | 0 % de errores inesperados, 0 conflictos de cupo y salida 0. Cumple p95 < 1 500 ms y errores inesperados < 1 %. |
+
+El oráculo SQL independiente verificó cita, ocupación, asignación, ticket,
+recibo durable, intento confirmado, conformidad consumida, historial y auditoría.
+Cada categoría tuvo 1 fila en contienda y 1 259 en el perfil normal (incluye
+calentamiento). Las latencias de contienda corresponden a la barrera del escenario
+concurrente. RNF-009 se acredita con el perfil normal.
+
+## Revisión humana pendiente T049
+
+Usar el mismo entorno TEST de los recorridos A–F, con dos titulares sintéticos vinculados
+y personal HRA con MFA y las concesiones individuales de cada acción. Preparar de
+antemano una referencia observada para corrección, una aceptada con oferta elegible y
+otra con cita vinculada y resultado registrado. Usar únicamente orígenes y fuentes
+controlados de la DEMO.
+
+Para reproducir la preparación con Chromium visible, ejecutar desde la raíz
+`npm exec --workspace apps/web -- playwright test --debug spec005-referral-intake.spec.ts spec005-referral-review.spec.ts spec005-referral-scheduling.spec.ts spec005-referral-return.spec.ts`.
+El Inspector permite avanzar hasta cada vista y revisar allí con el lector de
+pantalla del equipo. El arnés crea las cuentas, bases y servidores efímeros de
+cada recorrido. Las sesiones de navegador son fixtures TEST con nivel ya
+acreditado para probar las vistas. Esta preparación no mide un nuevo enrolamiento
+MFA ni acredita la revisión humana. No copiar cookies ni valores de sesión a las
+evidencias. Cerrar al terminar para que el arnés descarte la base.
+
+| Recorrido | Acción esencial de la revisión |
+| --- | --- |
+| A–B | Recorrer recepción, filtro de bandeja y evaluación. Provocar una omisión de campo, corregirla y verificar foco, asociación del mensaje y confirmación. |
+| C–D | Consultar como titular. Elegir destinatario y cupo con el teclado. En Admisión recuperar la conformidad de la bandeja y verificar las diferencias entre pendiente, confirmada y agotada o sin opciones. Leer el ticket. |
+| E–F | Registrar contrarreferencia y cerrar mediante acciones separadas. Leer estados, mensajes y rótulos de simulación sin depender del color. |
+
+Hacer los recorridos esenciales con teclado y lector en escritorio y a 360 CSS px.
+Registrar navegador y versión, lector y versión, ancho y alto reales del viewport,
+vistas revisadas, contraste pertinente, foco, nombres accesibles, mensajes y cualquier
+incidencia. A 320 CSS px verificar específicamente el reflujo de las vistas aplicables.
+Los oráculos SQL, los análisis de axe-core y las mediciones de carga son evidencia
+automatizada. T049 y SC-007 esperan la revisión humana.
