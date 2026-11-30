@@ -1,0 +1,1879 @@
+openapi: 3.1.1
+info:
+  title: SPEC-005 - Recepci?n y seguimiento de referencias HRA
+  version: 0.5.0
+  description: >-
+    Contrato candidato de Plan para la DEMO sint?tica del HRA. REFERRED se habilita ?nicamente en el
+    recorrido autorizado de esta especificaci?n.
+servers:
+  - url: /api/v1
+security:
+  - SessionCookie: []
+paths:
+  /referrals:
+    get:
+      operationId: listOwnReferrals
+      description: Consulta minima paginada del titular. Cursor ligado a cuenta y ambito.
+      x-permissions:
+        - referral:read_own
+      x-mfa-required: false
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /referrals/{referralId}:
+    get:
+      operationId: getOwnReferral
+      description: >-
+        Proyeccion propia. Cita y ticket solo cuando la asociacion confirmada es verificable. Sin
+        actores, causas ni notas internas.
+      x-permissions:
+        - referral:read_own
+      x-mfa-required: false
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnItem"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /referrals/{referralId}/scheduling-grants:
+    post:
+      operationId: createOwnReferredSchedulingGrant
+      description: >-
+        El titular emite conformidad expresa, revocable y de un solo uso, para este expediente,
+        version, empleado y cupo. Vigencia inicial 15 minutos.
+      x-permissions:
+        - referral:authorize_schedule
+        - appointment:authorize_assistance
+      x-mfa-required: false
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConsentRequest"
+      responses:
+        "201":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /referrals/{referralId}/scheduling-grants/{grantId}/revoke:
+    post:
+      operationId: revokeOwnReferredSchedulingGrant
+      description: >-
+        Revoca el permiso propio sin consumir; el consumidor no puede adelantar una reserva que ya
+        perdio autoridad.
+      x-permissions:
+        - referral:authorize_schedule
+        - appointment:authorize_assistance
+      x-mfa-required: false
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/grantId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      responses:
+        "204":
+          description: Operacion consolidada.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/origins:
+    get:
+      operationId: listSyntheticReferralOrigins
+      description: >-
+        Lista acotada de descriptores sinteticos para recepcion. No concede identidad operativa ni
+        permite modificar origenes.
+      x-permissions:
+        - referral:receive
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OriginPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals:
+    get:
+      operationId: listReceivedReferrals
+      description: >-
+        Bandeja HRA. Filtros y cursores aplicados despues de delimitar autorizacion. Orden de
+        recepcion descendente y desempate por UUID.
+      x-permissions:
+        - referral:read_work
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/State"
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+    post:
+      operationId: receiveSyntheticReferral
+      description: >-
+        Registra referencia de prueba con destino HRA determinado por el servidor y datos de
+        procedencia controlados.
+      x-permissions:
+        - referral:receive
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Receive"
+      responses:
+        "201":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransitionResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}:
+    get:
+      operationId: getReceivedReferral
+      description: Detalle laboral autorizado con revision vigente. El permiso se comprueba por expediente.
+      x-permissions:
+        - referral:read_work
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkDetail"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/history:
+    get:
+      operationId: listReferralHistory
+      description: >-
+        Historia laboral paginada por secuencia inmutable. Cursor ligado a operador, objeto y
+        ambito.
+      x-permissions:
+        - referral:read_work
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HistoryPage"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/start-review:
+    post:
+      operationId: startReferralReview
+      description: Inicia evaluacion de una referencia recibida. Persona distinta del preparador.
+      x-permissions:
+        - referral:start_review
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Version"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransitionResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/observe:
+    post:
+      operationId: observeReferral
+      description: Observa una version en evaluacion, con motivo y segregacion de preparador.
+      x-permissions:
+        - referral:observe
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Observe"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransitionResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/correct:
+    post:
+      operationId: correctObservedReferral
+      description: >-
+        Registra revision administrativa sobre referencia observada. Conserva titular, origen, folio
+        y destino.
+      x-permissions:
+        - referral:correct
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Correct"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransitionResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/resubmit:
+    post:
+      operationId: resubmitObservedReferral
+      description: Vuelve a evaluacion solo con correccion valida y sin error de identidad.
+      x-permissions:
+        - referral:resubmit
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Version"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransitionResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/decide:
+    post:
+      operationId: decideReferral
+      description: Acepta o rechaza con motivo y segregacion. La aceptacion no confirma una cita.
+      x-permissions:
+        - referral:decide
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Decide"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransitionResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/close:
+    post:
+      operationId: closeReferral
+      description: >-
+        Cierra expresamente tras retorno y con motivo. Excluye conciliacion o programacion
+        pendientes.
+      x-permissions:
+        - referral:close
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WithReason"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransitionResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/scheduling-context:
+    get:
+      operationId: getAssignedReferredSchedulingContext
+      description: >-
+        Contexto minimo de conformidad. Solo destinatario y ambito autorizados. El identificador no
+        autoriza por si solo.
+      x-permissions:
+        - referral:schedule
+        - appointment:book_assisted
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Grant"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssignedContext"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/schedule:
+    post:
+      operationId: scheduleReferredAppointment
+      description: >-
+        Confirma en cupo de la conformidad. El mismo intento recupera el resultado. Un intento
+        PENDING impide reservar con otra clave.
+      x-permissions:
+        - referral:schedule
+        - appointment:book_assisted
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Schedule"
+      responses:
+        "201":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Confirmed"
+        "202":
+          description: El intento durable esta pendiente de verificacion. Reutilizar la misma clave.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pending"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/scheduling-attempts/{attemptId}:
+    get:
+      operationId: getReferredSchedulingAttempt
+      description: >-
+        Consulta de solo lectura. Valida alcance y permisos vigentes. Devuelve el estado minimo del
+        intento. Solo el actor original puede recuperar el recibo completo con el POST y la misma
+        clave.
+      x-permissions:
+        - referral:schedule
+        - appointment:book_assisted
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/attemptId"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptStatus"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/scheduling-attempts/{attemptId}/reconcile:
+    post:
+      operationId: reconcileReferredSchedulingAttempt
+      description: >-
+        Concilia un intento durable en la autoridad PostgreSQL. Verifica ambito y permisos actuales.
+        No crea cita ni permite actuar como el solicitante original.
+      x-permissions:
+        - referral:schedule
+        - appointment:book_assisted
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/attemptId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      responses:
+        "200":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttemptStatus"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+  /admin/referrals/{referralId}/return:
+    post:
+      operationId: recordSyntheticReferralReturn
+      description: >-
+        Registra contrarreferencia administrativa con cita atendida o inasistencia registrada. La
+        referencia permanece aceptada.
+      x-permissions:
+        - referral:record_return
+      x-mfa-required: true
+      parameters:
+        - $ref: "#/components/parameters/Correlation"
+        - $ref: "#/components/parameters/referralId"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/Idempotency"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecordReturn"
+      responses:
+        "201":
+          description: Resultado autorizado.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/Correlation"
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Idempotency-Replayed:
+              $ref: "#/components/headers/Replayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReturnResult"
+        "400":
+          $ref: "#/components/responses/Error400"
+        "401":
+          $ref: "#/components/responses/Error401"
+        "403":
+          $ref: "#/components/responses/Error403"
+        "404":
+          $ref: "#/components/responses/Error404"
+        "409":
+          $ref: "#/components/responses/Error409"
+        "429":
+          $ref: "#/components/responses/Error429"
+        "500":
+          $ref: "#/components/responses/Error500"
+        "503":
+          $ref: "#/components/responses/Error503"
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-hra_sid
+      description: Sesion de SPEC-001. TEST local usa hra_sid.
+  parameters:
+    Correlation:
+      name: X-Correlation-Id
+      in: header
+      schema:
+        type: string
+        format: uuid
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 256
+    Idempotency:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 1024
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    State:
+      name: state
+      in: query
+      schema:
+        type: string
+        enum:
+          - RECEIVED
+          - IN_REVIEW
+          - OBSERVED
+          - ACCEPTED
+          - REJECTED
+          - CLOSED
+    Origin:
+      name: originId
+      in: query
+      schema:
+        type: string
+        format: uuid
+    Grant:
+      name: grantId
+      in: query
+      required: true
+      schema:
+        type: string
+        format: uuid
+    referralId:
+      name: referralId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    grantId:
+      name: grantId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    attemptId:
+      name: attemptId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  headers:
+    Correlation:
+      required: true
+      schema:
+        type: string
+        format: uuid
+    NoStore:
+      required: true
+      schema:
+        const: no-store
+    Replayed:
+      schema:
+        const: true
+    RetryAfter:
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+  schemas:
+    ErrorShape:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+        - correlationId
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Z][A-Z0-9_]*$
+        message:
+          type: string
+          minLength: 1
+          maxLength: 400
+        correlationId:
+          type: string
+          format: uuid
+    Receive:
+      type: object
+      additionalProperties: false
+      required:
+        - originId
+        - folio
+        - patientId
+        - issueDate
+        - requestedSpecialtyId
+        - sourceRef
+        - sourceReceivedAt
+      properties:
+        originId:
+          type: string
+          format: uuid
+        folio:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{0,39}$
+          description: >-
+            Folio canonico de prueba. El cliente normaliza trim y mayusculas ASCII antes del envio;
+            el servidor valida la forma canonica antes de persistir.
+        patientId:
+          type: string
+          format: uuid
+        issueDate:
+          type: string
+          format: date
+        requestedSpecialtyId:
+          type: string
+          format: uuid
+        sourceRef:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{0,63}$
+          description: Identificador de fuente administrativa de prueba en un conjunto controlado.
+        sourceReceivedAt:
+          type: string
+          format: date-time
+    Version:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+    WithReason:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+        - reasonCode
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]{0,47}$
+          description: >-
+            C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos ajenos
+            al contexto y texto libre.
+    Observe:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+        - reasonCode
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]{0,47}$
+          description: Motivo administrativo permitido. IDENTITY_ERROR bloquea el reenvio como corregido.
+    Correct:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+        - issueDate
+        - requestedSpecialtyId
+        - sourceRef
+        - sourceReceivedAt
+        - reasonCode
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        issueDate:
+          type: string
+          format: date
+        requestedSpecialtyId:
+          type: string
+          format: uuid
+        sourceRef:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{0,63}$
+          description: Identificador de fuente administrativa de prueba en un conjunto controlado.
+        sourceReceivedAt:
+          type: string
+          format: date-time
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]{0,47}$
+          description: >-
+            C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos ajenos
+            al contexto y texto libre.
+    Decide:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+        - decision
+        - reasonCode
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        decision:
+          type: string
+          enum:
+            - ACCEPT
+            - REJECT
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]{0,47}$
+          description: >-
+            C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos ajenos
+            al contexto y texto libre.
+    ConsentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+        - employeeAccountId
+        - targetSlotId
+        - confirmed
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        employeeAccountId:
+          type: string
+          format: uuid
+        targetSlotId:
+          type: string
+          format: uuid
+        confirmed:
+          const: true
+    Schedule:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+        - grantId
+        - confirmed
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        grantId:
+          type: string
+          format: uuid
+        confirmed:
+          const: true
+    RecordReturn:
+      type: object
+      additionalProperties: false
+      required:
+        - expectedVersion
+        - appointmentId
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        appointmentId:
+          type: string
+          format: uuid
+    TransitionResult:
+      type: object
+      additionalProperties: false
+      required:
+        - referralId
+        - version
+        - state
+        - simulationLabel
+      properties:
+        referralId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        state:
+          type: string
+          enum:
+            - RECEIVED
+            - IN_REVIEW
+            - OBSERVED
+            - ACCEPTED
+            - REJECTED
+            - CLOSED
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    OwnItem:
+      type: object
+      additionalProperties: false
+      required:
+        - referralId
+        - folio
+        - state
+        - referenceVersion
+        - programming
+        - appointmentId
+        - ticketId
+        - simulationLabel
+      properties:
+        referralId:
+          type: string
+          format: uuid
+        folio:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{0,39}$
+          description: >-
+            Folio canonico de prueba. El cliente normaliza trim y mayusculas ASCII antes del envio;
+            el servidor valida la forma canonica antes de persistir.
+        state:
+          type: string
+          enum:
+            - RECEIVED
+            - IN_REVIEW
+            - OBSERVED
+            - ACCEPTED
+            - REJECTED
+            - CLOSED
+        referenceVersion:
+          type: integer
+          minimum: 1
+          description: Versi?n para precondici?n de la conformidad propia.
+        programming:
+          type: string
+          enum:
+            - NOT_SCHEDULED
+            - PENDING_VERIFICATION
+            - CONFIRMED
+            - CANCELLED
+            - ATTENDED
+            - NO_SHOW
+        appointmentId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        ticketId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    WorkItem:
+      type: object
+      additionalProperties: false
+      required:
+        - referralId
+        - folio
+        - originLabel
+        - requestedSpecialtyId
+        - receivedAt
+        - state
+        - version
+        - simulationLabel
+      properties:
+        referralId:
+          type: string
+          format: uuid
+        folio:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{0,39}$
+          description: >-
+            Folio canonico de prueba. El cliente normaliza trim y mayusculas ASCII antes del envio;
+            el servidor valida la forma canonica antes de persistir.
+        originLabel:
+          type: string
+          minLength: 1
+          maxLength: 120
+        requestedSpecialtyId:
+          type: string
+          format: uuid
+        receivedAt:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum:
+            - RECEIVED
+            - IN_REVIEW
+            - OBSERVED
+            - ACCEPTED
+            - REJECTED
+            - CLOSED
+        version:
+          type: integer
+          minimum: 1
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    AdminRevision:
+      type: object
+      additionalProperties: false
+      required:
+        - ordinal
+        - issueDate
+        - requestedSpecialtyId
+        - sourceRef
+        - sourceReceivedAt
+        - recordedAt
+      properties:
+        ordinal:
+          type: integer
+          minimum: 1
+        issueDate:
+          type: string
+          format: date
+        requestedSpecialtyId:
+          type: string
+          format: uuid
+        sourceRef:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{0,63}$
+          description: Identificador de fuente administrativa de prueba en un conjunto controlado.
+        sourceReceivedAt:
+          type: string
+          format: date-time
+        recordedAt:
+          type: string
+          format: date-time
+    AdminEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - sequence
+        - action
+        - occurredAt
+        - actorAccountId
+        - fromState
+        - toState
+        - reasonCode
+        - revision
+      properties:
+        sequence:
+          type: integer
+          minimum: 1
+        action:
+          type: string
+          enum:
+            - RECEIVE
+            - START_REVIEW
+            - OBSERVE
+            - CORRECT
+            - RESUBMIT
+            - ACCEPT
+            - REJECT
+            - SCHEDULE
+            - RECORD_RETURN
+            - CLOSE
+        occurredAt:
+          type: string
+          format: date-time
+        actorAccountId:
+          type: string
+          format: uuid
+        fromState:
+          anyOf:
+            - type: string
+              enum:
+                - RECEIVED
+                - IN_REVIEW
+                - OBSERVED
+                - ACCEPTED
+                - REJECTED
+                - CLOSED
+            - type: "null"
+        toState:
+          type: string
+          enum:
+            - RECEIVED
+            - IN_REVIEW
+            - OBSERVED
+            - ACCEPTED
+            - REJECTED
+            - CLOSED
+        reasonCode:
+          anyOf:
+            - type: string
+              pattern: ^[A-Z][A-Z0-9_]{0,47}$
+              description: >-
+                C?digo administrativo de la lista permitida para esta acci?n. Se rechazan c?digos
+                ajenos al contexto y texto libre.
+            - type: "null"
+        revision:
+          anyOf:
+            - $ref: "#/components/schemas/AdminRevision"
+            - type: "null"
+    WorkDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - item
+        - patientId
+        - revision
+        - identityError
+        - pendingAttemptId
+        - programming
+        - return
+      properties:
+        item:
+          $ref: "#/components/schemas/WorkItem"
+        patientId:
+          type: string
+          format: uuid
+        revision:
+          $ref: "#/components/schemas/AdminRevision"
+        identityError:
+          type: boolean
+        pendingAttemptId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        programming:
+          type: string
+          enum:
+            - NOT_SCHEDULED
+            - PENDING_VERIFICATION
+            - CONFIRMED
+            - CANCELLED
+            - ATTENDED
+            - NO_SHOW
+        return:
+          $ref: "#/components/schemas/ReturnOrNull"
+    ReturnOrNull:
+      anyOf:
+        - $ref: "#/components/schemas/ReturnResult"
+        - type: "null"
+    OriginItem:
+      type: object
+      additionalProperties: false
+      required:
+        - originId
+        - code
+        - label
+      properties:
+        originId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+    Consent:
+      type: object
+      additionalProperties: false
+      required:
+        - grantId
+        - referralId
+        - expiresAt
+        - simulationLabel
+      properties:
+        grantId:
+          type: string
+          format: uuid
+        referralId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    AssignedContext:
+      type: object
+      additionalProperties: false
+      required:
+        - referralId
+        - version
+        - grantId
+        - requestedSpecialtyId
+        - startsAt
+        - endsAt
+        - modality
+        - simulationLabel
+      properties:
+        referralId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        grantId:
+          type: string
+          format: uuid
+        requestedSpecialtyId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        modality:
+          const: REFERRED
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    Confirmed:
+      type: object
+      additionalProperties: false
+      required:
+        - attemptId
+        - referralId
+        - appointmentId
+        - ticketId
+        - status
+        - simulationLabel
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        referralId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        ticketId:
+          type: string
+          format: uuid
+        status:
+          const: COMMITTED
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    Pending:
+      type: object
+      additionalProperties: false
+      required:
+        - attemptId
+        - referralId
+        - status
+        - simulationLabel
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        referralId:
+          type: string
+          format: uuid
+        status:
+          const: PENDING
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    AttemptStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - attemptId
+        - referralId
+        - status
+        - simulationLabel
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        referralId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - PENDING
+            - COMMITTED
+            - NOT_COMMITTED
+        simulationLabel:
+          const: Referencia simulada - no es REFCON oficial
+    ReturnResult:
+      type: object
+      additionalProperties: false
+      required:
+        - returnId
+        - referralId
+        - appointmentId
+        - outcome
+        - recordedAt
+        - version
+        - state
+        - simulationLabel
+      properties:
+        returnId:
+          type: string
+          format: uuid
+        referralId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum:
+            - ATTENDED
+            - NO_SHOW
+        recordedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+        state:
+          const: ACCEPTED
+        simulationLabel:
+          const: Contrarreferencia simulada - no es REFCON oficial
+    OwnPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OwnItem"
+          maxItems: 100
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+            - type: "null"
+    WorkPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkItem"
+          maxItems: 100
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+            - type: "null"
+    HistoryPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminEvent"
+          maxItems: 100
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+            - type: "null"
+    OriginPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OriginItem"
+          maxItems: 100
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+            - type: "null"
+  responses:
+    Error400:
+      description: Entrada, cursor o encabezado invalido.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - VALIDATION_ERROR
+    Error401:
+      description: Sesion ausente, vencida o MFA pendiente.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - UNAUTHENTICATED
+                      - MFA_REQUIRED
+    Error403:
+      description: Permiso de accion, CSRF o segregacion rechazado.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - FORBIDDEN
+                      - CSRF_FORBIDDEN
+                      - REFERRAL_SEGREGATION_REQUIRED
+    Error404:
+      description: Objeto o alcance no comprobable. Igual respuesta para objeto no accesible.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - NOT_FOUND
+    Error409:
+      description: >-
+        Conflicto de intento, version, estado o condicion de negocio. La operacion no consolida
+        efectos nuevos.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - IDEMPOTENCY_CONFLICT
+                      - VERSION_CONFLICT
+                      - REFERRAL_DUPLICATE
+                      - REFERRAL_STATE_CONFLICT
+                      - REFERRAL_IDENTITY_ERROR
+                      - ACTIVE_REFERRED_APPOINTMENT
+                      - REFERRAL_SCHEDULING_PENDING
+                      - SLOT_UNAVAILABLE
+                      - APPOINTMENT_CONFLICT
+                      - APPOINTMENT_INTENT_NOT_COMMITTED
+                      - REFERRAL_ELIGIBILITY_FAILED
+                      - APPOINTMENT_LIMIT
+    Error429:
+      description: Umbral de abuso aplicable alcanzado.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - ABUSE_LIMIT_TRIGGERED
+    Error500:
+      description: Fallo interno sanitizado. No interpretar como evidencia de reversion.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - INTERNAL_SERVER_ERROR
+    Error503:
+      description: >-
+        Servicio indisponible o resultado no verificable. Reintentar con la misma clave en
+        mutaciones.
+      headers:
+        X-Correlation-Id:
+          $ref: "#/components/headers/Correlation"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/ErrorShape"
+              - properties:
+                  code:
+                    type: string
+                    enum:
+                      - SERVICE_UNAVAILABLE
+                      - REFERRAL_RESULT_UNCERTAIN
