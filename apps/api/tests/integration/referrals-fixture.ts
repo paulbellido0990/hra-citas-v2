@@ -1,0 +1,69 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+import { createAppointmentsTestDatabase, queryOne } from './appointments-fixture.js';
+
+export const historicalReferralMigrations = [
+  '0001_init_auth_roles',
+  '0002_hra_catalogs',
+  '0003_medical_schedules',
+  '0004_scheduling_audit_actions',
+  '0005_appointment_booking',
+  '0006_appointment_audit_actions',
+  '0007_appointment_demo_eligibility',
+  '0008_appointment_assistance_impacts',
+  '0009_appointment_impact_checkpoint',
+  '0010_appointment_outcome_scope',
+] as const;
+
+export async function createReferralsTestDatabase() {
+  const fixture = await createAppointmentsTestDatabase();
+  try {
+    const client = await fixture.connect();
+    const { name } = await queryOne<{ name: string }>(client, 'SELECT current_database() AS name');
+    if (
+      !/^hra_test_appointments_[a-f0-9]{32}$/.test(name) ||
+      new URL(fixture.url).pathname !== '/' + name
+    ) {
+      throw new Error('Expected an isolated SPEC-005 test database created by the fixture.');
+    }
+
+    return {
+      ...fixture,
+      name,
+      async deployHistoricalPrefix() {
+        await fixture.deployLegacy(historicalReferralMigrations);
+      },
+      async verifyHistoricalChecksums() {
+        const applied = await client.query<{
+          migration_name: string;
+          checksum: string;
+        }>(
+          `SELECT migration_name, checksum FROM _prisma_migrations
+           WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
+           ORDER BY migration_name LIMIT $1`,
+          [historicalReferralMigrations.length],
+        );
+        for (const [index, migration] of historicalReferralMigrations.entries()) {
+          const source = readFileSync(
+            new URL('../../prisma/migrations/' + migration + '/migration.sql', import.meta.url),
+            'utf8',
+          );
+          // Prisma accepts migration checksums from either checkout line-ending convention.
+          const normalized = source.replaceAll('\r\n', '\n');
+          const hashes = [normalized, normalized.replaceAll('\n', '\r\n')].map((content) =>
+            createHash('sha256').update(content).digest('hex'),
+          );
+          const row = applied.rows[index];
+          if (row?.migration_name !== migration || !hashes.includes(row.checksum)) {
+            throw new Error('Missing or altered historical migration: ' + migration);
+          }
+        }
+        return applied.rows;
+      },
+    };
+  } catch (error) {
+    await fixture.dispose();
+    throw error;
+  }
+}

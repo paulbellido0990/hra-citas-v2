@@ -21,7 +21,7 @@ description: "Tareas de implementación de SPEC-005 para referencias hospitalari
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-- [ ] T001 Preparar el destino aislado y el arnés común en `apps/api/tests/integration/referrals-fixture.ts`, reutilizando `apps/api/tests/integration/appointments-fixture.ts`. Verificar loopback, base efímera identificada, Docker/PostgreSQL, Mailpit de regresión y cierre de recursos. Fijar el modo de prueba de migraciones por prefijo para base limpia y base SPEC-001–004, sin escribir en desarrollo.
+- [X] T001 Preparar el destino aislado y el arnés común en `apps/api/tests/integration/referrals-fixture.ts`, reutilizando `apps/api/tests/integration/appointments-fixture.ts`. Verificar loopback, base efímera identificada, Docker/PostgreSQL, Mailpit de regresión y cierre de recursos. Fijar el modo de prueba de migraciones por prefijo para base limpia y base SPEC-001–004, sin escribir en desarrollo.
 - [ ] T002 [P] Inventariar los checksums de 0001–0010 en `apps/api/prisma/migrations/`, verificar Node/npm y las resoluciones de `package-lock.json`, y registrar la línea base de regresión mediante `scripts/dev/verify-spec001.ps1` sobre TEST. Mantener contratos, migraciones y dependencias históricas fuera del nuevo delta.
 
 ## Phase 2: Foundational (Blocking Prerequisites)
