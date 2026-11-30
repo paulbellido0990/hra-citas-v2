@@ -8,10 +8,12 @@ import {
 } from '../../shared/http/idempotency.middleware.js';
 import { hashOpaqueToken, secureCompareHexHashes } from '../../shared/security/tokens.js';
 import { authorizeInTransaction, type AccessActor } from '../access-control/transactional-authz.js';
+import { appointmentPermission } from '../appointments/appointment-authz.js';
+import { linkedPatient } from '../appointments/booking.service.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import { lockSchedulingEstablishment } from '../medical-schedules/scheduling-transaction.js';
 import { authorizeReferralWork, lockReferral } from './referral-authorization.js';
-import type { ReferralWorkPermission } from './referral-permissions.js';
+import { referralPermission, type ReferralWorkPermission } from './referral-permissions.js';
 
 type ReferralContext = {
   tx: Prisma.TransactionClient;
@@ -20,7 +22,7 @@ type ReferralContext = {
   referral: Awaited<ReturnType<typeof lockReferral>> | null;
 };
 type ReferralMutation = {
-  status: 200 | 201;
+  status: 200 | 201 | 204;
   body: Prisma.InputJsonObject;
   targetId: string;
   reasonCode?: string;
@@ -31,19 +33,22 @@ export async function runReferralTransaction(options: {
   audit: AuditRepository;
   actor: AccessActor;
   correlationId: string;
-  permission: ReferralWorkPermission;
+  permission: ReferralWorkPermission | typeof referralPermission.authorizeSchedule;
   operation: string;
   action: AuditAction;
   referralId?: string;
   suppliedKey: string | undefined;
   intent: unknown;
   clock?: () => Date;
+  resolveTargetAccount?: (tx: Prisma.TransactionClient) => Promise<string | undefined>;
+  beforeAccountLocks?: (tx: Prisma.TransactionClient) => Promise<void>;
   authorizeObject?: (context: ReferralContext) => Promise<void>;
   mutate: (context: ReferralContext) => Promise<ReferralMutation>;
 }) {
   const { prisma, audit, actor, correlationId, permission, operation, action } = options;
   const { accountId } = actor.session;
   const clock = options.clock ?? (() => new Date());
+  const patientAction = permission.action === 'authorize_schedule';
   try {
     const key = parseRequiredIdempotencyKey(options.suppliedKey);
     const lock = deriveAdvisoryLockKey(accountId, operation, key);
@@ -56,18 +61,44 @@ export async function runReferralTransaction(options: {
     return await prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lock}::bigint)`;
-        await authorizeInTransaction(tx, actor, permission, clock, { requireMfa: true });
+        await options.beforeAccountLocks?.(tx);
+        const targetId = await options.resolveTargetAccount?.(tx);
+        const sessionOptions = { requireMfa: !patientAction, targetId };
+        await authorizeInTransaction(tx, actor, permission, clock, sessionOptions);
+        if (patientAction) {
+          await authorizeInTransaction(
+            tx,
+            actor,
+            appointmentPermission.authorizeAssistance,
+            clock,
+            sessionOptions,
+          );
+        }
         const establishmentId = await lockSchedulingEstablishment(tx);
         const readClock = async () =>
           options.clock?.() ??
           (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
         let now = await readClock();
-        await authorizeReferralWork(tx, actor, permission, () => now, establishmentId);
+        if (permission.action !== 'authorize_schedule') {
+          await authorizeReferralWork(tx, actor, permission, () => now, establishmentId);
+        }
         const referral = options.referralId
           ? await lockReferral(tx, options.referralId, establishmentId)
           : null;
         now = await readClock();
-        await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa: true });
+        await authorizeInTransaction(tx, actor, permission, () => now, sessionOptions);
+        if (patientAction) {
+          await authorizeInTransaction(
+            tx,
+            actor,
+            appointmentPermission.authorizeAssistance,
+            () => now,
+            sessionOptions,
+          );
+          if (!referral || referral.patientId !== (await linkedPatient(tx, accountId))) {
+            throw new HttpError(404, 'NOT_FOUND', 'Referencia no encontrada.');
+          }
+        }
         const context = { tx, establishmentId, now, referral };
         await options.authorizeObject?.(context);
 

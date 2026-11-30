@@ -38,6 +38,7 @@ export async function runAppointmentTransaction<T>(options: {
   intent: Parameters<typeof computeIdempotencyRequestHash>[0]['body'];
   auditTargetId?: string;
   clock?: () => Date;
+  advisoryLockKey?: bigint;
   resolveTargetAccount?: (tx: Tx) => Promise<string>;
   authorizeObject: (context: AppointmentTransactionContext) => Promise<T>;
   authorizeReplay?: (
@@ -52,7 +53,7 @@ export async function runAppointmentTransaction<T>(options: {
   const clock = options.clock ?? (() => new Date());
   try {
     const key = parseRequiredIdempotencyKey(options.suppliedKey);
-    const lock = deriveAdvisoryLockKey(actorAccountId, operation, key);
+    const lock = options.advisoryLockKey ?? deriveAdvisoryLockKey(actorAccountId, operation, key);
     const keyDigest = hashOpaqueToken(key);
     const intentDigest = computeIdempotencyRequestHash({ operation, body: options.intent });
     const selector = { actorAccountId, operation, keyDigest };

@@ -5,9 +5,11 @@ import { HttpError } from '../../shared/http/errors.js';
 import type { AccessActor } from '../access-control/transactional-authz.js';
 import { authorizeReferralWork } from './referral-authorization.js';
 import { referralPermission as p, type ReferralWorkPermission } from './referral-permissions.js';
+import { inspectReferralScheduling } from './referral-scheduling.service.js';
+import { projectReturn } from './referral-identity.js';
 
-export const referralLabel = 'Referencia simulada - no es REFCON oficial';
-export const referralUuid = z.uuid().transform((value) => value.toLowerCase());
+import { referralLabel, referralUuid } from './referral-identity.js';
+export { referralLabel, referralUuid } from './referral-identity.js';
 export const referralState = z.enum([
   'RECEIVED',
   'IN_REVIEW',
@@ -300,14 +302,28 @@ export async function getReferralWork(
   const row = await tx.referral.findFirst({ where: { id, establishmentId }, include: workRead });
   if (!row) throw new HttpError(404, 'NOT_FOUND', 'Referencia no encontrada.');
   const revision = row.currentRevision;
+  const scheduling = await inspectReferralScheduling(tx, id);
+  const returned = await tx.referralReturn.findUnique({ where: { referralId: id } });
+  const returnEvent = returned
+    ? await tx.referralEvent.findFirst({
+        where: { referralId: id, action: 'RECORD_RETURN' },
+        select: { sequence: true },
+      })
+    : null;
+  const appointment =
+    scheduling.appointments.find(({ state }) => state !== 'CANCELLED') ??
+    scheduling.appointments[0];
   return {
     item: projectWork(row),
     patientId: row.patientId,
     revision: projectReferralRevision(revision),
     identityError: row.identityError,
-    consistencyIncident: false,
-    pendingAttemptId: null,
-    programming: 'NOT_SCHEDULED',
-    return: null,
+    consistencyIncident: scheduling.inconsistent,
+    pendingAttemptId: scheduling.pending?.id ?? null,
+    programming:
+      scheduling.inconsistent || scheduling.pending
+        ? 'PENDING_VERIFICATION'
+        : (appointment?.state ?? 'NOT_SCHEDULED'),
+    return: returned && returnEvent ? projectReturn(returned, returnEvent.sequence) : null,
   };
 }

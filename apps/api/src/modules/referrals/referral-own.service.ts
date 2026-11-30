@@ -10,6 +10,7 @@ import {
   referralLabel,
 } from './referral-intake.service.js';
 import { referralPermission } from './referral-permissions.js';
+import { inspectReferralScheduling } from './referral-scheduling.service.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -38,15 +39,20 @@ export async function readOwnReferral<T>(
 
 const ownFields = { id: true, folio: true, state: true, version: true } as const;
 
-function projectOwn(row: Pick<Referral, keyof typeof ownFields>) {
+async function projectOwn(tx: Tx, row: Pick<Referral, keyof typeof ownFields>) {
+  const state = await inspectReferralScheduling(tx, row.id);
+  const unsafe = state.pending || state.inconsistent;
+  const appointment = unsafe
+    ? undefined
+    : (state.appointments.find(({ state }) => state !== 'CANCELLED') ?? state.appointments[0]);
   return {
     referralId: row.id,
     folio: row.folio,
     state: row.state,
     referenceVersion: row.version,
-    programming: 'NOT_SCHEDULED',
-    appointmentId: null,
-    ticketId: null,
+    programming: unsafe ? 'PENDING_VERIFICATION' : (appointment?.state ?? 'NOT_SCHEDULED'),
+    appointmentId: appointment?.id ?? null,
+    ticketId: appointment?.assignments[0]?.ticket?.id ?? null,
     simulationLabel: referralLabel,
   };
 }
@@ -77,7 +83,7 @@ export async function listOwnReferrals(
     skip: previous ? 1 : 0,
     take: page.limit + 1,
   });
-  const items = rows.slice(0, page.limit).map(projectOwn);
+  const items = await Promise.all(rows.slice(0, page.limit).map((row) => projectOwn(tx, row)));
   return {
     items,
     nextCursor:
@@ -98,5 +104,5 @@ export async function getOwnReferral(
     select: ownFields,
   });
   if (!row) throw new HttpError(404, 'NOT_FOUND', 'Referencia no encontrada.');
-  return projectOwn(row);
+  return projectOwn(tx, row);
 }

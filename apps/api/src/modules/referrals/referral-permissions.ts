@@ -16,7 +16,7 @@ export const referralPermission = {
   readOwn: permission('read_own'),
   authorizeSchedule: permission('authorize_schedule'),
 } as const;
-type ReferralPermission = (typeof referralPermission)[keyof typeof referralPermission];
+export type ReferralPermission = (typeof referralPermission)[keyof typeof referralPermission];
 export type ReferralWorkPermission = Exclude<
   ReferralPermission,
   (typeof referralPermission)['readOwn' | 'authorizeSchedule']

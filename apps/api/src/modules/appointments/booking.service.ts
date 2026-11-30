@@ -69,13 +69,27 @@ export async function confirmAppointment(
     patientId: string;
     actorAccountId: string;
     slotId: string;
-    modality: AppointmentModality;
-    channel: 'OWN' | 'ASSISTED';
-  },
+  } & (
+    | {
+        modality: Exclude<AppointmentModality, 'REFERRED'>;
+        channel: 'OWN' | 'ASSISTED';
+        referral?: never;
+      }
+    | { modality: 'REFERRED'; channel: 'ASSISTED'; referral: { id: string; specialtyId: string } }
+  ),
 ) {
   const { tx, now } = context;
-  await assertDemoEligibility(tx, request.patientId, request.modality, now);
+  if (request.modality !== 'REFERRED') {
+    await assertDemoEligibility(tx, request.patientId, request.modality, now);
+  }
   const slot = await loadBookableSlot(tx, request.slotId, now);
+  if (request.referral && request.referral.specialtyId !== slot.specialtyId) {
+    throw new HttpError(
+      409,
+      'REFERRAL_ELIGIBILITY_FAILED',
+      'El cupo no corresponde a la referencia.',
+    );
+  }
   const conflicts = await tx.$queryRaw<{ same_specialty_day: boolean; overlap: boolean }[]>`
     SELECT (specialty_id = ${slot.specialtyId}::uuid AND local_date = ${slot.localDate}::date)
         AS same_specialty_day,
@@ -104,6 +118,7 @@ export async function confirmAppointment(
       channel: request.channel,
       createdAt: now,
       demoTermsAccepted: request.modality === 'PARTICULAR' ? true : null,
+      referralId: request.referral?.id,
     },
   });
   const assignment = await addAssignment(context, appointmentId, 1, slot);

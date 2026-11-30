@@ -52,6 +52,25 @@ export async function changeOwnAppointment(
     );
   }
   const target = move ? await loadBookableSlot(tx, move.targetSlotId, now) : undefined;
+  if (target && appointment.referralId) {
+    const linked = await tx.referral.findFirst({
+      where: {
+        id: appointment.referralId,
+        patientId,
+        establishmentId: context.establishmentId,
+        state: 'ACCEPTED',
+        currentRevision: { requestedSpecialtyId: target.specialtyId },
+      },
+      select: { id: true },
+    });
+    if (!linked) {
+      throw new HttpError(
+        409,
+        'SLOT_UNAVAILABLE',
+        'El cupo no corresponde a la especialidad de la referencia.',
+      );
+    }
+  }
   if (target) {
     const conflicts = await tx.$queryRaw<{ sameDay: boolean }[]>`
       SELECT (specialty_id=${target.specialtyId}::uuid AND local_date=${target.localDate}::date) AS "sameDay"

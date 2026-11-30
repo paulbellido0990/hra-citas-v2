@@ -93,7 +93,7 @@ export async function createReferralsTestDatabase() {
   }
 }
 
-export async function createReferralHttpFixture() {
+export async function createReferralHttpFixture(logger = createLogger({ level: 'silent' })) {
   const database = await createReferralsTestDatabase();
   try {
     database.deploy();
@@ -104,7 +104,7 @@ export async function createReferralHttpFixture() {
     const app = createApp({
       db: database.db,
       clock: () => new Date(now),
-      logger: createLogger({ level: 'silent' }),
+      logger,
       env: parseEnv({
         ...process.env,
         DATABASE_URL: database.url,
