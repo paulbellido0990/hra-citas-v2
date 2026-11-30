@@ -14,6 +14,13 @@ export async function checkReferralViewports(page: Page) {
       width,
     );
     if (width === 320) continue;
+    const skip = page.getByRole('link', { name: 'Saltar al contenido principal' });
+    await skip.focus();
+    await expect(skip).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(skip).not.toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(skip).toBeFocused();
     const report = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
       .analyze();

@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { signInReferralBrowser, withReferralBrowser } from './referral-browser-fixture';
+import {
+  checkReferralViewports,
+  signInReferralBrowser,
+  withReferralBrowser,
+} from './referral-browser-fixture';
 
 test('SPEC-005 observes, corrects and resubmits a referral across two authorized employees', async ({
   page,
@@ -41,5 +45,6 @@ test('SPEC-005 observes, corrects and resubmits a referral across two authorized
     await expect(page.getByRole('list', { name: 'Historial administrativo' })).toContainText(
       'Observación',
     );
+    await checkReferralViewports(page);
   });
 });

@@ -51,7 +51,27 @@ test('SPEC-005 schedules and reads a referred ticket through the holder and priv
     await page.getByRole('link', { name: 'Conformidades recibidas' }).click();
     await page.getByRole('button', { name: 'Consultar conformidades' }).press('Enter');
     await page.getByLabel('Confirmo la programación solicitada').check();
+    const retryKeys: Array<string | undefined> = [];
+    await page.route('**/admin/referrals/*/schedule', async (route) => {
+      retryKeys.push(route.request().headers()['idempotency-key']);
+      if (retryKeys.length > 1) {
+        await route.fallback();
+        return;
+      }
+      const url = new URL(route.request().url());
+      const discarded = await route.fetch({
+        url: `http://127.0.0.1:${bound.port}${url.pathname}${url.search}`,
+      });
+      expect(discarded.status()).toBe(201);
+      await discarded.dispose();
+      await route.abort('failed');
+    });
     await page.getByRole('button', { name: 'Confirmar cita referida' }).press('Enter');
+    await expect(page.getByRole('alert')).toBeVisible();
+    await page.getByRole('button', { name: 'Confirmar cita referida' }).press('Enter');
+    expect(retryKeys).toHaveLength(2);
+    expect(retryKeys[0]).toBeTruthy();
+    expect(retryKeys[1]).toBe(retryKeys[0]);
     await expect(page.getByText('Cita referida confirmada.', { exact: true })).toBeVisible();
     await checkReferralViewports(page);
     await signInReferralBrowser(page, f.patient.cookie);
