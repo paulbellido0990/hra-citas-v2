@@ -40,6 +40,7 @@ export function Layout() {
     ...NAVIGATION_ITEMS,
     ...(state.status === 'authenticated' ? [{ to: '/catalogos', label: 'Catálogos HRA' }] : []),
     ...(canManageCatalogs ? [{ to: '/admin/catalogos', label: 'Administrar catálogos' }] : []),
+    ...(canBook ? [{ to: '/mi-portal', label: 'Mi portal' }] : []),
     ...(canBook ? [{ to: '/mis-citas', label: 'Mis citas' }] : []),
     ...(canBook ? [{ to: '/mis-referencias', label: 'Mis referencias' }] : []),
     ...(canSchedule ? [{ to: '/admin/pacientes', label: 'Pacientes HRA' }] : []),
