@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ReferralReviewPanel } from './ReferralReviewPanel';
 import { Link, useParams } from 'react-router';
 import { httpClient } from '../../shared/api/httpClient';
 import {
@@ -119,13 +120,12 @@ function ReferralDetail({ id }: { id: string }) {
   const [detail, setDetail] = useState<WorkDetail>();
   const feedback = useFeedback();
   const { run } = feedback;
+  const refresh = useCallback(async () => {
+    setDetail((await httpClient.get<WorkDetail>(referralRoot + '/' + encodeURIComponent(id))).data);
+  }, [id]);
   useEffect(() => {
-    void run(async () => {
-      setDetail(
-        (await httpClient.get<WorkDetail>(referralRoot + '/' + encodeURIComponent(id))).data,
-      );
-    });
-  }, [id, run]);
+    void run(refresh);
+  }, [refresh, run]);
   return (
     <section className={panel}>
       <h1 className="text-2xl font-bold break-all">
@@ -153,6 +153,7 @@ function ReferralDetail({ id }: { id: string }) {
           </div>
         </dl>
       )}
+      {detail && <ReferralReviewPanel detail={detail} refresh={refresh} />}
       <Link to={workPath} className={link}>
         Volver a referencias recibidas
       </Link>

@@ -62,12 +62,12 @@ description: "Tareas de implementación de SPEC-005 para referencias hospitalari
 
 - [X] T014 [P] [US2] Escribir y ejecutar RED HTTP en `apps/api/tests/contract/referrals-review.contract.test.ts` para `listReferralHistory`, `startReferralReview`, `observeReferral`, `correctObservedReferral`, `resubmitObservedReferral` y `decideReferral`. Cubrir campos inmutables, versión, motivos, permisos por acción y proyección laboral. AC-005–010. Depende de T012.
 - [X] T015 [P] [US2] Escribir y ejecutar RED unitario y físico en `apps/api/tests/unit/referral-review.unit.test.ts` y `apps/api/tests/integration/referrals-review.test.ts`. Cubrir preparador sin posibilidad de revisar, observar o decidir su versión, corrección válida y rechazo de identidad, historia de versiones, motivos, aceptar/rechazar simultáneos en ambos órdenes, revocación durante espera y ausencia de efecto tras fallo de auditoría. UT-09 y UT-11, FR-003–005/010, SC-002. Depende de T012.
-- [ ] T016 [P] [US2] Escribir y ejecutar RED Playwright en `apps/web/tests/e2e/spec005-referral-review.spec.ts` para el recorrido entre preparador y evaluador, observación con motivo, corrección, reenvío e historial. E2E-08, recorrido B. Depende de T013.
+- [X] T016 [P] [US2] Escribir y ejecutar RED Playwright en `apps/web/tests/e2e/spec005-referral-review.spec.ts` para el recorrido entre preparador y evaluador, observación con motivo, corrección, reenvío e historial. E2E-08, recorrido B. Depende de T013.
 
 ### Implementation for User Story 2
 
 - [X] T017 [US2] Implementar transiciones, historial y versiones en `apps/api/src/modules/referrals/referral-review.service.ts` y `apps/api/src/modules/referrals/referrals.routes.ts`. Distinguir revisión documental de versión de concurrencia, preservar identidad y procedencia, exigir motivos y registrar rechazo cuando corresponda. Acreditar que aceptar no crea cita ni cupo. Llevar T014/T015 a GREEN. RF-039–041, AC-005–010, FR-003–005/010, SC-002/004, NFR-003. Depende de T014, T015.
-- [ ] T018 [US2] Incorporar acciones de evaluación, corrección e historial en `apps/web/src/features/referrals/ReferralWorkPage.tsx` y `apps/web/src/features/referrals/ReferralReviewPanel.tsx`, con control de versión y feedback accesible. Llevar T016 a GREEN. Depende de T016, T017.
+- [X] T018 [US2] Incorporar acciones de evaluación, corrección e historial en `apps/web/src/features/referrals/ReferralWorkPage.tsx` y `apps/web/src/features/referrals/ReferralReviewPanel.tsx`, con control de versión y feedback accesible. Llevar T016 a GREEN. Depende de T016, T017.
 
 ## Phase 5: User Story 3 - Consultar el estado propio (Priority: P1)
 
