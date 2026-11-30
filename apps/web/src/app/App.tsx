@@ -4,6 +4,7 @@ import { AdmissionAppointmentsPage } from '../features/appointments/AdmissionApp
 import { ReferralIntakePage } from '../features/referrals/ReferralIntakePage';
 import { ReferralWorkPage } from '../features/referrals/ReferralWorkPage';
 import { OwnReferralsPage } from '../features/referrals/OwnReferralsPage';
+import { AssignedReferredSchedulingPage } from '../features/referrals/ReferredSchedulingPanel';
 import { Link, Route, Routes } from 'react-router';
 import { MfaEnrollPage } from '../features/mfa/MfaEnrollPage';
 import { MfaVerifyPage } from '../features/mfa/MfaVerifyPage';
@@ -167,6 +168,10 @@ export function App() {
           <Route path="/admin/citas" element={<AdmissionAppointmentsPage />} />
           <Route path="/admin/referencias" element={<ReferralWorkPage />} />
           <Route path="/admin/referencias/recepcion" element={<ReferralIntakePage />} />
+          <Route
+            path="/admin/referencias/conformidades"
+            element={<AssignedReferredSchedulingPage />}
+          />
           <Route path="/admin/referencias/:referralId" element={<ReferralWorkPage />} />
           <Route path="/disponibilidad" element={<AvailabilityPage />} />
           <Route path="/admin/programacion" element={<SchedulingAdminPage />} />

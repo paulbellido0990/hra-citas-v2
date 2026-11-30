@@ -1,21 +1,35 @@
 import { once } from 'node:events';
 import type { Page } from '@playwright/test';
+import { expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { createReferralHttpFixture } from '../../../api/tests/integration/referrals-fixture.js';
 import { schedulingOrigin } from '../../../api/tests/integration/scheduling-http-fixture.js';
 
 const api = new URL(process.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:4000/api/v1');
 
+export async function checkReferralViewports(page: Page) {
+  for (const width of [1280, 360, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    if (width === 320) continue;
+    const report = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    expect(report.violations.map(({ id }) => id)).toEqual([]);
+  }
+}
+
 export async function signInReferralBrowser(page: Page, cookie: string) {
-  await page
-    .context()
-    .addCookies([
-      {
-        name: 'hra_sid',
-        value: cookie.slice('hra_sid='.length),
-        url: schedulingOrigin,
-        httpOnly: true,
-      },
-    ]);
+  await page.context().addCookies([
+    {
+      name: 'hra_sid',
+      value: cookie.slice('hra_sid='.length),
+      url: schedulingOrigin,
+      httpOnly: true,
+    },
+  ]);
 }
 
 export async function withReferralBrowser(

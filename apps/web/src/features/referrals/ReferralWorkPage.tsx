@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ReferralReviewPanel } from './ReferralReviewPanel';
+import { ReferralReturnPanel } from './ReferralReturnPanel';
+import { ReferredReconciliationPanel } from './ReferredSchedulingPanel';
 import { ReferralSimulationLabel } from './ReferralFeedback';
 import { Link, useParams } from 'react-router';
 import { httpClient } from '../../shared/api/httpClient';
@@ -66,9 +68,14 @@ function ReferralWorklist() {
     <section className={panel}>
       <h1 className="text-2xl font-bold">Referencias recibidas</h1>
       <ReferralSimulationLabel />
-      <Link to={workPath + '/recepcion'} className={link}>
-        Registrar recepción
-      </Link>
+      <div className="flex flex-wrap gap-3">
+        <Link to={workPath + '/recepcion'} className={link}>
+          Registrar recepción
+        </Link>
+        <Link to={workPath + '/conformidades'} className={link}>
+          Conformidades recibidas
+        </Link>
+      </div>
       <form onSubmit={submit} className={grid}>
         <Select
           name="state"
@@ -154,6 +161,11 @@ function ReferralDetail({ id }: { id: string }) {
         </dl>
       )}
       {detail && <ReferralReviewPanel detail={detail} refresh={refresh} />}
+      {detail?.consistencyIncident && (
+        <p role="alert">La programación requiere verificar la evidencia antes de continuar.</p>
+      )}
+      {detail && <ReferralReturnPanel detail={detail} refresh={refresh} />}
+      {detail && <ReferredReconciliationPanel detail={detail} refresh={refresh} />}
       <Link to={workPath} className={link}>
         Volver a referencias recibidas
       </Link>

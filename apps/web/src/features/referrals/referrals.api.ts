@@ -27,6 +27,11 @@ export type WorkDetail = {
   patientId: string;
   revision: { ordinal: number; issueDate: string; sourceRef: string; sourceReceivedAt: string };
   identityError: boolean;
+  programming:
+    'NOT_SCHEDULED' | 'PENDING_VERIFICATION' | 'CONFIRMED' | 'CANCELLED' | 'ATTENDED' | 'NO_SHOW';
+  consistencyIncident: boolean;
+  pendingAttemptId: string | null;
+  return: { outcome: 'ATTENDED' | 'NO_SHOW'; simulationLabel: string } | null;
 };
 
 export async function listReferralOrigins(cursor: string | null = null) {

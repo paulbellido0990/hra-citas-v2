@@ -10,6 +10,7 @@ import {
 } from '../medical-schedules/SchedulingControls';
 import { referralStates, type Page } from './referrals.api';
 import { ReferralSimulationLabel } from './ReferralFeedback';
+import { ReferredConsentPanel } from './ReferredSchedulingPanel';
 
 const ownPath = '/mis-referencias';
 const link = 'inline-flex min-h-11 items-center text-sky-900 underline break-all';
@@ -116,6 +117,9 @@ function OwnDetail({ id }: { id: string }) {
       <Link className={link} to={ownPath}>
         Volver a mis referencias
       </Link>
+      {item?.state === 'ACCEPTED' && ['NOT_SCHEDULED', 'CANCELLED'].includes(item.programming) && (
+        <ReferredConsentPanel referralId={item.referralId} version={item.referenceVersion} />
+      )}
     </section>
   );
 }
