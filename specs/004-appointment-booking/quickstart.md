@@ -204,3 +204,48 @@ Escribe `salir` para retirar los recursos propios, o usa el mismo
 comando con `--stop "<directorio temporal impreso>"`. El laboratorio
 elimina su base desechable y sus credenciales al cerrar. T028, T031 y
 SC-007 continúan pendientes hasta documentar la sesión humana.
+
+## COM-062 — Revisión humana del escenario F
+
+Evidencia aportada por el revisor humano para el laboratorio TEST sintético
+preparado en `a62f978`. Dictamen **APROBADO CON OBSERVACIÓN MENOR**.
+El revisor informó **13/13 comprobaciones funcionales** y **5/5
+comprobaciones visuales móviles**. Confirmó directamente la navegación
+mediante teclado y el Narrador de Windows.
+
+| Cuenta sintética | Fecha y hora de Lima | Estado final observado |
+| --- | --- | --- |
+| Paciente A | 02/12/2026 09:00 | Confirmada |
+| Paciente A | 02/12/2026 08:40 | Cancelada |
+| Paciente A | 01/12/2026 08:00 | Atendida |
+| Paciente B | 02/12/2026 08:00 | Confirmada |
+| Paciente B | 01/12/2026 08:20 | No asistió |
+
+El revisor confirmó que la cita recuperada del Paciente B conservó su
+ticket vigente, que los tickets históricos estuvieron disponibles, que el
+cupo cancelado del Paciente A se liberó y que el ámbito de Admisión quedó
+sin citas pendientes. El trámite con conformidad mostró «Trámite
+confirmado».
+
+En móvil revisó Mis citas, cancelación y reprogramación, tickets históricos
+y vigentes, disponibilidad y el panel de Admisión. La resolución objetivo
+fue 320 × 720 px. El revisor no observó superposiciones ni desbordamiento
+horizontal visible. Algunas capturas carecen de las dimensiones del
+navegador. La evidencia no identifica navegador y versión, versión del
+Narrador, tamaño de escritorio ni una comprobación manual de contraste,
+orden y retorno del foco y anuncios de todos los estados de AC-025 por
+recorrido y tamaño.
+
+**OBS-001.** Alineación visual mejorable de la casilla de confirmación de
+cancelación en pantallas móviles estrechas. La revisión la clasifica como
+menor y no bloqueante. El código de interfaz queda fuera de esta observación.
+
+La evidencia humana complementa los resultados de Chromium, axe-core y
+contraste automatizado de este quickstart. T028 y SC-007 permanecen
+pendientes de los datos y comprobaciones manuales faltantes. T031 conserva
+su dependencia de T028. Los resultados comunicados aplican al escenario
+observado y no constituyen certificación integral WCAG 2.2 AA.
+
+COM-062 identifica esta intervención local de SPEC-004. En el Anexo A de
+D3 y D4, COM-062 identifica una intervención de referencias. Se preserva
+la numeración maestra y los commits previos.
