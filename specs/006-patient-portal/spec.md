@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-30 (America/Lima)
 
-**Status**: Clarify completado — Lista para auditoría documental previa a Plan
+**Status**: Especificación, Plan y Tasks remediados tras Analyze — Pendiente autorización de Implement (sin código implementado)
 
 **Input**: HRA Citas V2 — SPEC-006 — `patient-portal` — objetivo `v0.6.0`. Requisitos de origen D4 `RF-009`–`RF-015` y `RF-034`, trazabilidad `E2E-01`–`E2E-03`, Constitución 1.0.0, delimitación exclusiva del Hospital Regional de Ayacucho (HRA) y datos sintéticos sobre la línea base integrada `4f0b9f4a22f794febaed38ce5c5c0d2242878b39` (`SPEC-001`–`SPEC-005`).
 

@@ -65,11 +65,15 @@ Diseño técnico aditivo sobre PostgreSQL 16 y Prisma 7. Conserva intactos los e
 - **Triggers físicos sobre `hospital_records`**:
   - `trg_hospital_records_immutable_identity` (`BEFORE UPDATE FOR EACH ROW`): bloquea cualquier cambio en `id`, `synthetic_dni`, `hra_history_code`, `is_synthetic`, `created_at`, `data_source`, `data_recorded_at` o `created_by_account_id`, o decremento de `version`.
   - `trg_hospital_records_no_delete` (`BEFORE DELETE FOR EACH ROW`): lanza excepción `hospital_records cannot be physically deleted`.
-- **Siembra no destructiva (`synthetic.seed.ts`)**: `hospitalRecord.upsert` utiliza `update: {}` y `create: { ...record, dataSource: 'DEMO_SEED' }`.
+- **Siembra no destructiva y compatible con cortes históricos (`synthetic.seed.ts`, `F-01`, `F-03`)**:
+  - Antes de insertar `SYNTHETIC_HOSPITAL_RECORDS`, `synthetic.seed.ts` inspecciona `information_schema.columns` (`hospital_records.data_source`). Si la base está en un corte pre-`0017` (`0001`–`0002`, `0001`–`0004`, `0001`–`0010`, `0001`–`0015`), inserta con SQL parametrizado no destructivo usando únicamente columnas legadas (`id`, `synthetic_dni`, `hra_history_code`, `full_name`, `is_synthetic`, `ON CONFLICT (synthetic_dni) DO NOTHING`, con UUID generado en Node/PostgreSQL); si `0017` ya existe, inserta con `data_source = 'DEMO_SEED'` y `ON CONFLICT (synthetic_dni) DO NOTHING` (sin sobrescribir ediciones previas).
+  - Cuando `options.historicalCatalogsOnly === true` o cuando el esquema histórico aún no contiene `0017`, `includePermission` excluye los 5 permisos nuevos de `SPEC-006` (`notification_consent:*` y `hospital_record:create_manual|lookup|correct`) preservando intactos los permisos históricos `hospital_record:read_own_linked` y `hospital_record:link_account` de `SPEC-001`.
+  - La semilla global mantiene **0 `digital_accounts`** y **0 `hospital_record_scopes`**; las consultas de actualización en `apps/api/tests/integration/referrals-foundation.test.ts` (`L77`) utilizan `select: { id: true }` para no leer implícitamente columnas de `0017` sobre cortes `0001`–`0010`, preservando intactos los checksums `0001`–`0015`.
+- **Frontera estrictamente sintética en operaciones de negocio (`F-06`)**: todas las operaciones nuevas (`GET /patient-portal/summary`, `POST /admin/hospital-records/lookup`, `GET/PATCH /admin/hospital-records/{recordId}`, `GET /admin/hospital-records/{recordId}/corrections` y replays asociados) filtran explícitamente `is_synthetic = true`, tratando cualquier registro heredado con `is_synthetic = false` como inexistente (`404 NOT_FOUND` tras validar autorización), sin proyectarlo ni modificarlo.
 
-## 4. Autoridad única de elegibilidad SIS (`appointment_demo_eligibility`, `OBS-006-02`, `OBS-006-06`)
+## 4. Autoridad única de elegibilidad SIS (`DemoEligibility` / `appointment_demo_eligibility`, `OBS-006-02`, `OBS-006-06`, `F-07`)
 
-Sin cambios de esquema sobre `appointment_demo_eligibility` (`0007_appointment_demo_eligibility`).
+Sin cambios de esquema sobre el modelo Prisma `DemoEligibility` (tabla física `appointment_demo_eligibility`, migración `0007_appointment_demo_eligibility`; columnas restringidas: `patient_id`, `modality`, `decision`, `valid_from`, `valid_until`, `fixture_ref`).
 
 - **Derivación en lectura** al instante `now`:
   - Fila `modality = 'SIS'` con `valid_from <= now AND (valid_until IS NULL OR now < valid_until)`: `decision = 'ELIGIBLE'` → `SIS_SIMULATED_ELIGIBLE`; `decision = 'INELIGIBLE'` → `SIS_SIMULATED_INELIGIBLE`.
@@ -97,6 +101,8 @@ Sin cambios de esquema sobre `appointment_demo_eligibility` (`0007_appointment_d
 | `establishment_id` | `UUID` | PK compuesta, FK → `hra_establishment(id)` `ON DELETE RESTRICT` |
 | `action` | `VARCHAR(32)` | PK compuesta, `CHECK (action IN ('create_manual', 'lookup', 'correct'))` |
 | `revoked_at` | `TIMESTAMPTZ(6)` | `NULL` mientras esté vigente |
+
+- Aprovisionada exclusivamente en fixtures y laboratorios TEST explícitamente autorizados tras existir `0017`, mediante inserción no destructiva (`createMany({ skipDuplicates: true })`) que preserva `revoked_at IS NOT NULL`. Nunca se siembra desde `synthetic.seed.ts` y no introduce APIs ni UI nuevas de gestión de concesiones (`F-03`).
 
 ### 5.2 `hospital_record_corrections` (append-only)
 
@@ -150,17 +156,18 @@ Sin cambios de esquema sobre `appointment_demo_eligibility` (`0007_appointment_d
 
 - Índice `(account_id, sequence DESC)`. Trigger `BEFORE UPDATE OR DELETE` → excepción `patient_notification_consent_events is append-only`.
 
-## 6. Permisos, auditoría y orden exacto de bloqueos (`OBS-006-06`)
+## 6. Permisos, auditoría y orden exacto de bloqueos (`OBS-006-06`, `F-09`)
 
 - **Permisos nuevos (`HRA_PERMISSIONS`)**:
   - `PACIENTE`: `notification_consent:read_own`, `notification_consent:manage_own`.
   - `ADMISION_HRA`: `hospital_record:create_manual`, `hospital_record:lookup`, `hospital_record:correct` (+ fila activa en `hospital_record_scopes` y MFA).
-- **Auditoría (`0016`)**: `HOSPITAL_RECORD_CREATED`, `HOSPITAL_RECORD_LOOKUP`, `HOSPITAL_RECORD_CORRECTED`, `SIS_COVERAGE_UPDATED`, `NOTIFICATION_CONSENT_UPDATED`; metadatos permitidos en `AuditRepository`: `scope: 'patient_portal'`, `lookupKind`, `consentGranted`, `sisStatusAfter` (nunca DNI ni nombres).
-- **Orden estricto de bloqueos (100 % compatible con `appointment-transaction.ts`)**:
-  1. `pg_advisory_xact_lock` (idempotencia en `idempotency_records`)
+- **Auditoría (`0016`) y anti-abuso**: `HOSPITAL_RECORD_CREATED`, `HOSPITAL_RECORD_LOOKUP`, `HOSPITAL_RECORD_CORRECTED`, `SIS_COVERAGE_UPDATED`, `NOTIFICATION_CONSENT_UPDATED`; añadir `'patient_portal'` a `AbuseAuditScope` (`abuse-protection.ts`) y a `ALLOWED_AUDIT_METADATA_SCHEMA.shape.scope` (`audit.repository.ts`), con metadatos seguros permitidos (`lookupKind`, `consentGranted`, `sisStatusAfter`; nunca DNI ni nombres).
+- **Orden estricto de bloqueos e idempotencia transaccional (100 % compatible con `appointment-transaction.ts`)**:
+  - Las 3 escrituras utilizan las primitivas transaccionales (`parseRequiredIdempotencyKey` → `400 INVALID_IDEMPOTENCY_KEY`, `deriveAdvisoryLockKey`, `computeIdempotencyRequestHash`, `assertNoSecretsInIdempotentResponse`) sin delegar el ciclo a `idempotencyMiddleware` genérico:
+  1. `pg_advisory_xact_lock` (clave derivada por actor/operación/`Idempotency-Key`)
   2. `digital_accounts` (`ORDER BY id FOR UPDATE`) → `sessions` / RBAC (`FOR SHARE`) → `hospital_record_scopes` (`FOR SHARE`)
   3. **`hra_establishment` (`WHERE singleton_key = 1 FOR UPDATE`, reutilizando `lockSchedulingEstablishment`)**
-  4. Evaluación de reloj autoritativo `now = clock?.() ?? clock_timestamp()` + revalidación de autorización (`authorizeInTransaction(..., () => now)` y scope vigente)
-  5. `hospital_records` (`FOR UPDATE`) / `patient_notification_consents` (`FOR UPDATE`)
-  6. `appointment_demo_eligibility` (`modality = 'SIS' ORDER BY valid_from ASC, id ASC FOR UPDATE`) → tablas append-only → `security_audit_logs`
-- **Lectura agregada `GET /patient-portal/summary`**: transacción **`REPEATABLE READ`** con reintento acotado (1) ante `40001`/`P2034`, reutilizando `inspectReferralScheduling` y las proyecciones autorizadas de `SPEC-004`/`SPEC-005`.
+  4. Evaluación de reloj autoritativo `now = clock?.() ?? clock_timestamp()` + revalidación de autorización (`authorizeInTransaction(..., () => now)` y scope vigente) + verificación de replay/conflicto sobre `idempotency_records` (y `is_synthetic = true` cuando aplique)
+  5. `hospital_records` (`WHERE ... AND is_synthetic = true FOR UPDATE`) / `patient_notification_consents` (`FOR UPDATE`)
+  6. `appointment_demo_eligibility` (`DemoEligibility`, `modality = 'SIS' ORDER BY valid_from ASC, id ASC FOR UPDATE`) → tablas append-only → `security_audit_logs` → `idempotency_records`
+- **Lectura agregada `GET /patient-portal/summary`**: transacción **`REPEATABLE READ`** con reintento acotado (1) ante `40001`/`P2034`, filtrando `is_synthetic = true` y reutilizando `inspectReferralScheduling` y las proyecciones autorizadas de `SPEC-004`/`SPEC-005`.
