@@ -56,7 +56,7 @@ Los nombres de archivos de código indican rutas previstas. Cada par de prueba e
 ## Phase 8 — US6 · Accesibilidad (P2)
 
 - [x] T027 [US6] Verificar RED/GREEN para defectos de teclado, foco, mensajes, contraste, reflujo y pantallas de ticket en `apps/web/tests/e2e/spec004-appointments.spec.ts` y corregir en `apps/web/src/features/appointments/`. Validar con axe-core a 320 CSS px y escritorio. (FR-017, AC-024–AC-026, SC-007) Depende de T024, T026.
-- [ ] T028 [US6] Ejecutar la revisión manual con lector de pantalla, teclado, contraste y reflujo. Registrar versiones, dimensiones y resultados reales por separado en `specs/004-appointment-booking/quickstart.md`; mantener SC-007 pendiente si falta evidencia. (FR-017, SC-007) Depende de T027.
+- [x] T028 [US6] Ejecutar la revisión manual con lector de pantalla, teclado, contraste y reflujo. Registrar versiones, dimensiones y resultados reales por separado en `specs/004-appointment-booking/quickstart.md`; mantener SC-007 pendiente si falta evidencia. (FR-017, SC-007) Depende de T027.
 
 ## Phase 9 — Verificación transversal
 

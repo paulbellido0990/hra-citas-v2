@@ -75,7 +75,7 @@ pruebas backend y E2E, `scripts/dev/verify-spec001.ps1`, SPEC-002 A–E,
 SPEC-003 A–F, pruebas físicas y k6. Comparar códigos, cabeceras, cuerpos,
 estados y regresión de 18 + 14 + 17 operaciones existentes. Registrar ambiente,
 browser y lector con sus versiones, dimensiones, hallazgos y remedios. La
-revisión humana es una condición de SC-007 y queda pendiente hasta realizarla.
+revisión humana es una condición de SC-007.
 Los escenarios describen las comprobaciones requeridas; los resultados de este corte se registran abajo.
 
 El oráculo inicia el API y una base TEST efímera, genera los participantes sintéticos y cierra sus recursos al terminar. Definir `HRA_K6_BINARY` con la ruta al ejecutable oficial de k6.
@@ -202,8 +202,7 @@ node --import tsx apps/api/tests/integration/appointments-manual-lab.ts --otp "<
 
 Escribe `salir` para retirar los recursos propios, o usa el mismo
 comando con `--stop "<directorio temporal impreso>"`. El laboratorio
-elimina su base desechable y sus credenciales al cerrar. T028, T031 y
-SC-007 continúan pendientes hasta documentar la sesión humana.
+elimina su base desechable y sus credenciales al cerrar.
 
 ## COM-062 — Revisión humana del escenario F
 
@@ -254,16 +253,20 @@ La evidencia de T027 aporta por separado teclado y reflujo automatizados,
 axe-core y las mediciones automatizadas de contraste descritas arriba.
 La evidencia acumulada de etiquetas, teclado, foco visible, lectura de
 ticket, contraste y reflujo respalda AC-024 y AC-026 en los recorridos
-revisados. La confirmación general del lector y del foco en la sesión
-humana no establece si se anunciaron conflicto, validación, confirmación y
-cambio de estado, ni si quedó un punto de foco útil en esas acciones.
-Esa comprobación específica de AC-025 sigue pendiente. Basta registrar
-si el Narrador anunció cada estado y dónde quedó el foco en escritorio y
-a 320 CSS px. Una transcripción literal y un inventario exhaustivo del
-retorno del foco no son requisitos de aceptación.
+revisados.
 
-T028 y SC-007 permanecen pendientes por AC-025. T031 depende de T028.
-Los resultados se limitan a los recorridos observados.
+**Aprobación humana final.** El revisor comunicó expresamente la
+aprobación de la comprobación complementaria de COM-062 que quedaba
+pendiente en AC-025. Su aprobación abarca la comprobación de los anuncios
+del Narrador y del foco útil en los estados de validación, confirmación,
+conflicto y cambio de estado, en el contexto de los dos tamaños de la
+revisión. La evidencia recibida es un dictamen global. Las transcripciones,
+las ubicaciones concretas del foco y los resultados individuales de esa
+comprobación no se informaron.
+
+La revisión manual documentada y la verificación automatizada de T027
+satisfacen AC-024–AC-026 en los recorridos de aceptación. **T028 y SC-007
+quedan acreditados**, con OBS-001 menor.
 
 COM-062 identifica esta intervención local de SPEC-004. En el Anexo A de
 D3 y D4, COM-062 identifica una intervención de referencias. Se preserva
@@ -333,7 +336,7 @@ El artefacto Windows amd64 de k6 utilizado tiene SHA-256
 | SC-004 | Integración de reprogramación y cancelación, destino único, versión, rollback, motivo y tickets históricos. |
 | SC-005 | Carreras de afectación y barrido histórico, H01–H07 y una sola transición al competir atención y no asistencia. |
 | SC-006 | Autorización por objeto y permiso antes de replay, MFA, CSRF, rollback con auditoría independiente y consumo único de conformidad. |
-| SC-007 | Pendiente de la comprobación del Narrador y foco útil en los cuatro estados de AC-025 indicados en COM-062. Se conserva OBS-001. |
+| SC-007 | Revisión automatizada de T027 y aprobación humana final de COM-062 para AC-024–AC-026 en escritorio y a 320 CSS px. OBS-001 menor. |
 | SC-008 | PostgreSQL TEST efímero, fixtures sintéticos y recorridos sin proveedores externos obligatorios. |
 
 El contraste mantiene 18 FR, 26 AC, 8 SC, 31 tareas sin ciclos de
@@ -345,7 +348,8 @@ integración. P01–P04 y H01–H07 se respaldan con las pruebas de reserva
 asistida, concurrencia, elegibilidad, afectaciones, barrido y resultados.
 P05 y H08 se respaldan con las dos campañas diferenciadas de k6.
 
-El corte conserva 29/31 tareas. T028 y T031 siguen abiertas con SC-007.
+La aprobación humana eleva el corte a 30/31 tareas. T031 queda pendiente
+de la regresión final.
 Los escenarios A–E tienen evidencia automatizada según las suites
 descritas. El escenario F combina evidencia automatizada y humana con los
 límites registrados en COM-062.
