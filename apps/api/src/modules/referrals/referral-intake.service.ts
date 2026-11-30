@@ -180,6 +180,24 @@ export function parseReferralCursor(cursor: string, binding: CursorBinding, key:
   return valid.data;
 }
 
+export function projectReferralRevision(revision: {
+  ordinal: number;
+  issueDate: Date;
+  recordedAt: Date;
+  sourceRef: string;
+  sourceReceivedAt: Date;
+  requestedSpecialtyId: string;
+}) {
+  return {
+    ordinal: revision.ordinal,
+    issueDate: revision.issueDate.toISOString().slice(0, 10),
+    recordedAt: revision.recordedAt.toISOString(),
+    sourceRef: revision.sourceRef,
+    sourceReceivedAt: revision.sourceReceivedAt.toISOString(),
+    requestedSpecialtyId: revision.requestedSpecialtyId,
+  };
+}
+
 const workRead = { currentRevision: true } as const;
 type WorkRecord = Prisma.ReferralGetPayload<{ include: typeof workRead }>;
 
@@ -284,14 +302,7 @@ export async function getReferralWork(
   return {
     item: projectWork(row),
     patientId: row.patientId,
-    revision: {
-      ordinal: revision.ordinal,
-      issueDate: revision.issueDate.toISOString().slice(0, 10),
-      recordedAt: revision.recordedAt.toISOString(),
-      sourceRef: revision.sourceRef,
-      sourceReceivedAt: revision.sourceReceivedAt.toISOString(),
-      requestedSpecialtyId: revision.requestedSpecialtyId,
-    },
+    revision: projectReferralRevision(revision),
     identityError: row.identityError,
     consistencyIncident: false,
     pendingAttemptId: null,

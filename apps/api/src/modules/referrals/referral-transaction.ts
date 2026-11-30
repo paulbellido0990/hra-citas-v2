@@ -38,6 +38,7 @@ export async function runReferralTransaction(options: {
   suppliedKey: string | undefined;
   intent: unknown;
   clock?: () => Date;
+  authorizeObject?: (context: ReferralContext) => Promise<void>;
   mutate: (context: ReferralContext) => Promise<ReferralMutation>;
 }) {
   const { prisma, audit, actor, correlationId, permission, operation, action } = options;
@@ -67,6 +68,8 @@ export async function runReferralTransaction(options: {
           : null;
         now = await readClock();
         await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa: true });
+        const context = { tx, establishmentId, now, referral };
+        await options.authorizeObject?.(context);
 
         const prior = await tx.referralReceipt.findUnique({
           where: { actorAccountId_operation_keyDigest: selector },
@@ -95,7 +98,7 @@ export async function runReferralTransaction(options: {
           }
           return { status: prior.resultStatus, body: prior.resultProjection, replayed: true };
         }
-        const result = await options.mutate({ tx, establishmentId, now, referral });
+        const result = await options.mutate(context);
         if (referral && result.targetId !== referral.id) {
           throw new Error('Referral effect does not match the authorized object.');
         }

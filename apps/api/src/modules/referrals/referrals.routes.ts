@@ -1,6 +1,7 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../../shared/http/errors.js';
+import type { AuditAction } from '../../generated/prisma/client.js';
 import { IDEMPOTENCY_KEY_HEADER } from '../../shared/http/idempotency.middleware.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import type { AbuseProtectionStore } from '../../shared/security/abuse-protection.js';
@@ -24,6 +25,15 @@ import {
 } from './referral-intake.service.js';
 import { referralPermission as p } from './referral-permissions.js';
 import { runReferralTransaction } from './referral-transaction.js';
+import {
+  authorizeReviewer,
+  correctionInput,
+  decisionInput,
+  loadReferralHistory,
+  observationInput,
+  reviewReferral,
+  reviewVersion,
+} from './referral-review.service.js';
 
 function actorFrom(req: Request): AccessActor {
   return { session: (req as AuthenticatedRequest).authSession!, ipAddress: req.ip };
@@ -80,6 +90,121 @@ export function referralsRouter(
     );
     res.json(result);
   });
+
+  router.get(root + '/:referralId/history', protect, async (req, res) => {
+    const actor = actorFrom(req);
+    const id = referralUuid.parse(req.params.referralId);
+    const page = z.strictObject(pageInput).parse(req.query);
+    res.json(
+      await readReferralWork(prisma, actor, clock, (tx, establishmentId) =>
+        loadReferralHistory(tx, id, establishmentId, actor.session.accountId, key, page),
+      ),
+    );
+  });
+
+  const reviewSteps = [
+    [
+      'start-review',
+      'startReferralReview',
+      p.startReview,
+      'REFERRAL_REVIEW_STARTED',
+      'START_REVIEW',
+      reviewVersion,
+      true,
+    ],
+    [
+      'observe',
+      'observeReferral',
+      p.observe,
+      'REFERRAL_OBSERVED',
+      'OBSERVE',
+      observationInput,
+      true,
+    ],
+    [
+      'correct',
+      'correctObservedReferral',
+      p.correct,
+      'REFERRAL_CORRECTED',
+      'CORRECT',
+      correctionInput,
+      false,
+    ],
+    [
+      'resubmit',
+      'resubmitObservedReferral',
+      p.resubmit,
+      'REFERRAL_RESUBMITTED',
+      'RESUBMIT',
+      reviewVersion,
+      false,
+    ],
+    ['decide', 'decideReferral', p.decide, 'REFERRAL_ACCEPTED', 'DECIDE', decisionInput, true],
+  ] as const;
+
+  for (const [
+    path,
+    operation,
+    permission,
+    auditAction,
+    action,
+    schema,
+    separatePreparer,
+  ] of reviewSteps) {
+    router.post(root + '/:referralId/' + path, protect, async (req, res) => {
+      const actor = actorFrom(req);
+      const correlationId = resolveCorrelationId();
+      const target = referralUuid.safeParse(req.params.referralId);
+      const input = schema.safeParse(req.body);
+      if (!target.success || !input.success) {
+        return rethrowWithAccessAudit(
+          auditRepository,
+          actor,
+          permission.resource,
+          new HttpError(400, 'VALIDATION_ERROR', 'La solicitud contiene datos inválidos.'),
+          auditAction,
+          target.success ? target.data : undefined,
+        );
+      }
+      const event: AuditAction =
+        'decision' in input.data && input.data.decision === 'REJECT'
+          ? 'REFERRAL_REJECTED'
+          : auditAction;
+      const result = await runReferralTransaction({
+        prisma,
+        audit: auditRepository,
+        actor,
+        correlationId,
+        permission,
+        operation,
+        action: event,
+        referralId: target.data,
+        clock: testClock,
+        intent: input.data,
+        suppliedKey: req.get(IDEMPOTENCY_KEY_HEADER),
+        authorizeObject: separatePreparer
+          ? async ({ tx, referral }) => {
+              if (!referral) throw new Error('Referral unavailable during authorization.');
+              await authorizeReviewer(tx, referral, actor.session.accountId);
+            }
+          : undefined,
+        mutate: ({ tx, referral, now }) => {
+          if (!referral) throw new Error('Referral unavailable during review.');
+          return reviewReferral(
+            tx,
+            referral,
+            action,
+            input.data,
+            actor.session.accountId,
+            now,
+            correlationId,
+          );
+        },
+      });
+      if (result.replayed) res.set('Idempotency-Replayed', 'true');
+      res.status(result.status).json(result.body);
+    });
+  }
 
   router.post(root, protect, async (req, res) => {
     const actor = actorFrom(req);
