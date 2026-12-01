@@ -13,10 +13,11 @@ export type AbusePolicyName =
   | 'mfa'
   | 'recovery_request'
   | 'recovery_confirm'
-  | 'referral';
+  | 'referral'
+  | 'hospital_record_lookup';
 
 export type AbuseAuditScope =
-  'login' | 'register' | 'verify_contact' | 'mfa' | 'recovery' | 'referrals';
+  'login' | 'register' | 'verify_contact' | 'mfa' | 'recovery' | 'referrals' | 'patient_portal';
 
 export interface AbusePolicyConfig {
   threshold: number;
@@ -107,6 +108,13 @@ export function buildAbusePoliciesFromEnv(env: AppEnv): Record<AbusePolicyName, 
       blockMinutes: env.ABUSE_REGISTER_BLOCK_MINUTES,
       auditScope: 'referrals',
       targetResource: 'referral',
+    },
+    hospital_record_lookup: {
+      threshold: env.ABUSE_REGISTER_THRESHOLD,
+      windowMinutes: env.ABUSE_REGISTER_WINDOW_MINUTES,
+      blockMinutes: env.ABUSE_REGISTER_BLOCK_MINUTES,
+      auditScope: 'patient_portal',
+      targetResource: 'hospital_record',
     },
   };
 }

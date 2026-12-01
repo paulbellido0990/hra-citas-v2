@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { seedSchedulingPolicy } from '../../src/modules/medical-schedules/scheduling-policy.service.js';
 import { pathToFileURL } from 'node:url';
 import {
@@ -7,7 +8,14 @@ import {
 } from '../../src/generated/prisma/client.js';
 import { createDatabaseContext } from '../../src/shared/db/prisma.js';
 import { getEnv } from '../../src/config/env.js';
-import { HRA_PERMISSIONS } from '../../src/modules/access-control/rbac-policy.js';
+import {
+  HOSPITAL_CORRECT,
+  HOSPITAL_CREATE_MANUAL,
+  HOSPITAL_LOOKUP,
+  HRA_PERMISSIONS,
+  NOTIFICATION_CONSENT_MANAGE_OWN,
+  NOTIFICATION_CONSENT_READ_OWN,
+} from '../../src/modules/access-control/rbac-policy.js';
 import { appointmentGrants } from '../../src/modules/appointments/appointment-authz.js';
 import { schedulingGrants } from '../../src/modules/medical-schedules/scheduling-authz.js';
 import { referralRoleGrants } from '../../src/modules/referrals/referral-permissions.js';
@@ -46,6 +54,8 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     { resource: 'hospital_record', action: 'read_own_linked' },
     { resource: 'hra_establishment', action: 'read' },
     { resource: 'hra_catalog', action: 'read_active' },
+    NOTIFICATION_CONSENT_READ_OWN,
+    NOTIFICATION_CONSENT_MANAGE_OWN,
   ],
   [RoleCode.ADMISION_HRA]: [
     ...schedulingGrants.ADMISION_HRA,
@@ -54,6 +64,9 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     { resource: 'digital_account', action: 'read_own' },
     { resource: 'session', action: 'manage_own' },
     { resource: 'hospital_record', action: 'link_account' },
+    HOSPITAL_CREATE_MANUAL,
+    HOSPITAL_LOOKUP,
+    HOSPITAL_CORRECT,
     { resource: 'hra_establishment', action: 'read' },
     { resource: 'hra_catalog', action: 'read_active' },
   ],
@@ -201,35 +214,55 @@ export async function seedSyntheticData(
       roleIds.set(saved.code, saved.id);
     }
 
+    const [{ has_portal_schema }] = await tx.$queryRaw<[{ has_portal_schema: boolean }]>`
+      SELECT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'hospital_records'
+          AND column_name = 'data_source'
+      ) AS has_portal_schema
+    `;
+
     const schedulingPermissions = new Set<string>(
       Object.values(schedulingGrants)
         .flat()
         .map(({ resource, action }) => resource + ':' + action),
     );
+    const portalPermissions = new Set<string>([
+      `${NOTIFICATION_CONSENT_READ_OWN.resource}:${NOTIFICATION_CONSENT_READ_OWN.action}`,
+      `${NOTIFICATION_CONSENT_MANAGE_OWN.resource}:${NOTIFICATION_CONSENT_MANAGE_OWN.action}`,
+      `${HOSPITAL_CREATE_MANUAL.resource}:${HOSPITAL_CREATE_MANUAL.action}`,
+      `${HOSPITAL_LOOKUP.resource}:${HOSPITAL_LOOKUP.action}`,
+      `${HOSPITAL_CORRECT.resource}:${HOSPITAL_CORRECT.action}`,
+    ]);
     function includePermission(permission: { resource: string; action: string }) {
+      const pair = permission.resource + ':' + permission.action;
+      if (!has_portal_schema && portalPermissions.has(pair)) {
+        return false;
+      }
       return (
         !options.historicalCatalogsOnly ||
-        (!schedulingPermissions.has(permission.resource + ':' + permission.action) &&
+        (!schedulingPermissions.has(pair) &&
+          !portalPermissions.has(pair) &&
           permission.resource !== 'appointment' &&
           permission.resource !== 'referral')
       );
     }
 
-    const permissionIds = new Map<string, string>();
-    for (const permission of HRA_PERMISSIONS.filter(includePermission)) {
-      const saved = await tx.permission.upsert({
-        where: {
-          resource_action: {
-            resource: permission.resource,
-            action: permission.action,
-          },
-        },
-        update: {},
-        create: permission,
-      });
-      permissionIds.set(`${saved.resource}:${saved.action}`, saved.id);
-    }
+    const filteredPermissions = HRA_PERMISSIONS.filter(includePermission);
+    await tx.permission.createMany({
+      data: filteredPermissions.map(({ resource, action }) => ({ resource, action })),
+      skipDuplicates: true,
+    });
+    const allPermissions = await tx.permission.findMany({
+      select: { id: true, resource: true, action: true },
+    });
+    const permissionIds = new Map<string, string>(
+      allPermissions.map((saved) => [`${saved.resource}:${saved.action}`, saved.id]),
+    );
 
+    const rolePermissionRows: Array<{ roleId: string; permissionId: string }> = [];
     for (const [roleCode, permissions] of Object.entries(HRA_ROLE_PERMISSIONS) as Array<
       [RoleCode, ReadonlyArray<{ resource: string; action: string }>]
     >) {
@@ -244,32 +277,58 @@ export async function seedSyntheticData(
             `Permiso no encontrado durante la semilla: ${permission.resource}:${permission.action}`,
           );
         }
-        await tx.rolePermission.upsert({
-          where: {
-            roleId_permissionId: {
-              roleId,
-              permissionId,
-            },
-          },
-          update: {},
-          create: {
-            roleId,
-            permissionId,
-          },
-        });
+        rolePermissionRows.push({ roleId, permissionId });
       }
     }
-
-    for (const record of SYNTHETIC_HOSPITAL_RECORDS) {
-      await tx.hospitalRecord.upsert({
-        where: { syntheticDni: record.syntheticDni },
-        update: {
-          hraHistoryCode: record.hraHistoryCode,
-          fullName: record.fullName,
-          isSynthetic: true,
-        },
-        create: record,
+    if (rolePermissionRows.length > 0) {
+      await tx.rolePermission.createMany({
+        data: rolePermissionRows,
+        skipDuplicates: true,
       });
+    }
+
+    // Non-destructive, schema-aware insert: works on pre-0017 historical cuts and >= 0017
+    // without overwriting administrative corrections, SIS coverage, provenance, or version.
+    for (const record of SYNTHETIC_HOSPITAL_RECORDS) {
+      if (has_portal_schema) {
+        await tx.$executeRaw`
+          INSERT INTO hospital_records (
+            id,
+            synthetic_dni,
+            hra_history_code,
+            full_name,
+            is_synthetic,
+            data_source
+          )
+          VALUES (
+            ${randomUUID()}::uuid,
+            ${record.syntheticDni},
+            ${record.hraHistoryCode},
+            ${record.fullName},
+            true,
+            'DEMO_SEED'::"HospitalRecordDataSource"
+          )
+          ON CONFLICT (synthetic_dni) DO NOTHING
+        `;
+      } else {
+        await tx.$executeRaw`
+          INSERT INTO hospital_records (
+            id,
+            synthetic_dni,
+            hra_history_code,
+            full_name,
+            is_synthetic
+          )
+          VALUES (
+            ${randomUUID()}::uuid,
+            ${record.syntheticDni},
+            ${record.hraHistoryCode},
+            ${record.fullName},
+            true
+          )
+          ON CONFLICT (synthetic_dni) DO NOTHING
+        `;
+      }
     }
 
     // Semillas de SPEC-002 estrictamente no destructivas (update: {}):

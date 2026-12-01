@@ -37,13 +37,20 @@ const SENSITIVE_FIELD_NAMES = [
   'dni',
   'syntheticDni',
   'synthetic_dni',
+  'fullName',
+  'full_name',
+  'previousFullName',
+  'previous_full_name',
+  'newFullName',
+  'new_full_name',
+  'value',
   'body',
   'query',
   'headers',
 ] as const;
 
 const CONFIDENTIAL_KEY_PATTERN =
-  /^(password|new_?password|current_?password|password_?hash|passwd|token|raw_?token|csrf_?token|token_?hash|code|totp_?code|verification_?code|mfa_?code|recovery_?code|secret|secret_?base32|manual_?key|otpauth_?uri|secret_?ciphertext|secret_?iv|secret_?auth_?tag|ciphertext|auth_?tag|private_?key|cookie|cookies|set-cookie|authorization|x-csrf-token|dni|synthetic_?dni|body|query|headers)$/i;
+  /^(password|new_?password|current_?password|password_?hash|passwd|token|raw_?token|csrf_?token|token_?hash|code|totp_?code|verification_?code|mfa_?code|recovery_?code|secret|secret_?base32|manual_?key|otpauth_?uri|secret_?ciphertext|secret_?iv|secret_?auth_?tag|ciphertext|auth_?tag|private_?key|cookie|cookies|set-cookie|authorization|x-csrf-token|dni|synthetic_?dni|full_?name|previous_?full_?name|new_?full_?name|value|body|query|headers)$/i;
 
 const SECRET_SUBSTRING_KEY_PATTERN =
   /(password|passwd|secret|token|cookie|authorization|otpauth|manual_?key|ciphertext|private_?key|dni)/i;
@@ -206,10 +213,11 @@ export function createHttpLogger(logger: Logger): HttpLogger {
     serializers: {
       req(req) {
         const path = stripUrlQuery(req.url);
-        const referralPath = /^\/api\/v1\/(?:admin\/)?referrals(?=\/|$)/i.exec(path);
+        const sensitivePath =
+          /^\/api\/v1\/(?:admin\/)?(?:referrals|hospital-records)(?=\/|$)/i.exec(path);
         return {
           method: req.method,
-          path: referralPath?.[0] ?? path,
+          path: sensitivePath?.[0] ?? path,
           remoteAddress: req.socket?.remoteAddress,
         };
       },

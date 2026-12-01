@@ -28,11 +28,30 @@ export const HRA_PERMISSIONS = [
   schedulingPermission.exception,
   ...Object.values(appointmentPermission),
   ...Object.values(referralPermission),
+  { resource: 'notification_consent', action: 'read_own' },
+  { resource: 'notification_consent', action: 'manage_own' },
+  { resource: 'hospital_record', action: 'create_manual' },
+  { resource: 'hospital_record', action: 'lookup' },
+  { resource: 'hospital_record', action: 'correct' },
 ] as const;
 
 export type PermissionPair = { resource: string; action: string };
 export const HOSPITAL_READ = { resource: 'hospital_record', action: 'read_own_linked' } as const;
 export const HOSPITAL_LINK = { resource: 'hospital_record', action: 'link_account' } as const;
+export const HOSPITAL_CREATE_MANUAL = {
+  resource: 'hospital_record',
+  action: 'create_manual',
+} as const;
+export const HOSPITAL_LOOKUP = { resource: 'hospital_record', action: 'lookup' } as const;
+export const HOSPITAL_CORRECT = { resource: 'hospital_record', action: 'correct' } as const;
+export const NOTIFICATION_CONSENT_READ_OWN = {
+  resource: 'notification_consent',
+  action: 'read_own',
+} as const;
+export const NOTIFICATION_CONSENT_MANAGE_OWN = {
+  resource: 'notification_consent',
+  action: 'manage_own',
+} as const;
 export const ROLE_MANAGE = { resource: 'role_assignment', action: 'manage' } as const;
 export const STATUS_MANAGE = { resource: 'digital_account', action: 'manage_status' } as const;
 export const ESTABLISHMENT_READ = { resource: 'hra_establishment', action: 'read' } as const;

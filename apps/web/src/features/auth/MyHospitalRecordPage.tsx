@@ -97,9 +97,19 @@ export function MyHospitalRecordPage() {
       ) : (
         <p>Tu cuenta aún no tiene un registro hospitalario vinculado.</p>
       )}
-      <Link to="/login" className="inline-flex min-h-11 items-center text-sky-900 underline">
-        Volver a sesión
-      </Link>
+      <div className="flex flex-wrap items-center gap-4">
+        {account && (
+          <Link
+            to="/mi-portal"
+            className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
+          >
+            Ir a Mi portal del paciente
+          </Link>
+        )}
+        <Link to="/login" className="inline-flex min-h-11 items-center text-sky-900 underline">
+          Volver a sesión
+        </Link>
+      </div>
     </section>
   );
 }

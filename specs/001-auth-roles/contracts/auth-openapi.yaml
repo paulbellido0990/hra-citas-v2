@@ -856,6 +856,11 @@ components:
         - CONSULTATION_ROOM_UPDATED
         - CONSULTATION_ROOM_DEACTIVATED
         - CONSULTATION_ROOM_REACTIVATED
+        - HOSPITAL_RECORD_CREATED
+        - HOSPITAL_RECORD_LOOKUP
+        - HOSPITAL_RECORD_CORRECTED
+        - SIS_COVERAGE_UPDATED
+        - NOTIFICATION_CONSENT_UPDATED
     RegisterRequest:
       type: object
       required: [email, password]

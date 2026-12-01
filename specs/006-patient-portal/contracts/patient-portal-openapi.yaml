@@ -1,0 +1,1044 @@
+openapi: 3.1.1
+info:
+  title: SPEC-006 - Portal integral del paciente del HRA y acceso asistido
+  version: 0.6.0
+  description: >-
+    Contrato candidato de Plan para SPEC-006 sobre el Hospital Regional de Ayacucho (HRA) y datos
+    exclusivamente sintéticos. Complementa sin duplicación las 85 operaciones existentes de
+    SPEC-001–SPEC-005 (acumulado previsto: 93 operaciones). No incluye FastAPI/API Perú (SPEC-011)
+    ni envío de notificaciones (SPEC-007).
+servers:
+  - url: /api/v1
+security:
+  - SessionCookie: []
+paths:
+  /patient-portal/summary:
+    get:
+      operationId: getPatientPortalSummary
+      summary: Resumen administrativo propio unificado del titular autenticado
+      description: >-
+        Proyección mínima de solo lectura para /mi-portal ejecutada en transacción REPEATABLE READ.
+        Exige explícitamente rol PACIENTE, contacto verificado, ámbito HRA y los permisos aplicables
+        a cada recurso proyectado (sin ampliar permisos respecto de SPEC-001/004/005). Reutiliza
+        inspectReferralScheduling de SPEC-005: evidencia pendiente o incompatible proyecta
+        PENDING_VERIFICATION con appointmentId=null y ticketId=null y se refleja en
+        pendingVerificationReferralsCount.
+      x-required-role: PACIENTE
+      x-permissions:
+        - digital_account:read_own
+        - notification_consent:read_own
+        - hospital_record:read_own_linked (si existe vínculo)
+        - appointment:read_own (si existe vínculo)
+        - referral:read_own (si existe vínculo)
+      x-mfa-required: false
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Resumen propio autorizado del portal del paciente.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientPortalSummaryResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /patient-portal/notification-consent:
+    get:
+      operationId: getOwnNotificationConsent
+      summary: Consultar consentimiento opt-in propio de notificaciones futuras (RF-015)
+      description: >-
+        Exclusivo del rol PACIENTE con sesión vigente. Devuelve el estado vigente (desactivado por
+        defecto), el correo sintético verificado de la cuenta digital (SPEC-001), versión optimista,
+        aviso de que la entrega sigue diferida a SPEC-007 e historial reciente inmutable.
+      x-required-role: PACIENTE
+      x-permissions:
+        - notification_consent:read_own
+      x-mfa-required: false
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+      responses:
+        '200':
+          description: Estado vigente e historial reciente del consentimiento opt-in propio.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationConsentResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    put:
+      operationId: updateOwnNotificationConsent
+      summary: Otorgar o revocar expresamente el consentimiento opt-in de notificaciones (RF-015)
+      description: >-
+        Exclusivo del titular autenticado (PACIENTE). Opera únicamente sobre el correo sintético ya
+        verificado de la cuenta (SPEC-001) y valida consentVersion contra la versión activa del
+        servidor (optin-v1). Exige CSRF, Idempotency-Key obligatoria y expectedVersion. Un
+        otorgamiento o revocación repetidos con nueva clave y versión vigente devuelven 200 con el
+        estado sin cambios, sin incrementar versión ni duplicar eventos; replay equivalente devuelve
+        Idempotency-Replayed: true; versión obsoleta devuelve 409 VERSION_CONFLICT.
+      x-required-role: PACIENTE
+      x-permissions:
+        - notification_consent:manage_own
+      x-mfa-required: false
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationConsentRequest'
+      responses:
+        '200':
+          description: Consentimiento opt-in actualizado (o confirmado sin cambio duplicado) y auditado.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationConsentResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/hospital-records:
+    post:
+      operationId: createSyntheticHospitalRecord
+      summary: Registrar manualmente un paciente ficticio del HRA (RF-009, RF-011, RF-014)
+      description: >-
+        Exclusivo de ADMISION_HRA con MFA verificado, permiso hospital_record:create_manual,
+        concesión individual HRA vigente e Idempotency-Key obligatoria. Crea un HospitalRecord
+        sintético con dataSource=MANUAL_HRA y opcionalmente su decisión inicial SIS en
+        appointment_demo_eligibility (por defecto SIS_UNVERIFIED). Nunca crea cuenta digital ni
+        vínculo automático.
+      x-required-role: ADMISION_HRA
+      x-permissions:
+        - hospital_record:create_manual
+      x-mfa-required: true
+      x-individual-scope: create_manual
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateHospitalRecordRequest'
+      responses:
+        '201':
+          description: Registro hospitalario sintético creado y auditado.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHospitalRecordResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/hospital-records/lookup:
+    post:
+      operationId: lookupSyntheticHospitalRecord
+      summary: Consulta puntual protegida de paciente sintético por DNI o código HRA (RF-012)
+      description: >-
+        Coincidencia exacta únicamente sobre registros sintéticos (is_synthetic = true; sin
+        listados masivos, prefijos ni comodines). Usa POST para evitar exponer DNI sintéticos en
+        URLs o logs. Aplica la cuota anti-abuso compartida hospital_record_lookup por actor
+        (persistida fuera de la transacción de negocio para que 404/429 no reviertan el consumo)
+        entre SYNTHETIC_DNI, HRA_HISTORY_CODE y lecturas GET por recordId. Exige MFA, permiso
+        hospital_record:lookup y concesión individual vigente; filas heredadas con
+        is_synthetic = false devuelven 404 tras validar autorización.
+      x-required-role: ADMISION_HRA
+      x-permissions:
+        - hospital_record:lookup
+      x-mfa-required: true
+      x-individual-scope: lookup
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HospitalRecordLookupRequest'
+      responses:
+        '200':
+          description: Registro hospitalario sintético encontrado con proyección administrativa autorizada.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHospitalRecordResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/hospital-records/{recordId}:
+    get:
+      operationId: getAdminHospitalRecord
+      summary: Consultar detalle administrativo autorizado de un registro hospitalario sintético
+      description: >-
+        Lectura puntual por identificador interno UUID tras alta o búsqueda autorizada, restringida
+        a registros sintéticos (is_synthetic = true; filas heredadas con is_synthetic = false
+        devuelven 404 tras validar autorización). Sujeta a la misma cuota anti-abuso compartida
+        hospital_record_lookup por actor para impedir evasión o enumeración por UUID. Devuelve
+        procedencia original y de última corrección, versión optimista, cobertura SIS derivada y
+        estado de vínculo.
+      x-required-role: ADMISION_HRA
+      x-permissions:
+        - hospital_record:lookup
+      x-mfa-required: true
+      x-individual-scope: lookup
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/RecordIdPath'
+      responses:
+        '200':
+          description: Detalle administrativo autorizado del registro hospitalario sintético.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHospitalRecordResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      operationId: correctSyntheticHospitalRecord
+      summary: Corrección controlada de nombre o cobertura SIS simulada (RF-013, RF-014)
+      description: >-
+        Permite corregir únicamente fullName y/o sisCoverageStatus (sobre la autoridad única
+        DemoEligibility / appointment_demo_eligibility, solo modality=SIS) en registros sintéticos
+        (is_synthetic = true; filas heredadas con is_synthetic = false devuelven 404 tras validar
+        autorización sin mutación). Exige al menos un campo permitido, un cambio efectivo (no-op
+        devuelve 400 NO_EFFECTIVE_CHANGE), expectedVersion (obsoleta devuelve 409 VERSION_CONFLICT),
+        Idempotency-Key obligatoria (ausente/inválida devuelve 400 INVALID_IDEMPOTENCY_KEY; replay
+        devuelve Idempotency-Replayed: true; payload distinto devuelve 409 IDEMPOTENCY_CONFLICT),
+        reasonCode controlado, MFA, permiso hospital_record:correct y concesión individual vigente.
+        Rechaza conflictos temporales SIS (valid_from = now o períodos futuros) con 409
+        COVERAGE_PERIOD_CONFLICT sin actualizar decisiones in-place ni borrar filas históricas.
+        Rechaza cualquier intento de alterar syntheticDni o hraHistoryCode.
+      x-required-role: ADMISION_HRA
+      x-permissions:
+        - hospital_record:correct
+      x-mfa-required: true
+      x-individual-scope: correct
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/CsrfTokenHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/RecordIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CorrectHospitalRecordRequest'
+      responses:
+        '200':
+          description: Registro hospitalario corregido, historial inmutable añadido y auditoría consolidada.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHospitalRecordResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/hospital-records/{recordId}/corrections:
+    get:
+      operationId: listHospitalRecordCorrections
+      summary: Listar historial inmutable paginado de correcciones del registro hospitalario
+      description: >-
+        Paginación por cursor opaco HMAC ligado a actor, recordId y ámbito HRA en orden descendente
+        de secuencia, restringida a registros sintéticos (is_synthetic = true; filas con
+        is_synthetic = false devuelven 404 tras validar autorización). Sujeta a cuota anti-abuso
+        compartida hospital_record_lookup para impedir enumeración de recordId. Exige MFA, permiso
+        hospital_record:lookup y concesión individual.
+      x-required-role: ADMISION_HRA
+      x-permissions:
+        - hospital_record:lookup
+      x-mfa-required: true
+      x-individual-scope: lookup
+      parameters:
+        - $ref: '#/components/parameters/CorrelationIdHeader'
+        - $ref: '#/components/parameters/RecordIdPath'
+        - $ref: '#/components/parameters/CursorQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Página de correcciones inmutables del registro hospitalario sintético.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HospitalRecordCorrectionPageResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-hra_sid
+      description: Cookie HttpOnly de sesión opaca revocable de SPEC-001 (hra_sid en 127.0.0.1 local).
+
+  headers:
+    CorrelationId:
+      description: Identificador UUIDv4 de correlación de la petición.
+      schema:
+        type: string
+        format: uuid
+    NoStore:
+      description: Impide el almacenamiento en caché de datos administrativos y de salud sintéticos.
+      schema:
+        type: string
+        const: no-store
+    IdempotencyReplayed:
+      description: Presente con valor 'true' únicamente cuando la respuesta proviene de replay idempotente.
+      schema:
+        type: string
+        const: 'true'
+    RetryAfter:
+      description: Segundos de espera tras superar el límite anti-abuso compartido.
+      schema:
+        type: integer
+        minimum: 1
+
+  parameters:
+    CorrelationIdHeader:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema:
+        type: string
+        format: uuid
+    CsrfTokenHeader:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    RecordIdPath:
+      name: recordId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 256
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+
+  schemas:
+    HospitalRecordDataSource:
+      type: string
+      enum: [MANUAL_HRA, DEMO_SEED, LEGACY_PRE_SPEC006]
+
+    SisCoverageDisplayStatus:
+      type: string
+      enum: [SIS_SIMULATED_ELIGIBLE, SIS_UNVERIFIED, SIS_SIMULATED_INELIGIBLE]
+
+    HospitalRecordCorrectionReason:
+      type: string
+      enum:
+        - NAME_TYPO_CORRECTION
+        - SIS_COVERAGE_VERIFICATION_UPDATE
+        - ADMINISTRATIVE_DATA_CORRECTION
+
+    SisCoverageProjection:
+      type: object
+      additionalProperties: false
+      required: [status, label, simulationDisclaimer, effectiveFrom]
+      properties:
+        status:
+          $ref: '#/components/schemas/SisCoverageDisplayStatus'
+        label:
+          type: string
+          minLength: 3
+          maxLength: 80
+        simulationDisclaimer:
+          type: string
+          minLength: 10
+          maxLength: 240
+        effectiveFrom:
+          type: [string, 'null']
+          format: date-time
+
+    OwnHospitalRecordSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - hraHistoryCode
+        - maskedSyntheticDni
+        - fullName
+        - dataSource
+        - dataRecordedAt
+        - lastCorrectionSource
+        - lastCorrectedAt
+        - updatedAt
+        - sisCoverage
+      properties:
+        id:
+          type: string
+          format: uuid
+        hraHistoryCode:
+          type: string
+          minLength: 3
+          maxLength: 32
+        maskedSyntheticDni:
+          type: string
+          pattern: '^\*{4}[0-9]{4}$'
+        fullName:
+          type: string
+          minLength: 3
+          maxLength: 160
+        dataSource:
+          $ref: '#/components/schemas/HospitalRecordDataSource'
+        dataRecordedAt:
+          type: string
+          format: date-time
+        lastCorrectionSource:
+          oneOf:
+            - $ref: '#/components/schemas/HospitalRecordDataSource'
+            - type: 'null'
+        lastCorrectedAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        sisCoverage:
+          $ref: '#/components/schemas/SisCoverageProjection'
+
+    PortalAppointmentPreview:
+      type: object
+      additionalProperties: false
+      required: [appointmentId, ticketId, specialty, localDate, startsAt, state, impactPending]
+      properties:
+        appointmentId:
+          type: string
+          format: uuid
+        ticketId:
+          type: string
+          format: uuid
+        specialty:
+          type: string
+          minLength: 1
+          maxLength: 120
+        localDate:
+          type: string
+          format: date
+        startsAt:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [CONFIRMED, CANCELLED, ATTENDED, NO_SHOW]
+        impactPending:
+          type: boolean
+
+    PortalReferralPreview:
+      type: object
+      additionalProperties: false
+      required: [referralId, folio, state, programming, appointmentId, ticketId]
+      properties:
+        referralId:
+          type: string
+          format: uuid
+        folio:
+          type: string
+          minLength: 1
+          maxLength: 40
+        state:
+          type: string
+          enum: [RECEIVED, IN_REVIEW, OBSERVED, ACCEPTED, REJECTED, CLOSED]
+        programming:
+          type: string
+          enum:
+            - NOT_SCHEDULED
+            - PENDING_VERIFICATION
+            - CONFIRMED
+            - CANCELLED
+            - ATTENDED
+            - NO_SHOW
+        appointmentId:
+          type: [string, 'null']
+          format: uuid
+        ticketId:
+          type: [string, 'null']
+          format: uuid
+
+    NotificationConsentSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - granted
+        - channel
+        - verifiedEmail
+        - consentVersion
+        - version
+        - grantedAt
+        - revokedAt
+        - updatedAt
+        - deliveryActive
+        - deliveryNotice
+      properties:
+        granted:
+          type: boolean
+        channel:
+          type: string
+          const: VERIFIED_ACCOUNT_EMAIL
+        verifiedEmail:
+          type: string
+          format: email
+          maxLength: 254
+        consentVersion:
+          type: string
+          const: optin-v1
+        version:
+          type: integer
+          minimum: 0
+        grantedAt:
+          type: [string, 'null']
+          format: date-time
+        revokedAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+        deliveryActive:
+          type: boolean
+          const: false
+        deliveryNotice:
+          type: string
+          minLength: 10
+          maxLength: 240
+
+    NotificationConsentEventItem:
+      type: object
+      additionalProperties: false
+      required: [sequence, granted, consentVersion, channel, occurredAt, correlationId]
+      properties:
+        sequence:
+          type: integer
+          minimum: 1
+        granted:
+          type: boolean
+        consentVersion:
+          type: string
+          const: optin-v1
+        channel:
+          type: string
+          const: VERIFIED_ACCOUNT_EMAIL
+        occurredAt:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+
+    NotificationConsentResponse:
+      type: object
+      additionalProperties: false
+      required: [consent, history]
+      properties:
+        consent:
+          $ref: '#/components/schemas/NotificationConsentSummary'
+        history:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/NotificationConsentEventItem'
+
+    UpdateNotificationConsentRequest:
+      type: object
+      additionalProperties: false
+      required: [granted, expectedVersion, consentVersion]
+      properties:
+        granted:
+          type: boolean
+        expectedVersion:
+          type: integer
+          minimum: 0
+        consentVersion:
+          type: string
+          const: optin-v1
+
+    PatientPortalSummaryResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - simulationLabel
+        - account
+        - hospitalRecord
+        - linkingGuidance
+        - notificationConsent
+        - activity
+      properties:
+        simulationLabel:
+          type: string
+          minLength: 10
+          maxLength: 160
+        account:
+          type: object
+          additionalProperties: false
+          required: [id, verifiedEmail, hasLinkedHospitalRecord]
+          properties:
+            id:
+              type: string
+              format: uuid
+            verifiedEmail:
+              type: string
+              format: email
+              maxLength: 254
+            hasLinkedHospitalRecord:
+              type: boolean
+        hospitalRecord:
+          oneOf:
+            - $ref: '#/components/schemas/OwnHospitalRecordSummary'
+            - type: 'null'
+        linkingGuidance:
+          type: [string, 'null']
+          maxLength: 320
+        notificationConsent:
+          $ref: '#/components/schemas/NotificationConsentSummary'
+        activity:
+          type: object
+          additionalProperties: false
+          required:
+            - totalAppointmentsCount
+            - pendingImpactsCount
+            - upcomingConfirmedAppointments
+            - activeReferralsCount
+            - acceptedWithoutAppointmentCount
+            - pendingVerificationReferralsCount
+            - latestReferrals
+          properties:
+            totalAppointmentsCount:
+              type: integer
+              minimum: 0
+            pendingImpactsCount:
+              type: integer
+              minimum: 0
+            upcomingConfirmedAppointments:
+              type: array
+              maxItems: 3
+              items:
+                $ref: '#/components/schemas/PortalAppointmentPreview'
+            activeReferralsCount:
+              type: integer
+              minimum: 0
+            acceptedWithoutAppointmentCount:
+              type: integer
+              minimum: 0
+            pendingVerificationReferralsCount:
+              type: integer
+              minimum: 0
+            latestReferrals:
+              type: array
+              maxItems: 3
+              items:
+                $ref: '#/components/schemas/PortalReferralPreview'
+
+    CreateHospitalRecordRequest:
+      type: object
+      additionalProperties: false
+      required: [syntheticDni, hraHistoryCode, fullName]
+      properties:
+        syntheticDni:
+          type: string
+          pattern: '^9[0-9]{7}$'
+        hraHistoryCode:
+          type: string
+          pattern: '^HRA-SYN-[0-9]{4,}$'
+          maxLength: 32
+        fullName:
+          type: string
+          minLength: 3
+          maxLength: 160
+        sisCoverageStatus:
+          $ref: '#/components/schemas/SisCoverageDisplayStatus'
+
+    HospitalRecordLookupRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, value]
+          properties:
+            kind:
+              type: string
+              const: SYNTHETIC_DNI
+            value:
+              type: string
+              pattern: '^9[0-9]{7}$'
+        - type: object
+          additionalProperties: false
+          required: [kind, value]
+          properties:
+            kind:
+              type: string
+              const: HRA_HISTORY_CODE
+            value:
+              type: string
+              pattern: '^HRA-SYN-[0-9]{4,}$'
+              maxLength: 32
+
+    CorrectHospitalRecordRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, reasonCode]
+      anyOf:
+        - required: [fullName]
+        - required: [sisCoverageStatus]
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        reasonCode:
+          $ref: '#/components/schemas/HospitalRecordCorrectionReason'
+        fullName:
+          type: string
+          minLength: 3
+          maxLength: 160
+        sisCoverageStatus:
+          $ref: '#/components/schemas/SisCoverageDisplayStatus'
+
+    AdminHospitalRecordResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - hraHistoryCode
+        - maskedSyntheticDni
+        - fullName
+        - isSynthetic
+        - dataSource
+        - dataRecordedAt
+        - lastCorrectionSource
+        - lastCorrectedAt
+        - createdAt
+        - updatedAt
+        - version
+        - hasLinkedAccount
+        - sisCoverage
+      properties:
+        id:
+          type: string
+          format: uuid
+        hraHistoryCode:
+          type: string
+          minLength: 3
+          maxLength: 32
+        maskedSyntheticDni:
+          type: string
+          pattern: '^\*{4}[0-9]{4}$'
+        fullName:
+          type: string
+          minLength: 3
+          maxLength: 160
+        isSynthetic:
+          type: boolean
+          const: true
+        dataSource:
+          $ref: '#/components/schemas/HospitalRecordDataSource'
+        dataRecordedAt:
+          type: string
+          format: date-time
+        lastCorrectionSource:
+          oneOf:
+            - $ref: '#/components/schemas/HospitalRecordDataSource'
+            - type: 'null'
+        lastCorrectedAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+        hasLinkedAccount:
+          type: boolean
+        sisCoverage:
+          $ref: '#/components/schemas/SisCoverageProjection'
+
+    HospitalRecordCorrectionItem:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - sequence
+        - actorAccountId
+        - reasonCode
+        - changedFields
+        - sisStatusBefore
+        - sisStatusAfter
+        - dataSource
+        - occurredAt
+        - correlationId
+      properties:
+        id:
+          type: string
+          format: uuid
+        sequence:
+          type: integer
+          minimum: 1
+        actorAccountId:
+          type: string
+          format: uuid
+        reasonCode:
+          $ref: '#/components/schemas/HospitalRecordCorrectionReason'
+        changedFields:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [fullName, sisCoverageStatus]
+        sisStatusBefore:
+          oneOf:
+            - $ref: '#/components/schemas/SisCoverageDisplayStatus'
+            - type: 'null'
+        sisStatusAfter:
+          oneOf:
+            - $ref: '#/components/schemas/SisCoverageDisplayStatus'
+            - type: 'null'
+        dataSource:
+          $ref: '#/components/schemas/HospitalRecordDataSource'
+        occurredAt:
+          type: string
+          format: date-time
+        correlationId:
+          type: string
+          format: uuid
+
+    HospitalRecordCorrectionPageResponse:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HospitalRecordCorrectionItem'
+        nextCursor:
+          type: [string, 'null']
+          maxLength: 256
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message, correlationId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string
+          format: uuid
+
+  responses:
+    ValidationError:
+      description: Error de validación de entrada, Idempotency-Key ausente/inválida (INVALID_IDEMPOTENCY_KEY), cursor, campo inmutable, consentVersion inválida o NO_EFFECTIVE_CHANGE.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: No autenticado, sesión expirada/revocada o MFA requerido.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ForbiddenError:
+      description: Token CSRF inválido, rol distinto de PACIENTE/ADMISION_HRA, permiso RBAC insuficiente o concesión individual ausente.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Registro hospitalario sintético no encontrado en el HRA.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: >-
+        Conflicto de negocio, duplicidad (DUPLICATE_SYNTHETIC_DNI, DUPLICATE_HRA_HISTORY_CODE),
+        versión obsoleta (VERSION_CONFLICT), conflicto temporal SIS (COVERAGE_PERIOD_CONFLICT) o
+        idempotencia (IDEMPOTENCY_CONFLICT).
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimitError:
+      description: Límite anti-abuso compartido superado en consultas administrativas de registros hospitalarios.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Error interno sanitizado sin exposición de secretos ni trazas.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

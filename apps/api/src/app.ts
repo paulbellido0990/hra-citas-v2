@@ -11,7 +11,12 @@ import {
 } from './modules/access-control/authz.middleware.js';
 import { createAdminAccountsRouter } from './modules/access-control/admin-accounts.routes.js';
 import { AccountAdminService } from './modules/access-control/account-admin.service.js';
+import { createHospitalRecordAdminRouter } from './modules/hospital-records/hospital-record-admin.routes.js';
+import { HospitalRecordAdminService } from './modules/hospital-records/hospital-record-admin.service.js';
 import { createHospitalRecordsRouter } from './modules/hospital-records/hospital-records.routes.js';
+import { NotificationConsentService } from './modules/patient-portal/notification-consent.service.js';
+import { PatientPortalSummaryService } from './modules/patient-portal/patient-portal-summary.service.js';
+import { createPatientPortalRouter } from './modules/patient-portal/patient-portal.routes.js';
 import { HospitalRecordsService } from './modules/hospital-records/hospital-records.service.js';
 import { createCatalogsRouter } from './modules/catalogs/catalogs.routes.js';
 import { ConsultationRoomService } from './modules/catalogs/consultation-room.service.js';
@@ -217,7 +222,14 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createCsrfRouter(csrf));
   // Protección CSRF centralizada para toda ruta mutadora bajo /api/v1 (métodos seguros exentos).
   apiRouter.use(
-    ['/appointments', '/admin/appointments', '/referrals', '/admin/referrals'],
+    [
+      '/appointments',
+      '/admin/appointments',
+      '/referrals',
+      '/admin/referrals',
+      '/patient-portal',
+      '/admin/hospital-records',
+    ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
       next();
@@ -244,8 +256,29 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createAdminMfaRouter(mfa, authzDeps));
 
   const hospitalRecords = new HospitalRecordsService(db.prisma, auditRepository, clock);
+  const hospitalRecordAdmin = new HospitalRecordAdminService(
+    db.prisma,
+    auditRepository,
+    abuseProtection,
+    env.CSRF_SECRET,
+    options.clock,
+  );
   const accounts = new AccountAdminService(auditRepository, sessionService);
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
+  apiRouter.use(createHospitalRecordAdminRouter(hospitalRecordAdmin, authzDeps));
+  const notificationConsentService = new NotificationConsentService(
+    db.prisma,
+    auditRepository,
+    options.clock,
+  );
+  const patientPortalSummaryService = new PatientPortalSummaryService(
+    db.prisma,
+    auditRepository,
+    options.clock,
+  );
+  apiRouter.use(
+    createPatientPortalRouter(notificationConsentService, patientPortalSummaryService, authzDeps),
+  );
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
