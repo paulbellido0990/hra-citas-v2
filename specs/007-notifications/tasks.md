@@ -38,7 +38,7 @@ La separación captura fuente/intención/preparación/inicio/aceptación/visuali
 
 - [x] T001 [CHECK] Verificar baseline aprobado, constitución, SC-001 literal y árbol limpio; registrar en `specs/007-notifications/tasks.md` la evidencia inicial y comandos reales del workspace, sin reinitializar ni alterar artefactos aprobados. (FR-011; SC-001) **Depende de**: ninguna.
 - [x] T002 [SETUP] Preparar fixtures sintéticas aisladas, dos pacientes y operadores con/sin ámbitos, conexiones PostgreSQL reales, barreras deterministas de ejecución y reloj de recurso exclusivo TEST en `apps/api/tests/integration/notification-fixture.ts` y `apps/api/tests/integration/notification-worker-process.ts`; usar `apps/api/tests/support/spec001.ts` sin sleeps, permisos productivos de terminación ni cambios globales de timeout. **Depende de**: T001.
-- [ ] T003 [P] [SETUP] Crear arnés Ajv 2020 reutilizable para el contrato aprobado en `apps/api/tests/contract/notifications-openapi-contract.ts`, resolviendo referencias/formatos y ejemplos positivos/negativos, no solo existencia de rutas. No modificar contratos cerrados. **Depende de**: T001.
+- [x] T003 [P] [SETUP] Crear arnés Ajv 2020 reutilizable para el contrato aprobado en `apps/api/tests/contract/notifications-openapi-contract.ts`, resolviendo referencias/formatos y ejemplos positivos/negativos, no solo existencia de rutas. No modificar contratos cerrados. **Depende de**: T001.
 
 ---
 
@@ -319,6 +319,8 @@ Entregar por unidades RED→GREEN con regresión y commit individual. Completar 
 ## Notes y validación documental de Tasks
 
 ### Ejecución Implement — evidencia por incremento
+
+- T003: arnés Ajv 2020 estricto con formatos Zod, resolución de schemas/headers/respuestas y cinco operaciones. Vitest selectivo T003: 1 passed, 1 skipped por filtro (T004), compilación de nueve schemas y ejemplos positivos/negativos de recuperación. El comando selectivo correcto es npm.cmd run test --workspace apps/api -- <archivo> -t <patrón>; el wrapper raíz consumió -t en el primer intento, que ejecutó ambos casos (T003 pasó y T004 mostró RED real por seis acciones AuditAction ausentes). El arnés se conservará en los contratos HTTP reales; no se atribuye implementación a estos ejemplos.
 
 - T002: smoke real mediante node --import tsx: fixture PostgreSQL 16 creada/migrada/sembrada y eliminada, dos titulares vinculados, operadores con/sin ámbito y seguridad; proceso Node independiente conectado al mismo destino TEST y cerrado. Guard rechaza destino DEMO y remoto; terminación de backend limitada a current_database. Señales Promise y reloj de fixture existente, sin sleeps ni cambios de timeouts. Se reutiliza patient-portal-fixture → appointments-fixture, que integra los soportes HTTP/autenticación existentes. ESLint y Prettier de los dos archivos aprobados.
 
