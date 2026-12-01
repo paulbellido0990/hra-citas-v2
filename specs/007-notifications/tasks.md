@@ -8,7 +8,7 @@ description: 'Tareas atómicas de implementación de notificaciones DEMO transac
 
 **Baseline**: rama `007-notifications`, Plan aprobado `6ea99bc01c9e9fcaf784ce5607c240f528809252`; baseline de esta remediación `8189099429e8997048a2ba5d4bc2dafd1165ff87`, main `2d101515df3eee79c36db44aa2cdc672d70cfe73`. Constitución v1.0.0 y AGENTS.md intactos.
 
-**Estado**: Tasks generado; **72 tareas pendientes de implementación**. B-007-01 está resuelto arquitectónicamente; sus pruebas funcionales siguen pendientes. Este documento no autoriza ni ejecuta Implement, Analyze o Converge. RF-031 sigue pendiente global fuera de SPEC-007, sin etapa futura asignada.
+**Estado**: Implement autorizado hasta T069; avance efectivo en checkboxes y evidencia por incremento. T070/T071/T072 permanecen pendientes y fuera de esta ejecución. B-007-01 está resuelto arquitectónicamente; sus pruebas funcionales siguen pendientes. RF-031 sigue pendiente global fuera de SPEC-007, sin etapa futura asignada.
 
 **Tests**: TDD obligatorio por instrucción expresa. [RED] exige ejecutar el caso reproducible antes del GREEN enlazado. [CHECK] es verificación/regresión, [HUMAN] requiere personas reales y [SETUP] solo prepara soporte. Ninguna tarea está marcada realizada por haberla descrito.
 
@@ -37,7 +37,7 @@ La separación captura fuente/intención/preparación/inicio/aceptación/visuali
 ### Tests e implementación incremental
 
 - [x] T001 [CHECK] Verificar baseline aprobado, constitución, SC-001 literal y árbol limpio; registrar en `specs/007-notifications/tasks.md` la evidencia inicial y comandos reales del workspace, sin reinitializar ni alterar artefactos aprobados. (FR-011; SC-001) **Depende de**: ninguna.
-- [ ] T002 [SETUP] Preparar fixtures sintéticas aisladas, dos pacientes y operadores con/sin ámbitos, conexiones PostgreSQL reales, barreras deterministas de ejecución y reloj de recurso exclusivo TEST en `apps/api/tests/integration/notification-fixture.ts` y `apps/api/tests/integration/notification-worker-process.ts`; usar `apps/api/tests/support/spec001.ts` sin sleeps, permisos productivos de terminación ni cambios globales de timeout. **Depende de**: T001.
+- [x] T002 [SETUP] Preparar fixtures sintéticas aisladas, dos pacientes y operadores con/sin ámbitos, conexiones PostgreSQL reales, barreras deterministas de ejecución y reloj de recurso exclusivo TEST en `apps/api/tests/integration/notification-fixture.ts` y `apps/api/tests/integration/notification-worker-process.ts`; usar `apps/api/tests/support/spec001.ts` sin sleeps, permisos productivos de terminación ni cambios globales de timeout. **Depende de**: T001.
 - [ ] T003 [P] [SETUP] Crear arnés Ajv 2020 reutilizable para el contrato aprobado en `apps/api/tests/contract/notifications-openapi-contract.ts`, resolviendo referencias/formatos y ejemplos positivos/negativos, no solo existencia de rutas. No modificar contratos cerrados. **Depende de**: T001.
 
 ---
@@ -199,7 +199,7 @@ La separación captura fuente/intención/preparación/inicio/aceptación/visuali
 
 ---
 
-## Resumen de unidades pendientes
+## Resumen de unidades planificadas
 
 | Fase | Historia     | Total | RED | GREEN | Otras |
 | ---- | ------------ | ----- | --- | ----- | ----- |
@@ -319,6 +319,8 @@ Entregar por unidades RED→GREEN con regresión y commit individual. Completar 
 ## Notes y validación documental de Tasks
 
 ### Ejecución Implement — evidencia por incremento
+
+- T002: smoke real mediante node --import tsx: fixture PostgreSQL 16 creada/migrada/sembrada y eliminada, dos titulares vinculados, operadores con/sin ámbito y seguridad; proceso Node independiente conectado al mismo destino TEST y cerrado. Guard rechaza destino DEMO y remoto; terminación de backend limitada a current_database. Señales Promise y reloj de fixture existente, sin sleeps ni cambios de timeouts. Se reutiliza patient-portal-fixture → appointments-fixture, que integra los soportes HTTP/autenticación existentes. ESLint y Prettier de los dos archivos aprobados.
 
 - T001 (2026-12-01): rama 007-notifications y HEAD local/remoto c245afd2af927601dd62c5661dda4e8567335d2b comprobados; main local/remoto 2d101515df3eee79c36db44aa2cdc672d70cfe73, árbol inicialmente limpio. Constitución v1.0.0 y SC-001 conservados. Prerrequisitos nativos resuelven este FEATURE_DIR y todos los artefactos; requirements.md 16/16, solo lectura, sin hooks. Ignore existentes adecuados para este incremento; paquetes privados, sin publicación npm. Node 26.13.1, npm 11.20.0, Prisma/client 7.10.1 y Playwright 1.65.1 comprobados. Docker Desktop existente iniciado; daemon 29.9.3, PostgreSQL 16.16 local en 5433 y Mailpit local 1025/8025 disponibles. Consulta de diagnóstico exclusivamente a postgres, sin migrar ni sembrar hra_citas_v2. Bases futuras aleatorias hra_test_appointments_<32 hex> verificadas por fixture; PostgreSQL personal 18 en otro servicio excluido. Prisma requiere ejecución fuera del sandbox para sus procesos hijos. Comandos vigentes: npm.cmd run lint/typecheck/build, npm.cmd test, npm.cmd run test:e2e; pruebas selectivas mediante npm.cmd test -- <archivo>. T070/T071/T072 permanecen fuera del alcance autorizado.
 
