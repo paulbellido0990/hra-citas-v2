@@ -482,9 +482,9 @@ export function AdminPatientsPage() {
                 <dd className="mt-1 text-sm font-semibold text-sky-900">
                   {record.sisCoverage.label}
                 </dd>
-                <p className="mt-1 text-xs text-slate-700">
+                <dd className="mt-1 text-xs text-slate-700">
                   {record.sisCoverage.simulationDisclaimer}
-                </p>
+                </dd>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <dt className="text-xs font-semibold text-slate-700 uppercase">
