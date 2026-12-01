@@ -67,10 +67,10 @@ export function expectNotificationResponse(
     .flatMap(Object.values)
     .find((op) => op.operationId === operationId);
   if (!operation?.responses[reply.status]) throw new Error('Undocumented operation/status.');
-  const definition = resolve(operation.responses[reply.status]!);
+  const definition = resolve<Reply>(operation.responses[reply.status]!);
   expect(reply.headers['x-correlation-id']).toBe(correlationId);
   for (const [name, entry] of Object.entries(definition.headers ?? {})) {
-    const { schema, required } = resolve(entry);
+    const { schema, required } = resolve<Header>(entry);
     const value = reply.headers[name.toLowerCase()] as unknown;
     if (value === undefined && !required) continue;
     const numeric = schema.type === 'integer' && typeof value === 'string' && /^\d+$/.test(value);
