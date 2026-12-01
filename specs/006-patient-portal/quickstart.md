@@ -68,7 +68,7 @@ Se reserva para la fase final tras aprobar todas las suites automatizadas:
   - CI GitHub Actions (`46580322779`): `p50 = 83.95 ms`, `p95 = 104.55 ms`.
 - **No regresión de reserva (`SPEC-004`/`005`)**:
   - `k6` no se encuentra instalado en el entorno local. Como verificación complementaria aislada en Node/Supertest sobre PostgreSQL TEST local: flujo normal (`N = 20`) `p50 = 52.91 ms`, `p95 = 65.25 ms`, `max = 66.74 ms`; contención de `10` solicitudes simultáneas sobre un mismo cupo: `1` ganadora (`201`), `9` conflictos (`409`), `0` errores inesperados, `p95 = 585.65 ms`.
-- **`T_humano_SC001` (`< 15 s`)**: **No medido numéricamente todavía** (ver sección `5.3`). No se declara acreditado el umbral humano `SC-001 < 15 s` sin cronometraje externo real.
+- **`T_humano_SC001` (`< 15 s`)**: **No medido numéricamente** (ver secciones `5.3` y `5.6`). No se declara acreditado el umbral humano `SC-001 < 15 s` sin cronometraje externo real; `SC-001` (componente humano) se conserva como **parcialmente acreditado** bajo la excepción puntual aprobada.
 
 ### 5.3 Evidencia humana parcial registrada en `T046` (Google Chrome, `2026-12-01`)
 
@@ -82,11 +82,11 @@ Durante la revisión humana interactiva sobre el laboratorio local aislado de `S
 - **Consentimiento opt-in de notificaciones (`RF-015`)**: otorgamiento y revocación expresos por el titular con progresión de revisiones `0 → 1 → 2`.
 - **Accesibilidad, vista móvil y fluidez**: accesibilidad, adaptación móvil y rapidez percibida conformes según evaluación cualitativa del revisor humano.
 
-**Vacíos explícitos de evidencia humana (motivo por el cual `T046`–`T048` permanecen abiertos `[ ]`)**:
+**Vacíos explícitos de evidencia humana (cubiertos únicamente para el cierre administrativo por la excepción puntual de la sección `5.6`, sin declararlos cumplidos)**:
 
-1. No se registraron **tiempos humanos numéricos cronometrados externamente** (`T_humano_SC001 < 15 s` no acreditado cuantitativamente).
+1. No se registraron **tiempos humanos numéricos cronometrados externamente** (`T_humano_SC001 < 15 s` no medido ni declarado cumplido).
 2. No se consignó la **versión exacta de Google Chrome** empleada.
-3. No se consignaron las **dimensiones exactas de todos los viewports revisados** (`1280×800`, `360×800` y reflujo `320 CSS px`) ni un registro explícito de recorridos con **Narrador de Windows**.
+3. No se consignaron las **dimensiones exactas de todos los viewports revisados** (`1280×800`, `360×800` y reflujo `320 CSS px`) ni un registro completo de recorridos con **Narrador de Windows** (no se afirma certificación integral WCAG).
 
 ### 5.4 Registro de observaciones humanas y técnicas (`OBS-006-20`–`OBS-006-22`)
 
@@ -103,5 +103,23 @@ Durante la revisión humana interactiva sobre el laboratorio local aislado de `S
 - **Escalabilidad horizontal diferida (`OBS-006-19` → `SPEC-009`)**: el pre-filtrado en lote elimina N+1 dentro del monolito actual, pero `SPEC-006` no acredita 500 usuarios simultáneos; la caché compartida Redis y réplicas quedan diferidas a `SPEC-009`.
 - **Infraestructura CI (heredado)**: aviso de deprecación de Node.js 20 en `actions/checkout@v4` en GitHub Actions.
 - **Trazabilidad documental histórica (heredado)**: los archivos originales DOCX de `D1`–`D5` y el registro histórico `U-COM-001` no están presentes localmente en el repositorio; se mantiene trazabilidad sobre las fuentes ratificadas de `SPEC-001`–`005` y citas verificadas en auditoría externa.
-- **Cierre humano pendiente (`T046`–`T048`)**: permanecen pendientes los 2 tiempos humanos numéricos de `SC-001` (`T_humano_SC001 < 15 s`), la versión exacta de Google Chrome y el registro explícito de viewports (`1280×800`, `360×800`, reflujo `320 CSS px`) y Narrador de Windows — o bien una decisión humana expresa de aceptación con la evidencia cualitativa ya confirmada.
+- **Criterios humanos parcialmente acreditados bajo excepción puntual (`SC-001` humano y `SC-007`)**: persisten sin medición/registro cuantitativo los 2 tiempos humanos numéricos de `SC-001` (`T_humano_SC001 < 15 s`), la versión exacta de Google Chrome y el registro detallado de viewports (`1280×800`, `360×800`, reflujo `320 CSS px`) y Narrador de Windows. El cierre administrativo de `T046`–`T048` se realiza por excepción puntual aprobada (sección `5.6`) sin declarar cumplidos dichos criterios humanos no medidos ni afirmar certificación integral WCAG.
 - **Mejoras de usabilidad diferidas**: `OBS-006-20` y `OBS-006-22`.
+
+### 5.6 Excepción puntual documentada para el cierre administrativo de `SPEC-006` (Constitución v1.0.0 — Gobernanza)
+
+- **Base constitucional**: Sección *Gobernanza* de `.specify/memory/constitution.md` (v1.0.0): *«toda complejidad adicional o excepción puntual DEBE justificarse por escrito, acotarse en alcance y aprobarse antes de su adopción»*. Esta excepción no modifica la Constitución ni los criterios originales de aceptación de [spec.md](spec.md).
+- **Autorización humana expresa (`2026-12-01`, `America/Lima`)**:
+  > «Autorizo expresamente una excepción puntual documentada para el cierre administrativo de SPEC-006 con la evidencia existente, sin declarar cumplidos los criterios humanos no medidos».
+- **Alcance estrictamente acotado (limitado exclusivamente a)**:
+  1. Ausencia de cronometraje humano numérico de `SC-001`.
+  2. Ausencia de versión exacta del navegador utilizado (Google Chrome).
+  3. Registro incompleto de dimensiones de viewports y recorridos con Narrador de Windows.
+- **Justificación verificada**:
+  - Revisión funcional humana satisfactoria en Google Chrome (portal de pacientes A, B y sin vinculación, consulta de disponibilidad, MFA de `ADMISION_HRA` tras `OBS-006-21`, alta manual `HRA-SYN-0010`, búsqueda protegida `HRA-SYN-0001`, corrección `1 → 2` con historial y reflejo en portal, y consentimiento opt-in `0 → 1 → 2`).
+  - Conformidad cualitativa de accesibilidad, adaptación móvil y rapidez percibida.
+  - Verificación técnica automatizada completa: `77/77` archivos y `232/232` pruebas backend, `29/29` pruebas Playwright E2E, verificación automatizada de accesibilidad `@axe-core/playwright` (`0` violaciones en escritorio `1280×800`, `360×800` y reflujo `320 CSS px`), `93` operaciones OpenAPI, `17` migraciones (`0001`–`0017`), checklist `requirements.md` `16/16`, `0` brechas de código en `/speckit-converge` y última CI ejecutable satisfactoria (`46678203888` en `b6b0ef3`; suite completa previa `46580322779` en `6eb46d0`; CI documental previa `46688137036` en `27b3e7e`).
+- **Limitaciones y distinción de estado al cierre (`48/48` tareas administrativamente cerradas)**:
+  - **Cumplimiento demostrado (`45/45`)**: `T001`–`T045` ejecutadas y verificadas con evidencia automatizada reproducible (`FR-001`–`FR-014`, `NFR-001`–`NFR-003`, `NFR-005`–`NFR-006`, `SC-002`–`SC-006` y componentes técnicos de `SC-001` y `SC-007`).
+  - **Cierre administrativo por excepción puntual aprobada (`2/2`)**: `T046` y `T047`, manteniendo explícitamente **parcialmente acreditados** el componente humano de `SC-001` (`T_humano_SC001 < 15 s` sin medición numérica) y `SC-007` (sin afirmación de certificación integral WCAG ni registro completo con Narrador de Windows).
+  - **Consolidación de convergencia (`1/1`)**: `T048`, ejecutada mediante `/speckit-converge` con `0` brechas de código y constancia de la excepción documental aprobada.
