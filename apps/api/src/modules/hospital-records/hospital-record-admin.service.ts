@@ -285,9 +285,20 @@ export class HospitalRecordAdminService {
                   'La clave Idempotency-Key ya fue utilizada con una solicitud diferente.',
                 );
               }
+              const replayBody =
+                prior.responseBody as unknown as Partial<AdminHospitalRecordView> | null;
+              if (!replayBody?.id || replayBody.isSynthetic !== true) {
+                throw notFoundRecord();
+              }
+              const [stillSynthetic] = await tx.$queryRaw<{ id: string }[]>`
+                SELECT id FROM hospital_records WHERE id = ${replayBody.id}::uuid AND is_synthetic = true
+              `;
+              if (!stillSynthetic) {
+                throw notFoundRecord();
+              }
               return {
                 status: 201 as const,
-                body: prior.responseBody as unknown as AdminHospitalRecordView,
+                body: replayBody as AdminHospitalRecordView,
                 replayed: true,
               };
             }

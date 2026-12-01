@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { deriveAdvisoryLockKey } from '../../src/shared/http/idempotency.middleware.js';
 import { createPatientPortalHttpFixture, queryOne } from './patient-portal-fixture.js';
-import { publishedAppointmentFixture } from './appointments-fixture.js';
-import { schedulingOrigin } from './scheduling-http-fixture.js';
+import {
+  createAppointmentsTestDatabase,
+  publishedAppointmentFixture,
+  waitForBlockedTransactions,
+} from './appointments-fixture.js';
+import { schedulingActor, schedulingOrigin } from './scheduling-http-fixture.js';
 
 type Fixture = Awaited<ReturnType<typeof createPatientPortalHttpFixture>>;
 
@@ -266,79 +271,50 @@ describe('Admin Hospital Records manual intake, controlled correction and SIS co
     expect(futureConflict.body.code).toBe('COVERAGE_PERIOD_CONFLICT');
   });
 
-  it('serializes both deterministic interleavings between SIS booking and SIS coverage update without deadlocks', async () => {
-    const db = await createPatientPortalHttpFixture();
-    await db.dispose();
-
-    // Order A: SIS booking commits first, then SIS coverage changes to SIS_UNVERIFIED (consolidated appointment stays CONFIRMED)
-    const { createAppointmentsTestDatabase } = await import('./appointments-fixture.js');
-    const f1 = await createAppointmentsTestDatabase();
+  it('serializes both deterministic PostgreSQL lock-barrier interleavings between SIS booking and SIS coverage update (OBS-006-14)', async () => {
+    // Order A: booking acquires hra_establishment FOR UPDATE first -> 201 CONFIRMED + ticket,
+    // then queued SIS update acquires the lock -> 200 SIS_UNVERIFIED without mutating consolidated appointment/ticket.
+    const fA = await createAppointmentsTestDatabase();
     try {
-      const setup = await publishedAppointmentFixture(f1, 2);
-      const client = await f1.connect();
-      const est = await queryOne<{ id: string }>(client, 'SELECT id FROM hra_establishment');
-      await client.query(
+      const setup = await publishedAppointmentFixture(fA, 2);
+      const coordinator = await fA.connect();
+      const observer = await fA.connect();
+      const est = await queryOne<{ id: string }>(observer, 'SELECT id FROM hra_establishment');
+      await observer.query(
         `INSERT INTO hospital_record_scopes (account_id, establishment_id, action)
          VALUES ($1, $2, 'correct') ON CONFLICT DO NOTHING`,
         [setup.admission.account.id, est.id],
       );
-      const link = await f1.db.prisma.accountHospitalLink.findUniqueOrThrow({
+      const link = await fA.db.prisma.accountHospitalLink.findUniqueOrThrow({
         where: { accountId: setup.patient.account.id },
       });
       const slots = (await setup.patient.get(setup.path).expect(200)).body.items as {
         id: string;
       }[];
-      const booked = await setup.patient
-        .send(
-          'post',
-          '/appointments',
-          { targetSlotId: slots[0]!.id, modality: 'SIS', confirmed: true },
-          'book-first-' + randomUUID(),
-        )
-        .expect(201);
       setup.clock.set('2026-12-01T12:05:00Z');
-      await adminCall(
-        setup.app.app,
-        setup.admission,
-        'patch',
-        `/admin/hospital-records/${link.hospitalRecordId}`,
-        {
-          expectedVersion: 1,
-          reasonCode: 'SIS_COVERAGE_VERIFICATION_UPDATE',
-          sisCoverageStatus: 'SIS_UNVERIFIED',
-        },
-        'sis-after-book-' + randomUUID(),
-      ).expect(200);
-      const appt = await f1.db.prisma.appointment.findUniqueOrThrow({
-        where: { id: booked.body.appointmentId },
-      });
-      expect(appt.state).toBe('CONFIRMED');
-    } finally {
-      await f1.dispose();
-    }
-
-    // Order B: SIS coverage revokes to SIS_UNVERIFIED first, then concurrent/subsequent SIS booking fails 403 DEMO_ELIGIBILITY_REQUIRED
-    const f2 = await createAppointmentsTestDatabase();
-    try {
-      const setup = await publishedAppointmentFixture(f2, 2);
-      const client = await f2.connect();
-      const est = await queryOne<{ id: string }>(client, 'SELECT id FROM hra_establishment');
-      await client.query(
-        `INSERT INTO hospital_record_scopes (account_id, establishment_id, action)
-         VALUES ($1, $2, 'correct') ON CONFLICT DO NOTHING`,
-        [setup.admission.account.id, est.id],
+      const { pid } = await queryOne<{ pid: number }>(
+        coordinator,
+        'SELECT pg_backend_pid() AS pid',
       );
-      const link = await f2.db.prisma.accountHospitalLink.findUniqueOrThrow({
-        where: { accountId: setup.patient.account.id },
-      });
-      const slots = (await setup.patient.get(setup.path).expect(200)).body.items as {
-        id: string;
-      }[];
 
-      // Run concurrent race on the exact same establishment lock: zero deadlocks!
-      setup.clock.set('2026-12-01T12:05:00Z');
-      const [patchRes, bookRes] = await Promise.all([
-        adminCall(
+      await coordinator.query('BEGIN');
+      await coordinator.query(
+        'SELECT id FROM hra_establishment WHERE singleton_key = 1 FOR UPDATE',
+      );
+      let bookPromise: Promise<request.Response>;
+      let patchPromise: Promise<request.Response>;
+      try {
+        bookPromise = setup.patient
+          .send(
+            'post',
+            '/appointments',
+            { targetSlotId: slots[0]!.id, modality: 'SIS', confirmed: true },
+            'book-order-a-' + randomUUID(),
+          )
+          .then((r) => r);
+        await waitForBlockedTransactions(observer, pid, 1);
+
+        patchPromise = adminCall(
           setup.app.app,
           setup.admission,
           'patch',
@@ -348,30 +324,448 @@ describe('Admin Hospital Records manual intake, controlled correction and SIS co
             reasonCode: 'SIS_COVERAGE_VERIFICATION_UPDATE',
             sisCoverageStatus: 'SIS_UNVERIFIED',
           },
-          'sis-race-' + randomUUID(),
-        ),
-        setup.patient.send(
-          'post',
-          '/appointments',
-          { targetSlotId: slots[0]!.id, modality: 'SIS', confirmed: true },
-          'book-race-' + randomUUID(),
-        ),
-      ]);
-      expect(patchRes.status).toBe(200);
-      expect([201, 403]).toContain(bookRes.status);
+          'sis-order-a-' + randomUUID(),
+        ).then((r) => r);
+        await waitForBlockedTransactions(observer, pid, 2);
+      } finally {
+        await coordinator.query('ROLLBACK');
+      }
 
-      // After SIS_UNVERIFIED is committed, a fresh SIS booking MUST fail 403 DEMO_ELIGIBILITY_REQUIRED
-      const blocked = await setup.patient
-        .send(
-          'post',
-          '/appointments',
-          { targetSlotId: slots[1]!.id, modality: 'SIS', confirmed: true },
-          'book-after-revoke-' + randomUUID(),
-        )
-        .expect(403);
-      expect(blocked.body.code).toBe('DEMO_ELIGIBILITY_REQUIRED');
+      const [booked, patched] = await Promise.all([bookPromise, patchPromise]);
+      expect(booked.status).toBe(201);
+      expect(patched.status).toBe(200);
+      expect(patched.body.sisCoverage.status).toBe('SIS_UNVERIFIED');
+
+      const appt = await fA.db.prisma.appointment.findUniqueOrThrow({
+        where: { id: booked.body.appointmentId },
+      });
+      const ticket = await fA.db.prisma.appointmentTicket.findUniqueOrThrow({
+        where: { id: booked.body.ticketId },
+      });
+      expect(appt.state).toBe('CONFIRMED');
+      expect(ticket.id).toBe(booked.body.ticketId);
+      expect(
+        await fA.db.prisma.securityAuditLog.count({
+          where: {
+            action: 'APPOINTMENT_CONFIRMED',
+            correlationId: booked.headers['x-correlation-id'],
+            outcome: 'SUCCESS',
+          },
+        }),
+      ).toBe(1);
+      expect(
+        await fA.db.prisma.securityAuditLog.count({
+          where: {
+            action: 'SIS_COVERAGE_UPDATED',
+            targetId: link.hospitalRecordId,
+            outcome: 'SUCCESS',
+          },
+        }),
+      ).toBe(1);
     } finally {
-      await f2.dispose();
+      await fA.dispose();
+    }
+
+    // Order B: SIS update acquires hra_establishment FOR UPDATE first -> 200 SIS_UNVERIFIED,
+    // then queued SIS booking acquires the lock -> 403 DEMO_ELIGIBILITY_REQUIRED with 0 appointments/tickets created.
+    const fB = await createAppointmentsTestDatabase();
+    try {
+      const setup = await publishedAppointmentFixture(fB, 2);
+      const coordinator = await fB.connect();
+      const observer = await fB.connect();
+      const est = await queryOne<{ id: string }>(observer, 'SELECT id FROM hra_establishment');
+      await observer.query(
+        `INSERT INTO hospital_record_scopes (account_id, establishment_id, action)
+         VALUES ($1, $2, 'correct') ON CONFLICT DO NOTHING`,
+        [setup.admission.account.id, est.id],
+      );
+      const link = await fB.db.prisma.accountHospitalLink.findUniqueOrThrow({
+        where: { accountId: setup.patient.account.id },
+      });
+      const slots = (await setup.patient.get(setup.path).expect(200)).body.items as {
+        id: string;
+      }[];
+      setup.clock.set('2026-12-01T12:05:00Z');
+      const { pid } = await queryOne<{ pid: number }>(
+        coordinator,
+        'SELECT pg_backend_pid() AS pid',
+      );
+
+      await coordinator.query('BEGIN');
+      await coordinator.query(
+        'SELECT id FROM hra_establishment WHERE singleton_key = 1 FOR UPDATE',
+      );
+      let patchPromise: Promise<request.Response>;
+      let bookPromise: Promise<request.Response>;
+      try {
+        patchPromise = adminCall(
+          setup.app.app,
+          setup.admission,
+          'patch',
+          `/admin/hospital-records/${link.hospitalRecordId}`,
+          {
+            expectedVersion: 1,
+            reasonCode: 'SIS_COVERAGE_VERIFICATION_UPDATE',
+            sisCoverageStatus: 'SIS_UNVERIFIED',
+          },
+          'sis-order-b-' + randomUUID(),
+        ).then((r) => r);
+        await waitForBlockedTransactions(observer, pid, 1);
+
+        bookPromise = setup.patient
+          .send(
+            'post',
+            '/appointments',
+            { targetSlotId: slots[0]!.id, modality: 'SIS', confirmed: true },
+            'book-order-b-' + randomUUID(),
+          )
+          .then((r) => r);
+        await waitForBlockedTransactions(observer, pid, 2);
+      } finally {
+        await coordinator.query('ROLLBACK');
+      }
+
+      const [patched, booked] = await Promise.all([patchPromise, bookPromise]);
+      expect(patched.status).toBe(200);
+      expect(patched.body.sisCoverage.status).toBe('SIS_UNVERIFIED');
+      expect(booked.status).toBe(403);
+      expect(booked.body.code).toBe('DEMO_ELIGIBILITY_REQUIRED');
+
+      expect(await fB.db.prisma.appointment.count()).toBe(0);
+      expect(await fB.db.prisma.appointmentTicket.count()).toBe(0);
+      expect(
+        await fB.db.prisma.securityAuditLog.count({
+          where: {
+            action: 'SIS_COVERAGE_UPDATED',
+            targetId: link.hospitalRecordId,
+            outcome: 'SUCCESS',
+          },
+        }),
+      ).toBe(1);
+    } finally {
+      await fB.dispose();
     }
   }, 60_000);
+
+  it('proves audit-failure rollback, concurrent expectedVersion conflict, authorized/revoked replays, post-lock revalidation and synthetic boundary on replay (OBS-006-15)', async () => {
+    const client = await f.connect();
+    f.clock.set('2026-12-01T12:30:00Z');
+
+    // 1. Audit failure rollback during manual intake (POST /admin/hospital-records)
+    await client.query(`
+      CREATE OR REPLACE FUNCTION reject_spec006_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action::text IN ('HOSPITAL_RECORD_CREATED', 'HOSPITAL_RECORD_CORRECTED', 'SIS_COVERAGE_UPDATED')
+           AND NEW.outcome::text = 'SUCCESS' THEN
+          RAISE EXCEPTION 'synthetic audit write failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS reject_spec006_audit_trigger ON security_audit_logs;
+      CREATE TRIGGER reject_spec006_audit_trigger
+        BEFORE INSERT ON security_audit_logs
+        FOR EACH ROW EXECUTE FUNCTION reject_spec006_audit_test();
+    `);
+
+    const rollbackCreateKey = 'rb-create-' + randomUUID();
+    try {
+      await adminCall(
+        f.app.app,
+        f.admission,
+        'post',
+        '/admin/hospital-records',
+        {
+          syntheticDni: '90005901',
+          hraHistoryCode: 'HRA-SYN-5901',
+          fullName: 'Rollback Alta Manual',
+          sisCoverageStatus: 'SIS_SIMULATED_ELIGIBLE',
+        },
+        rollbackCreateKey,
+      ).expect(500);
+
+      expect(await f.db.prisma.hospitalRecord.count({ where: { syntheticDni: '90005901' } })).toBe(
+        0,
+      );
+      expect(
+        await f.db.prisma.idempotencyRecord.count({ where: { idempotencyKey: rollbackCreateKey } }),
+      ).toBe(0);
+    } finally {
+      await client.query(`
+        DROP TRIGGER IF EXISTS reject_spec006_audit_trigger ON security_audit_logs;
+        DROP FUNCTION IF EXISTS reject_spec006_audit_test();
+      `);
+    }
+
+    // Create record cleanly (with same key since rolled back -> proves no ghost receipt!)
+    const createKey = 'replay-create-' + randomUUID();
+    const createPayload = {
+      syntheticDni: '90005902',
+      hraHistoryCode: 'HRA-SYN-5902',
+      fullName: 'Paciente Replay Y Rollback',
+      sisCoverageStatus: 'SIS_SIMULATED_ELIGIBLE' as const,
+    };
+    const created = await adminCall(
+      f.app.app,
+      f.admission,
+      'post',
+      '/admin/hospital-records',
+      createPayload,
+      createKey,
+    ).expect(201);
+    const recId = created.body.id as string;
+
+    // 2. Authorized replay of createManual -> 201 + Idempotency-Replayed: true
+    const createReplay = await adminCall(
+      f.app.app,
+      f.admission,
+      'post',
+      '/admin/hospital-records',
+      createPayload,
+      createKey,
+    ).expect(201);
+    expect(createReplay.headers['idempotency-replayed']).toBe('true');
+    expect(createReplay.body.id).toBe(recId);
+
+    // 3. Audit failure rollback during controlled correction (name + SIS)
+    f.clock.set('2026-12-01T12:35:00Z');
+    await client.query(`
+      CREATE OR REPLACE FUNCTION reject_spec006_patch_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action::text IN ('HOSPITAL_RECORD_CORRECTED', 'SIS_COVERAGE_UPDATED')
+           AND NEW.outcome::text = 'SUCCESS' THEN
+          RAISE EXCEPTION 'synthetic correction audit failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS reject_spec006_patch_audit_trigger ON security_audit_logs;
+      CREATE TRIGGER reject_spec006_patch_audit_trigger
+        BEFORE INSERT ON security_audit_logs
+        FOR EACH ROW EXECUTE FUNCTION reject_spec006_patch_audit_test();
+    `);
+
+    const rollbackPatchKey = 'rb-patch-' + randomUUID();
+    try {
+      await adminCall(
+        f.app.app,
+        f.admission,
+        'patch',
+        `/admin/hospital-records/${recId}`,
+        {
+          expectedVersion: 1,
+          reasonCode: 'SIS_COVERAGE_VERIFICATION_UPDATE',
+          fullName: 'Debe Revertirse',
+          sisCoverageStatus: 'SIS_SIMULATED_INELIGIBLE',
+        },
+        rollbackPatchKey,
+      ).expect(500);
+
+      const recAfterRb = await queryOne<{ full_name: string; version: number }>(
+        client,
+        'SELECT full_name, version FROM hospital_records WHERE id = $1',
+        [recId],
+      );
+      expect(recAfterRb).toEqual({ full_name: 'Paciente Replay Y Rollback', version: 1 });
+      expect(
+        await f.db.prisma.hospitalRecordCorrection.count({ where: { hospitalRecordId: recId } }),
+      ).toBe(0);
+      expect(
+        await f.db.prisma.demoEligibility.count({ where: { patientId: recId, modality: 'SIS' } }),
+      ).toBe(1);
+      expect(
+        await f.db.prisma.idempotencyRecord.count({ where: { idempotencyKey: rollbackPatchKey } }),
+      ).toBe(0);
+    } finally {
+      await client.query(`
+        DROP TRIGGER IF EXISTS reject_spec006_patch_audit_trigger ON security_audit_logs;
+        DROP FUNCTION IF EXISTS reject_spec006_patch_audit_test();
+      `);
+    }
+
+    // 4. Concurrent corrections with identical expectedVersion = 1 -> exact [200, 409 VERSION_CONFLICT]
+    const patchKey1 = 'conc-patch-1-' + randomUUID();
+    const patchKey2 = 'conc-patch-2-' + randomUUID();
+    const [cp1, cp2] = await Promise.all([
+      adminCall(
+        f.app.app,
+        f.admission,
+        'patch',
+        `/admin/hospital-records/${recId}`,
+        { expectedVersion: 1, reasonCode: 'NAME_TYPO_CORRECTION', fullName: 'Ganador Uno' },
+        patchKey1,
+      ),
+      adminCall(
+        f.app.app,
+        f.admission,
+        'patch',
+        `/admin/hospital-records/${recId}`,
+        { expectedVersion: 1, reasonCode: 'NAME_TYPO_CORRECTION', fullName: 'Ganador Dos' },
+        patchKey2,
+      ),
+    ]);
+    expect([cp1.status, cp2.status].sort()).toEqual([200, 409]);
+    const patchWinner = cp1.status === 200 ? cp1 : cp2;
+    const patchWinnerKey = cp1.status === 200 ? patchKey1 : patchKey2;
+    const patchWinnerName = cp1.status === 200 ? 'Ganador Uno' : 'Ganador Dos';
+    const patchLoser = cp1.status === 409 ? cp1 : cp2;
+    expect(patchLoser.body.code).toBe('VERSION_CONFLICT');
+    expect(
+      await f.db.prisma.hospitalRecordCorrection.count({ where: { hospitalRecordId: recId } }),
+    ).toBe(1);
+
+    // 5. Authorized replay of PATCH -> 200 + Idempotency-Replayed: true; incompatible payload -> 409 IDEMPOTENCY_CONFLICT
+    const patchReplay = await adminCall(
+      f.app.app,
+      f.admission,
+      'patch',
+      `/admin/hospital-records/${recId}`,
+      { expectedVersion: 1, reasonCode: 'NAME_TYPO_CORRECTION', fullName: patchWinnerName },
+      patchWinnerKey,
+    ).expect(200);
+    expect(patchReplay.headers['idempotency-replayed']).toBe('true');
+    expect(patchReplay.body.version).toBe(patchWinner.body.version);
+
+    const patchConflict = await adminCall(
+      f.app.app,
+      f.admission,
+      'patch',
+      `/admin/hospital-records/${recId}`,
+      { expectedVersion: 1, reasonCode: 'NAME_TYPO_CORRECTION', fullName: 'Payload Incompatible' },
+      patchWinnerKey,
+    ).expect(409);
+    expect(patchConflict.body.code).toBe('IDEMPOTENCY_CONFLICT');
+
+    // 6. Post-lock revalidation after waiting on advisory lock + replay denial on lost scope/permission/session
+    const tempClerk = await schedulingActor(f.app, 'ADMISION_HRA');
+    await f.grantHospitalRecordScope(tempClerk.account.id, ['create_manual', 'correct']);
+    const clerkCreateKey = 'clerk-create-' + randomUUID();
+    const clerkCreateBody = {
+      syntheticDni: '90005903',
+      hraHistoryCode: 'HRA-SYN-5903',
+      fullName: 'Post Lock Clerk',
+    };
+    const clerkCreated = await adminCall(
+      f.app.app,
+      tempClerk,
+      'post',
+      '/admin/hospital-records',
+      clerkCreateBody,
+      clerkCreateKey,
+    ).expect(201);
+
+    const coordinator = await f.connect();
+    const observer = await f.connect();
+    const { pid } = await queryOne<{ pid: number }>(coordinator, 'SELECT pg_backend_pid() AS pid');
+    const lockKey = deriveAdvisoryLockKey(
+      tempClerk.account.id,
+      'createSyntheticHospitalRecord',
+      clerkCreateKey,
+    );
+    await coordinator.query('BEGIN');
+    await coordinator.query('SELECT pg_advisory_xact_lock($1::bigint)', [lockKey.toString()]);
+    let blockedReplay: Promise<request.Response>;
+    try {
+      blockedReplay = adminCall(
+        f.app.app,
+        tempClerk,
+        'post',
+        '/admin/hospital-records',
+        clerkCreateBody,
+        clerkCreateKey,
+      ).then((r) => r);
+      await waitForBlockedTransactions(observer, pid, 1);
+      // Revoke create_manual scope while replay is blocked waiting on advisory lock!
+      await observer.query(
+        `UPDATE hospital_record_scopes SET revoked_at = NOW()
+         WHERE account_id = $1 AND action = 'create_manual'`,
+        [tempClerk.account.id],
+      );
+    } finally {
+      await coordinator.query('ROLLBACK');
+    }
+    const afterLockRes = await blockedReplay;
+    expect(afterLockRes.status).toBe(403);
+
+    // Revoked session while waiting on advisory lock denies PATCH replay post-lock with 401
+    const clerkPatchKey = 'clerk-patch-' + randomUUID();
+    const clerkPatchBody = {
+      expectedVersion: 1,
+      reasonCode: 'NAME_TYPO_CORRECTION' as const,
+      fullName: 'Post Lock Patch',
+    };
+    await adminCall(
+      f.app.app,
+      tempClerk,
+      'patch',
+      `/admin/hospital-records/${clerkCreated.body.id}`,
+      clerkPatchBody,
+      clerkPatchKey,
+    ).expect(200);
+
+    const patchLockKey = deriveAdvisoryLockKey(
+      tempClerk.account.id,
+      'correctSyntheticHospitalRecord',
+      clerkPatchKey,
+    );
+    await coordinator.query('BEGIN');
+    await coordinator.query('SELECT pg_advisory_xact_lock($1::bigint)', [patchLockKey.toString()]);
+    let blockedSessionReplay: Promise<request.Response>;
+    try {
+      blockedSessionReplay = adminCall(
+        f.app.app,
+        tempClerk,
+        'patch',
+        `/admin/hospital-records/${clerkCreated.body.id}`,
+        clerkPatchBody,
+        clerkPatchKey,
+      ).then((r) => r);
+      await waitForBlockedTransactions(observer, pid, 1);
+      await observer.query(
+        `UPDATE sessions SET status = 'REVOKED', revoked_at = NOW() WHERE account_id = $1`,
+        [tempClerk.account.id],
+      );
+    } finally {
+      await coordinator.query('ROLLBACK');
+    }
+    expect((await blockedSessionReplay).status).toBe(401);
+
+    // 7. Synthetic boundary preserved explicitly on createManual replay:
+    //    negative fixture where an idempotency record points to a non-synthetic legacy row MUST NOT replay 201!
+    const nonSynReplayId = randomUUID();
+    await client.query(
+      `INSERT INTO hospital_records (id, synthetic_dni, hra_history_code, full_name, is_synthetic, data_source)
+       VALUES ($1, '90005999', 'HRA-SYN-5999', 'Legacy Replay Negativo', false, 'LEGACY_PRE_SPEC006')`,
+      [nonSynReplayId],
+    );
+    const { computeIdempotencyRequestHash } =
+      await import('../../src/shared/http/idempotency.middleware.js');
+    const negKey = 'neg-replay-nonsyn-' + randomUUID();
+    const negPayload = {
+      syntheticDni: '90005999',
+      hraHistoryCode: 'HRA-SYN-5999',
+      fullName: 'Legacy Replay Negativo',
+      sisCoverageStatus: 'SIS_UNVERIFIED' as const,
+    };
+    await f.db.prisma.idempotencyRecord.create({
+      data: {
+        idempotencyKey: negKey,
+        actorAccountId: f.admission.account.id,
+        operation: 'createSyntheticHospitalRecord',
+        requestHash: computeIdempotencyRequestHash({
+          operation: 'createSyntheticHospitalRecord',
+          body: negPayload,
+        }),
+        responseStatus: 201,
+        responseBody: { ...created.body, id: nonSynReplayId },
+        expiresAt: new Date('2026-12-02T12:30:00Z'),
+      },
+    });
+    await adminCall(
+      f.app.app,
+      f.admission,
+      'post',
+      '/admin/hospital-records',
+      negPayload,
+      negKey,
+    ).expect(404);
+  }, 45_000);
 });

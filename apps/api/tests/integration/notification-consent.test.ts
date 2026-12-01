@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { deriveAdvisoryLockKey } from '../../src/shared/http/idempotency.middleware.js';
+import { waitForBlockedTransactions } from './appointments-fixture.js';
 import {
   createPatientPortalHttpFixture,
+  queryOne,
   readMailpitMessageCount,
 } from './patient-portal-fixture.js';
-import { schedulingOrigin } from './scheduling-http-fixture.js';
+import { schedulingActor, schedulingOrigin } from './scheduling-http-fixture.js';
 
 type Fixture = Awaited<ReturnType<typeof createPatientPortalHttpFixture>>;
 
@@ -213,4 +216,177 @@ describe('Notification opt-in consent rules, concurrency, independence and zero 
       'sec-forbid-' + randomUUID(),
     ).req.expect(403);
   }, 45_000);
+
+  it('proves audit-failure rollback on grant and revoke, authorized replay, and post-lock replay denial after losing session or permission (OBS-006-15)', async () => {
+    const holder = await schedulingActor(f.app, 'PACIENTE');
+    const client = await f.connect();
+
+    // 1. Audit failure during GRANT rolls back consent row, event row and idempotency record
+    await client.query(`
+      CREATE OR REPLACE FUNCTION reject_consent_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action::text = 'NOTIFICATION_CONSENT_UPDATED' AND NEW.outcome::text = 'SUCCESS' THEN
+          RAISE EXCEPTION 'synthetic consent audit failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS reject_consent_audit_trigger ON security_audit_logs;
+      CREATE TRIGGER reject_consent_audit_trigger
+        BEFORE INSERT ON security_audit_logs
+        FOR EACH ROW EXECUTE FUNCTION reject_consent_audit_test();
+    `);
+
+    const rbGrantKey = 'rb-consent-grant-' + randomUUID();
+    try {
+      await consentCall(
+        f.app.app,
+        holder,
+        'put',
+        { granted: true, expectedVersion: 0, consentVersion: 'optin-v1' },
+        rbGrantKey,
+      ).req.expect(500);
+
+      expect(
+        await f.db.prisma.patientNotificationConsent.count({
+          where: { accountId: holder.account.id },
+        }),
+      ).toBe(0);
+      expect(
+        await f.db.prisma.patientNotificationConsentEvent.count({
+          where: { accountId: holder.account.id },
+        }),
+      ).toBe(0);
+      expect(
+        await f.db.prisma.idempotencyRecord.count({ where: { idempotencyKey: rbGrantKey } }),
+      ).toBe(0);
+    } finally {
+      await client.query(`
+        DROP TRIGGER IF EXISTS reject_consent_audit_trigger ON security_audit_logs;
+        DROP FUNCTION IF EXISTS reject_consent_audit_test();
+      `);
+    }
+
+    // Grant cleanly + verify authorized replay (Idempotency-Replayed: true)
+    const grantKey = 'replay-consent-grant-' + randomUUID();
+    const grantPayload = { granted: true, expectedVersion: 0, consentVersion: 'optin-v1' as const };
+    await consentCall(f.app.app, holder, 'put', grantPayload, grantKey).req.expect(200);
+    const replayGrant = await consentCall(
+      f.app.app,
+      holder,
+      'put',
+      grantPayload,
+      grantKey,
+    ).req.expect(200);
+    expect(replayGrant.headers['idempotency-replayed']).toBe('true');
+    expect(replayGrant.body.consent.version).toBe(1);
+    expect(
+      await f.db.prisma.patientNotificationConsentEvent.count({
+        where: { accountId: holder.account.id },
+      }),
+    ).toBe(1);
+
+    // 2. Audit failure during REVOKE rolls back consent row, event row and idempotency record
+    await client.query(`
+      CREATE OR REPLACE FUNCTION reject_consent_revoke_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action::text = 'NOTIFICATION_CONSENT_UPDATED' AND NEW.outcome::text = 'SUCCESS' THEN
+          RAISE EXCEPTION 'synthetic consent revoke audit failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS reject_consent_revoke_audit_trigger ON security_audit_logs;
+      CREATE TRIGGER reject_consent_revoke_audit_trigger
+        BEFORE INSERT ON security_audit_logs
+        FOR EACH ROW EXECUTE FUNCTION reject_consent_revoke_audit_test();
+    `);
+
+    const rbRevokeKey = 'rb-consent-revoke-' + randomUUID();
+    try {
+      await consentCall(
+        f.app.app,
+        holder,
+        'put',
+        { granted: false, expectedVersion: 1, consentVersion: 'optin-v1' },
+        rbRevokeKey,
+      ).req.expect(500);
+
+      const persisted = await f.db.prisma.patientNotificationConsent.findUniqueOrThrow({
+        where: { accountId: holder.account.id },
+      });
+      expect(persisted.granted).toBe(true);
+      expect(persisted.version).toBe(1);
+      expect(
+        await f.db.prisma.patientNotificationConsentEvent.count({
+          where: { accountId: holder.account.id },
+        }),
+      ).toBe(1);
+      expect(
+        await f.db.prisma.idempotencyRecord.count({ where: { idempotencyKey: rbRevokeKey } }),
+      ).toBe(0);
+    } finally {
+      await client.query(`
+        DROP TRIGGER IF EXISTS reject_consent_revoke_audit_trigger ON security_audit_logs;
+        DROP FUNCTION IF EXISTS reject_consent_revoke_audit_test();
+      `);
+    }
+
+    // 3. Post-lock revalidation after waiting on advisory lock: revoke permission while replay waits -> 403
+    const pacienteRole = await f.db.prisma.role.findUniqueOrThrow({ where: { code: 'PACIENTE' } });
+    const managePerm = await f.db.prisma.permission.findUniqueOrThrow({
+      where: { resource_action: { resource: 'notification_consent', action: 'manage_own' } },
+    });
+    const coordinator = await f.connect();
+    const observer = await f.connect();
+    const { pid } = await queryOne<{ pid: number }>(coordinator, 'SELECT pg_backend_pid() AS pid');
+    const lockKey = deriveAdvisoryLockKey(
+      holder.account.id,
+      'updateOwnNotificationConsent',
+      grantKey,
+    );
+
+    await coordinator.query('BEGIN');
+    await coordinator.query('SELECT pg_advisory_xact_lock($1::bigint)', [lockKey.toString()]);
+    let blockedReplay: Promise<request.Response>;
+    try {
+      blockedReplay = consentCall(f.app.app, holder, 'put', grantPayload, grantKey).req.then(
+        (r) => r,
+      );
+      await waitForBlockedTransactions(observer, pid, 1);
+      await observer.query(
+        `DELETE FROM role_permissions WHERE role_id = $1 AND permission_id = $2`,
+        [pacienteRole.id, managePerm.id],
+      );
+    } finally {
+      await coordinator.query('ROLLBACK');
+    }
+
+    try {
+      const deniedReplay = await blockedReplay;
+      expect(deniedReplay.status).toBe(403);
+    } finally {
+      await f.db.prisma.rolePermission.upsert({
+        where: { roleId_permissionId: { roleId: pacienteRole.id, permissionId: managePerm.id } },
+        update: {},
+        create: { roleId: pacienteRole.id, permissionId: managePerm.id },
+      });
+    }
+
+    // 4. Revoked session while waiting on advisory lock denies replay post-lock -> 401
+    await coordinator.query('BEGIN');
+    await coordinator.query('SELECT pg_advisory_xact_lock($1::bigint)', [lockKey.toString()]);
+    let blockedSessionReplay: Promise<request.Response>;
+    try {
+      blockedSessionReplay = consentCall(f.app.app, holder, 'put', grantPayload, grantKey).req.then(
+        (r) => r,
+      );
+      await waitForBlockedTransactions(observer, pid, 1);
+      await observer.query(
+        `UPDATE sessions SET status = 'REVOKED', revoked_at = NOW() WHERE account_id = $1`,
+        [holder.account.id],
+      );
+    } finally {
+      await coordinator.query('ROLLBACK');
+    }
+    expect((await blockedSessionReplay).status).toBe(401);
+  }, 30_000);
 });
