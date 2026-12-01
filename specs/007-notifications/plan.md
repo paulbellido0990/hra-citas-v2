@@ -2,51 +2,51 @@
 
 **Branch**: `007-notifications` | **Date**: 2026-12-01 (America/Lima) | **Spec**: [spec.md](spec.md)
 
-**Input**: Specify aprobado en `12c837681b6e9de707f8ac986b983c2f5daebedd`, base integrada `2d101515df3eee79c36db44aa2cdc672d70cfe73`.
+**Input**: Specify original 12c8376, investigación 58af4ec y ratificación formal B en bcecdeb; base main `2d101515df3eee79c36db44aa2cdc672d70cfe73`.
 
-**Status**: ERROR — investigación adicional A/B/C completada; B-007-01 abierto y pendiente de ratificar el cambio material de transporte DEMO propuesto. Phase 0 no cerrada; Phase 1 no iniciada. La especificación permanece íntegra.
+**Status**: Phase 0 y Phase 1 completadas documentalmente. B-007-01 resuelto arquitectónicamente para la modalidad B ratificada. No hay implementación ni resultados funcionales aprobados. STOP después de Plan.
 
 ## Summary
 
-Se ejecutó el setup nativo y se investigaron integración, persistencia y concurrencia sobre el código existente. La captura transaccional de eventos sobre PostgreSQL es viable como candidata, pero no resuelve por sí sola la frontera entre revocación consolidada e inicio real SMTP exigida por AC-010/SC-001. El contraejemplo y las alternativas están en [research.md](research.md).
+Capturar eventos/eligibilidad histórica en un outbox PostgreSQL dentro de la transacción de citas; consumirlos para generar intenciones únicas y materializar mensajes completos RFC 822/MIME como efecto final de un transporte DEMO transaccional. Sin SMTP, relay o importación posterior a Mailpit para estos avisos. Autenticación conserva sus adaptadores. La captura académica no es entrega al buzón del titular, recepción ni lectura; no implica aprobación docente/HRA y no agrega bandeja del paciente.
 
-La instrucción autorizada exige detenerse ante garantías imposibles de justificar y prohíbe debilitar la aceptación. Se conserva evidencia revisable en estos dos artefactos nativos; no se generan modelo de datos, contratos ni quickstart como si estuviera completo el prerrequisito Phase 0.
+Una barrera SHARED/EXCLUSIVE de elegibilidad adquirida antes de filas elimina inversión cuenta/HRA y estabiliza el snapshot. Una preparación durable consume presupuesto antes del recurso y se vincula al xid8 de una sola transacción materializadora; rollback no devuelve presupuesto ni inventa evidencia de inicio. [research.md](research.md) conserva el contraejemplo SMTP y desarrolla decisiones D1–D5, alternativas/riesgos y la demostración arquitectónica.
 
 ## Technical Context
 
-**Language/Version**: Node.js >=24 según engines; TypeScript 5.x, Express 5, React 19 y Prisma 7 existentes. No se cambian versiones ni dependencias.
+**Language/Version**: Node >=24, TypeScript 5.9.3, Express 5.3.0; React existente. Versiones contrastadas con package-lock.json, sin nuevas dependencias.
 
-**Primary Dependencies**: PostgreSQL mediante PrismaPg/pg, Zod, Pino, Nodemailer; Mailpit v1.24 en Compose existente. El puerto actual ContactDeliveryPort está orientado a tokens de autenticación; no constituye un puerto ya existente de avisos administrativos.
+**Primary Dependencies**: Prisma Client/PrismaPg 7.10.1, pg 8.23.1, Nodemailer 10.6.1 solo como compositor administrativo, Zod/Pino/crypto existentes. Para R/P, pg dedicado permite controlar xid8 y evitar reintentos/savepoints opacos. ContactDeliveryPort/SyntheticOutbox de autenticación no cambian.
 
-**Storage**: PostgreSQL 16 como única fuente transaccional. Eventos de citas y consentimiento persistidos existentes. Outbox transaccional candidata, sin esquema o migración aprobados en esta ejecución. Migraciones 0001–0017 intactas.
+**Storage**: PostgreSQL 16; outbox fuente e intención separados del objeto de correo final. Modelo, restricciones, índices y migraciones aditivas 0018/0019 **proyectados** en [data-model.md](data-model.md). Migraciones 0001–0017 intactas; no se crean SQL ejecutables en Plan.
 
-**Testing**: Vitest, Supertest, Ajv/js-yaml, Playwright y revisión humana existentes. En Plan se ejecutan solo comprobaciones documentales. La carrera de pérdida de sesión descrita requiere una prueba futura determinista; no se afirma haberla ejecutado con SMTP/PostgreSQL reales.
+**Testing**: Vitest/Supertest/Ajv + PostgreSQL real, Playwright/axe y evaluación humana existentes. Estrategia RED → GREEN por incremento. Contrato OpenAPI 3.1 JSON y guía de pruebas futuras; solo validaciones documentales ejecutadas en esta fase.
 
-**Target Platform**: Monolito apps/api + apps/web y entorno sintético local PostgreSQL/Mailpit. Sin infraestructura distribuida adicional.
+**Target Platform**: Monolito modular apps/api + apps/web, PostgreSQL único y correo de autenticación sintético existente. Sin Redis, brokers, nuevos servicios o infraestructura distribuida.
 
-**Project Type**: Aplicación web con autoridad Express y persistencia PostgreSQL.
+**Project Type**: Aplicación web con puertos internos proyectados y tres operaciones administrativas nuevas; GET/PUT de consentimiento existentes evolucionan únicamente en capacidad/aviso DEMO.
 
-**Performance Goals**: Preservar operación de citas y revocación sin bloqueos indefinidos. Los límites de red no prueban atomicidad PostgreSQL/SMTP. No se fijan ni se dan por medidos objetivos de latencia nuevos antes de resolver B-007-01.
+**Performance Goals**: Consumidor cada 1 s, lote máximo 25 candidatos, un trabajo por proceso y hasta dos conexiones dedicadas R/P. Selección SKIP LOCKED corta solo descubre candidatos; se libera antes de tomar cuentas/HRA. Exclusión real proviene del recurso PostgreSQL, no del timer/mutex local. Son parámetros de diseño por validar, no rendimiento medido. Preservar integridad y regresión de citas sin I/O externo bajo locks.
 
-**Constraints**: VERIFIED_ACCOUNT_EMAIL exclusivo; opt-in SPEC-006; cinco tipos de aviso genérico; revocación AC-010; máximo tres intentos, separaciones mínimas de 1/5 minutos; incertidumbre sin reenvío ciego; ventanas aprobadas y minimización; WCAG 2.2 AA. RF-031 permanece pendiente global con etapa futura por ratificar. SPEC-008–012 fuera de alcance.
+**Constraints**: 15 FR, 20 AC y 9 SC, SC-001 literal. Tres slots máximos, waits mínimos 1/5 minutos desde fallo observado cuando no consta hora real; ventanas exactas aprobadas. En R/P: lock_timeout 1 s, statement_timeout 2 s e idle-in-transaction 2 s, sin afectar globalmente al pool. En fuentes/escritores participantes usar límites servidor compatibles con sus máximos existentes (hasta 20 s), sin imponer el límite de 2 s a trámites de citas. Un backend que no puede ejecutar/abortar hace indisponible ese recurso; no prometer disponibilidad absoluta durante esa condición.
 
-**Scale/Scope**: Una intención lógica ante 100 evaluaciones equivalentes, compatible con futuros procesos múltiples; sin depender de memoria local como fuente de verdad. El diseño integral sigue bloqueado.
+**Scale/Scope**: Dos procesos y 100 evaluaciones equivalentes como objetivos verificables; HRA exclusivo y datos sintéticos. RF-031 sigue requisito global pendiente fuera de SPEC-007, sin etapa futura asignada. SPEC-008–012 fuera de alcance.
 
 ## Constitution Check
 
-La evaluación inicial se realizó antes de investigar alternativas. No había una excepción constitucional aprobada; se abrió la investigación de la garantía de inicio. El resultado de Phase 0 impide pasar la puerta de seguridad. No se simula una evaluación posterior a un diseño de Phase 1 inexistente.
+La puerta previa al diseño se reevalúa tras ratificación formal de B: ya no hay una sustitución material no aprobada. El post-diseño verifica el protocolo, no una implementación inexistente.
 
-| Principio                                     | Entrada a investigación                             | Resultado de Phase 0 / condición de salida                                                                                                              |
-| --------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| I. HRA, síntesis y administración             | Compatible: avisos administrativos sintéticos.      | Conservado; no se amplió alcance.                                                                                                                       |
-| II. Monolito y autoridad única                | Compatible con captura PostgreSQL y Express.        | Conservado como restricción. Investigación de transporte coordinado autorizada; adopción de un cambio material de transporte pendiente de ratificación. |
-| III. SDD e incrementos atómicos               | Setup nativo sobre la rama aprobada y sin código.   | Conservado: registrar hallazgo y detenerse antes de Phase 1.                                                                                            |
-| IV. Seguridad, privacidad e integridad        | Requiere demostrar AC-010 bajo concurrencia/fallos. | **ERROR**: no se acredita la frontera real ante pérdida independiente de sesión y posterior reanudación SMTP. No hay excepción aprobada.                |
-| V. Simplicidad y fuente documental única      | Reusar PostgreSQL/Mailpit, sin nuevos servicios.    | Conservado: solo plan/research; no se inventa coordinación adicional para ocultar la incompatibilidad.                                                  |
-| VI. Calidad, accesibilidad y trazabilidad     | Pruebas reproducibles y CI proporcionales.          | Evidencia documental trazada; pruebas funcionales y evaluación humana no ejecutadas. No equivalen a aprobación del diseño.                              |
-| VII. Aceptación estable y revisión por riesgo | Spec aprobada sin cambios.                          | Conservado: no renombrar autorización como inicio ni restringir silenciosamente el modelo de fallos.                                                    |
+| Principio                              | Antes del diseño                                                | Después de Phase 1                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I. HRA/síntesis/administración         | PASA: modalidad académica ratificada y cinco eventos genéricos. | PASA documental: dirección sintética exclusiva, contenido mínimo, sin clínica ni entrega externa atribuida.                                         |
+| II. Monolito/autoridad                 | PASA: Express y PostgreSQL existentes, sin servicios nuevos.    | PASA: puertos acíclicos, outbox y recurso final en DB única. SQL aplica invariantes técnicas; Express conserva reglas/autorización.                 |
+| III. SDD/incrementos                   | PASA: Specify ratificado antes de diseño.                       | PASA: separación commit Specify/Plan; sin código ni Tasks.                                                                                          |
+| IV. Seguridad/integridad               | PASA para diseñar B con prueba obligatoria de exclusión.        | PASA arquitectónico: D2–D4, cuenta/vínculo/contacto, MFA/ámbitos y evidencia durable, sin SMTP independiente. Cumplimiento funcional pendiente.     |
+| V. Simplicidad/fuente única            | PASA: reutilización y sin nuevas dependencias.                  | PASA: barrera y binding xid8 mínimos para los contraejemplos concretos; sin gateway, broker, PREPARE o autoridad paralela.                          |
+| VI. Calidad/accesibilidad/trazabilidad | PASA: validación proporcional.                                  | PASA documental: matriz completa, PostgreSQL/concurrencia/contratos/E2E y humano WCAG/SC-008 definidos; sin afirmar pruebas funcionales ejecutadas. |
+| VII. Criterios estables                | PASA: cambio B expresamente ratificado; SC-001 literal.         | PASA: ventanas/retries/RF-031 intactos. Estado desconocido nunca se convierte en inicio/recepción inventados.                                       |
 
-**Puerta post-diseño**: no evaluable; Phase 1 no iniciada. No quedan gates marcados como aprobados por el mero hecho de diseñar una prueba.
+Sin excepciones constitucionales. La investigación histórica bloqueada se conserva en research.md, identificada como histórica; no es el estado vigente.
 
 ## Project Structure
 
@@ -54,78 +54,71 @@ La evaluación inicial se realizó antes de investigar alternativas. No había u
 
 ```text
 specs/007-notifications/
-  spec.md                         # aprobado, sin cambios
-  checklists/requirements.md      # Specify 16/16, sin cambios
-  plan.md                         # este estado bloqueado
-  research.md                     # evidencia, alternativas y B-007-01
+  spec.md
+  checklists/requirements.md
+  plan.md
+  research.md
+  data-model.md
+  contracts/notifications-openapi.json
+  quickstart.md
 ```
 
-No se crearon data-model.md, contracts/, quickstart.md ni tasks.md.
+No tasks.md. `.specify/feature.json` permanece local ignorado y apunta al mismo feature directory. El setup nativo ya ejecutado no se reinicia ni sobrescribe; no hay hooks before_plan/after_plan configurados.
 
 ### Source Code (repository root)
 
 ```text
-apps/api/src/modules/
-  appointments/                   # booking, lifecycle, impacts y sweep
-  medical-schedules/              # autoridad de agenda y singleton HRA
-  referrals/                      # programación y conciliación
-  patient-portal/                 # consentimiento SPEC-006
-  access-control/                 # autorización transaccional y MFA
-  audit/                          # evidencia existente
-apps/api/src/shared/
-  db/                             # PostgreSQL mediante pg/Prisma
-  delivery/                       # correo sintético de autenticación
-apps/web/src/features/patient-portal/ # controles de consentimiento
+apps/api/src/shared/                  # puerto de captura + barrera proyectados
+apps/api/src/modules/notifications/   # módulo nuevo proyectado, no creado en Plan
+apps/api/src/modules/appointments/    # captura en booking/lifecycle/impact/sweep
+apps/api/src/modules/referrals/       # coherencia y conciliación existentes
+apps/api/src/modules/patient-portal/  # consentimiento único y capacidad DEMO
+apps/api/src/modules/access-control/  # autorización, preámbulo de writer y MFA
+apps/api/src/modules/medical-schedules/ # captura de impactos en contexto ordenado
+apps/api/src/modules/catalogs/        # cambios que afectan citas
+apps/web/src/features/patient-portal/ # aviso/capacidad, no bandeja
+apps/web/src/features/notifications/  # vista operativa proyectada
 ```
 
-**Structure Decision**: conservar límites existentes. Una futura integración debe declarar un puerto de captura acíclico y no importar notificaciones desde proveedores concretos de transporte dentro de los dominios. Esta ejecución no crea módulos ni rutas nuevos.
+**Structure Decision**: puerto shared de captura inyectado en fuentes existentes y proveedor de pertinencia del dominio inyectado en coordinador; composición en app.ts, procesamiento en ciclo controlado/drain del monolito. No importar notifications desde appointments y a la vez appointments desde notifications. El adaptador final no importa el transporte de tokens.
 
-## Phase 0: resultado y bloqueo
+## Secuencia crítica e integración
 
-- Setup real ejecutado: `.specify/scripts/powershell/setup-plan.ps1 -Json`; resolvió los cuatro paths y la rama esperada sin reiniciar Specify.
-- Investigación delegada de concurrencia e integración conforme a la skill, exclusivamente de lectura; hallazgos consolidados en research.md.
-- B-007-01 afecta FR-004, AC-010, SC-001 y las garantías de recuperación/concurrencia FR-006–009, AC-012–015. No es una petición de permiso rutinaria ni una falta de información disponible en código.
-- Ninguna alternativa evaluada demuestra simultáneamente inicio SMTP físico coordinado, revocación consolidable sin espera indefinida y recuperación tras fallos independientes con el transporte existente.
-- La autorización de investigar una frontera coordinada se ejecutó. Para continuar se requiere ratificar la propuesta B documentada: transporte final de captura íntegra en PostgreSQL sin SMTP posterior para avisos administrativos. Cambia materialmente la observación del correo y no se adopta unilateralmente. No se reduce el modelo de fallos ni se modifica spec.md.
+1. Fuentes: confirmAppointment, changeOwnAppointment, registerAppointmentImpacts y sweepAppointmentImpacts escriben AppointmentEvent + snapshot en su transacción. Programación referida usa la transacción final de scheduleReferral; PENDING no habilita aviso y inspectReferralScheduling decide coherencia. UUID/E/T nunca se regeneran al recuperar.
+2. Barrera de elegibilidad en entrada exterior antes de cuentas/HRA. En idempotency.executeAtomic se proyecta callback beforeTransactionLocks antes del advisory de operación; añadirlo solo en authorize sería tardío. Aplicar modo EXCLUSIVE a activación de contacto, consent update, estado/roles y link en su wrapper exterior. El transporte de autenticación no se modifica por agregar coordinación a su cambio de elegibilidad.
+3. Consumidor materializa intención de snapshot ELIGIBLE y tipo/asignación con unicidad física. Snapshot ineligible no revive por opt-in posterior. Fuente anterior al cutover sin prueba histórica no se convierte en campaña retroactiva.
+4. R/P: conexión recurso dedicada con xid8/fence, preparación durable separada sin gate/filas de cuenta, luego validación post-lock y comando efectivo de materialización con reloj servidor. Segundo comando exitoso recupera mismo objeto, no inicia de nuevo. R no usa savepoints/autoretry.
+5. Recuperador no espera el resource lock con filas adquiridas. Resultado positivo recupera aceptación; resultado no acreditado conserva UNCERTAIN. Presupuesto gastado sobrevive rollback; token/xid antiguo no revive. La evidencia de preparación y la de inicio real son distintas.
+6. Reprogramación/cancelación/afectación incompatible invalidan recordatorios anteriores; versión/asignación actual se revalida antes de comenzar, sin necesidad de borrar filas históricas. Se evalúa nuevo recordatorio solo con >=24 h respecto de nuevo T. Reactivación sola no lo restaura.
 
-## Phase 1: no iniciada
+## Interfaces y seguridad
 
-Modelo de datos, contratos de API, secuencias definitivas y guía reproducible quedan sin generar: dependen de resolver el gate. El mapa completo de cobertura pendiente consta en research.md; no acredita implementación ni diseño terminado.
+[OpenAPI proyectado](contracts/notifications-openapi.json): listar/consultar estados operativos y solicitar recuperación, sin cuerpo/dirección completa/IDs de expediente. Permisos por acción y objeto, MFA, ámbito HRA, rate budget y 404 seguro. Recuperación 202 solo agenda evaluación; no resetea intentos, ventanas o destinatario. Autorizar antes de replay e idempotencia existente con clave ASCII imprimible de 16–128 caracteres y CSRF.
+
+GET/PUT de consentimiento conservan autoridad, validación optin-v1 y versiones SPEC-006; deliveryActive boolean representa capacidad DEMO disponible, nunca recepción. Nueva UI operativa accesible en ruta proyectada `/admin/notificaciones`, denegada sin permiso/scope; sin portal de buzón, reportes, exportación o API de concesiones. La inspección académica de MIME es de fixtures/herramientas autorizadas fuera del producto.
+
+## Phase 0 y Phase 1
+
+Phase 0: D1–D5 y ARQ-007-01–09 resueltos. B-007-01 cerrado para B, manteniendo contraejemplo SMTP. OBS-007-05: preparación/certeza/presupuesto; 06: barrera y FKs sin inversión; 07: inicio temporal efectivo; 08: honestidad DEMO y SC-008 humana.
+
+Phase 1: modelo, contrato y quickstart completos. La matriz FR/AC/SC de research.md cubre los 15/20/9 y la guía A–G enlaza sus escenarios; no hay cambios a identificadores ni pruebas funcionales declaradas satisfechas.
+
+## Estrategia incremental y TDD futura
+
+1. Fundamentos/migraciones aditivas, snapshots, barrera y permisos: RED de rollback/upgrade/FK/lock antes de cambios.
+2. Captura fuente y consumo idempotente: RED de eligibilidad histórica, impactos/sweep y referido; GREEN sin transporte externo.
+3. Recurso final, R/P y recuperación: RED de xid viejo, 3 slots, abortos, commit perdido, tiempo y revocación ambos órdenes; GREEN sobre PostgreSQL real.
+4. API/portal/vista operativa: contratos primero, luego E2E y privacidad; capacidad DEMO explícita.
+5. Regresión afectada SPEC-001–006, dos procesos/100 evaluaciones, WCAG humana y SC-008 con cinco participantes. No fabricar evidencias RED/humanas ni convertir este plan en tasks.md.
+
+Comandos y condiciones reproducibles se concentran en [quickstart.md](quickstart.md); no se duplican suites ni código de implementación.
 
 ## Complexity Tracking
 
-No se adopta complejidad adicional ni excepción constitucional. La coordinación nueva necesaria para superar B-007-01 excede lo demostrado y requiere decisión antes de aprobar un diseño. Outbox, leases o bloqueos no se presentan como solución a una garantía que no proporcionan.
+Sin violaciones constitucionales. Outbox evita pérdida de evento/eligibilidad, barrera evita inversión de locks y snapshot inestable, R/P con xid8 evita presupuesto reiniciado por rollback y emisor antiguo. Se descartaron SMTP/gateways y slots reutilizables por contraejemplos concretos; no se introduce infraestructura distribuida. Riesgos por verificar: costo de barrera, participación de todos los writers, aislamiento R/P/pool, enforcement de guards sin savepoints y reloj efectivo, y prueba humana de modalidad. No son bloqueos de diseño ni resultados medidos.
 
-## Continuación autorizada: resultado A/B/C
+## Validación documental de esta ejecución
 
-Se investigó el mandato arquitectónico posterior al commit d1761df, preservando el contraejemplo original. No se repitió setup-plan, ya ejecutado, ni se sobrescribió Specify. Las versiones exactas del lockfile y los archivos Nodemailer locales se contrastaron; el tag Mailpit v1.24 no se confundió con un patch/runtime acreditado.
+Se ejecutaron Prettier sobre los cinco artefactos Plan, verificación de enlaces locales y referencias OpenAPI, compilación Ajv 2020 de nueve esquemas con ejemplos positivos/negativos de recuperación, consentimiento e idempotencia, y comprobación de cobertura 15 FR/20 AC/9 SC, nueve controles ARQ y OBS-007-05–08. Se comprobó SC-001 literal frente a 58af4ec y se revalidó checklist Specify 16/16. Revisión de dos agentes identificó y permitió corregir INVALID_JSON faltante, alcance de eventos notificables y FK implícita de auditoría P; no halló bloqueos materiales restantes.
 
-- **A, SMTP con gateway/fencing no aplicado por receptor**: sigue existiendo un emisor independiente capaz de iniciar después de perder la sesión. Ni credenciales versionadas, cancelación solicitada ni consulta del gateway prueban seguridad.
-- **B, captura final transaccional PostgreSQL**: propuesta recomendada, no adoptada. Materializa el sobre verificado y el mensaje completo con evidencia; no equivale a marcar estado ni a generar bytes. Inicio real en el recurso y aceptación al commit se distinguen. Sin SMTP posterior y sin bandeja del paciente. Autenticación conserva su transporte actual.
-- **C, otras soluciones**: PREPARE conserva locks pero no resuelve seguridad y progreso simultáneamente con SMTP independiente. Un ejecutor SMTP dentro del propio backend es concebible, pero exigiría una extensión/runtime no existente, red privilegiada y prueba de cancelación/vida del emisor; no se afirma imposibilidad universal ni se adopta complejidad no justificada.
-
-### Modelo, seguridad y progreso
-
-Se consideran suspensión/reanudación arbitrarias, terminación independiente de sesión PostgreSQL, pérdida de conectividad, reinicios, respuestas perdidas y futuros procesos múltiples. No se exige disponibilidad cuando el propio PostgreSQL no puede operar.
-
-Seguridad: cero inicios posteriores a revocación consolidada, revalidación real y evidencia del efecto. Progreso: un emisor fallido no debe impedir indefinidamente revocar cuando PostgreSQL vuelve a funcionar. La propuesta B permite argumentar ambas al ubicar el efecto final en la misma autoridad; los timeouts servidor solo permiten liberar trabajo abandonado y no sustituyen exclusión. Las pruebas e instrumentación de esa frontera todavía no existen ni se declaran aprobadas.
-
-El problema cuenta→HRA frente a HRA→cuenta en impactos/sweep sigue explícito: no se resuelve agregando bloqueos de destinatarios después de HRA. No se ejecuta I/O SMTP mientras se retiene el singleton para citas. La aceptación del transporte candidato es una transacción distinta de la captura fuente de eventos.
-
-### Decisión humana concreta pendiente
-
-Ratificar el transporte B implica sustituir entrega SMTP/Mailpit de avisos administrativos por captura final verificable dirigida al correo verificado. No acredita recepción ni lectura; los detalles siguen en el portal. La investigación no puede afirmar unilateralmente equivalencia de US1/RF-056/COM-085 con ese modo de demostración.
-
-[research.md](research.md) contiene texto actual y texto propuesto de FR-001, US1, AC-010 y AC-020, impacto, riesgos, garantías conservadas y pruebas futuras. Se conserva literalmente la garantía estricta de SC-001, sujeta al recurso final que se ratifique. B-007-01 permanece abierto hasta esa decisión; no se transforma una autorización persistida en inicio físico.
-
-### Constitution Check de esta continuación
-
-- I: conservado HRA, datos sintéticos y administración.
-- II: conservados Express y PostgreSQL; B no añade infraestructura distribuida. El transporte candidato sigue pendiente de ratificación.
-- III: conservada la investigación en artefactos nativos; no se adelanta Phase 1.
-- IV: gate de seguridad sigue abierto para la aceptación vigente; argumento condicional B sin declaración de implementación o cumplimiento funcional.
-- V: se compararon opciones simples y se descartó trasladar la carrera a gateways/leases; no se añaden dependencias ni documentos paralelos.
-- VI: versiones, trazabilidad y validación documental verificadas; carreras, PostgreSQL, SMTP, accesibilidad y evaluación humana no ejecutados en esta etapa.
-- VII: spec.md y checklist Specify intactos. Cambio material propuesto con texto revisable antes de cualquier adopción.
-
-**Resultado**: no hay excepción constitucional aprobada ni diseño Phase 1 que reevaluar. El único bloqueo material de esta continuación es la ratificación de la semántica propuesta de transporte; permanecen decisiones técnicas ordinarias para el diseño posterior. No se requiere otra ronda de investigación equivalente sobre los mismos gateways/timeouts.
+No se ejecutaron suites funcionales, PostgreSQL, SMTP, E2E, TDD RED/GREEN ni evaluación humana en Plan. git diff --check y el control de alcance se ejecutan antes del commit; CI y HEAD remoto se informan en el cierre de ejecución. Los hooks after_plan se comprobaron: no existe .specify/extensions.yml, por lo que no hay comandos pendientes.

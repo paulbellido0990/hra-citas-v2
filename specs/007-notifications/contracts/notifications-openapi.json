@@ -1,0 +1,1187 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "SPEC-007 administrative DEMO capture - projected contract",
+    "version": "0.7.0",
+    "description": "Design only. No patient inbox, send endpoint, SMTP adapter, body export or scope management API. Existing SPEC-006 executable contract is not modified during Plan."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "SecureSession": []
+    },
+    {
+      "LocalSession": []
+    }
+  ],
+  "paths": {
+    "/admin/notifications": {
+      "get": {
+        "operationId": "listAdministrativeNotifications",
+        "summary": "Minimal operational state, no message body or recipient address.",
+        "x-required-role": "ADMISION_HRA",
+        "x-required-mfa": true,
+        "x-required-permission": "administrative_notification:read_work",
+        "x-object-scope": "Active HRA notification scope by action, resource and object; no account list or broad patient search.",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING",
+                "PROCESSING",
+                "RETRY_WAIT",
+                "ACCEPTED",
+                "SUPPRESSED",
+                "EXPIRED",
+                "FAILED_FINAL",
+                "UNCERTAIN"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "description": "Opaque signed keyset cursor, bound to actor/scope/filter; reject altered cursor."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated authorized operational projections only.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or MFA not current.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission, role or CSRF denied.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Object absent or outside scope, same safe result.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, idempotency or recovery conditions conflict.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Actor budget exceeded.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authoritative service unavailable; no inferred delivery.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          }
+        },
+        "x-permissions": ["administrative_notification:read_work"],
+        "x-mfa-required": true
+      }
+    },
+    "/admin/notifications/{notificationId}": {
+      "get": {
+        "operationId": "getAdministrativeNotification",
+        "summary": "Read one authorized operational projection.",
+        "x-required-role": "ADMISION_HRA",
+        "x-required-mfa": true,
+        "x-required-permission": "administrative_notification:read_work",
+        "x-object-scope": "Active HRA notification scope by action, resource and object; no account list or broad patient search.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No MIME, envelope, appointment/reference IDs or full address.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or MFA not current.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission, role or CSRF denied.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Object absent or outside scope, same safe result.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, idempotency or recovery conditions conflict.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Actor budget exceeded.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authoritative service unavailable; no inferred delivery.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          }
+        },
+        "x-permissions": ["administrative_notification:read_work"],
+        "x-mfa-required": true
+      }
+    },
+    "/admin/notifications/{notificationId}/recover": {
+      "post": {
+        "operationId": "requestAdministrativeNotificationRecovery",
+        "summary": "Request evaluation; never force capture or reset budget.",
+        "x-required-role": "ADMISION_HRA",
+        "x-required-mfa": true,
+        "x-required-permission": "administrative_notification:recover",
+        "x-object-scope": "Active HRA notification scope by action, resource and object; no account list or broad patient search.",
+        "x-recovery-contract": "Reauthorize before replay. Accepted/expired/suppressed/final or currently unresolved active resource never permits new capture. 202 queues authoritative evaluation only. No recipient/body override. Existing identity recovers accepted receipt without duplicate acceptance.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoverRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Evaluation queued atomically with audit and idempotent receipt.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "Idempotency-Replayed": {
+                "schema": {
+                  "const": "true"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or MFA not current.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission, role or CSRF denied.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Object absent or outside scope, same safe result.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, idempotency or recovery conditions conflict.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Actor budget exceeded.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authoritative service unavailable; no inferred delivery.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          }
+        },
+        "x-permissions": ["administrative_notification:recover"],
+        "x-mfa-required": true
+      }
+    },
+    "/patient-portal/notification-consent": {
+      "get": {
+        "operationId": "getOwnNotificationConsent",
+        "summary": "Existing SPEC-006 route, own consent and DEMO capability semantics.",
+        "x-existing-operation": true,
+        "x-required-role": "PACIENTE",
+        "x-required-permission": "notification_consent:read_own",
+        "responses": {
+          "200": {
+            "description": "Own existing verified synthetic contact and history; capability is DEMO capture.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or MFA not current.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission, role or CSRF denied.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Object absent or outside scope, same safe result.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, idempotency or recovery conditions conflict.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Actor budget exceeded.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authoritative service unavailable; no inferred delivery.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          }
+        },
+        "x-permissions": ["notification_consent:read_own"]
+      },
+      "put": {
+        "operationId": "updateOwnNotificationConsent",
+        "summary": "Existing SPEC-006 opt-in authority, no new consent store.",
+        "x-existing-operation": true,
+        "x-required-role": "PACIENTE",
+        "x-required-permission": "notification_consent:manage_own",
+        "x-eligibility-barrier": "EXCLUSIVE at outer transaction before rows; auth transport unchanged.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "$ref": "#/components/parameters/Csrf"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConsentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing version/idempotency behavior retained; only capability notice evolves.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "Idempotency-Replayed": {
+                "schema": {
+                  "const": "true"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bounded input.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session or MFA not current.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission, role or CSRF denied.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Object absent or outside scope, same safe result.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version, idempotency or recovery conditions conflict.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Actor budget exceeded.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Safe internal failure.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authoritative service unavailable; no inferred delivery.",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SafeError"
+                }
+              }
+            }
+          }
+        },
+        "x-permissions": ["notification_consent:manage_own"]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "SecureSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-hra_sid"
+      },
+      "LocalSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "hra_sid"
+      }
+    },
+    "parameters": {
+      "Id": {
+        "name": "notificationId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "Idempotency": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[\\x21-\\x7e]{16,128}$"
+        },
+        "description": "Existing parser rules apply; actor/operation/object/body bound. Reauthorize before replay."
+      },
+      "Csrf": {
+        "name": "x-csrf-token",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "schemas": {
+      "SafeError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "VALIDATION_ERROR",
+              "INVALID_IDEMPOTENCY_KEY",
+              "UNAUTHENTICATED",
+              "MFA_REQUIRED",
+              "FORBIDDEN",
+              "CSRF_FORBIDDEN",
+              "NOT_FOUND",
+              "VERSION_CONFLICT",
+              "IDEMPOTENCY_CONFLICT",
+              "RECOVERY_NOT_ALLOWED",
+              "ABUSE_LIMIT_TRIGGERED",
+              "SERVICE_UNAVAILABLE",
+              "INTERNAL_SERVER_ERROR",
+              "INVALID_JSON"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": ["code", "message", "correlationId"]
+      },
+      "NotificationView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["CONFIRMATION", "REMINDER", "RESCHEDULED", "IMPACT", "CANCELLED"]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "PROCESSING",
+              "RETRY_WAIT",
+              "ACCEPTED",
+              "SUPPRESSED",
+              "EXPIRED",
+              "FAILED_FINAL",
+              "UNCERTAIN"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "budgetUsed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "confirmedStarts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "unknownStarts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "eligibleAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "nextAttemptAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resourceStartedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startCertainty": {
+            "type": "string",
+            "enum": ["CONFIRMED", "NOT_STARTED", "UNKNOWN"]
+          },
+          "acceptanceCertainty": {
+            "type": "string",
+            "enum": ["ACCEPTED", "NOT_COMMITTED", "UNKNOWN"]
+          },
+          "reasonCode": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "CONSENT_INELIGIBLE",
+              "ACCOUNT_INELIGIBLE",
+              "CONTACT_CHANGED",
+              "LINK_CHANGED",
+              "EVENT_OBSOLETE",
+              "WINDOW_CLOSED",
+              "REFERRAL_UNVERIFIED",
+              "PREPARED",
+              "TRANSIENT_FAILURE",
+              "PERMANENT_FAILURE",
+              "OUTCOME_UNKNOWN",
+              "BUDGET_EXHAUSTED",
+              "CAPTURE_ACCEPTED",
+              "RECOVERY_REQUESTED"
+            ]
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "state",
+          "version",
+          "budgetUsed",
+          "confirmedStarts",
+          "unknownStarts",
+          "createdAt",
+          "eligibleAt",
+          "expiresAt",
+          "nextAttemptAt",
+          "resourceStartedAt",
+          "startCertainty",
+          "acceptanceCertainty",
+          "reasonCode",
+          "correlationId"
+        ]
+      },
+      "NotificationPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/NotificationView"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["items", "nextCursor"]
+      },
+      "RecoverRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": ["expectedVersion"]
+      },
+      "RecoveryView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "const": "EVALUATION_QUEUED"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": ["id", "state", "version", "correlationId"]
+      },
+      "ConsentSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "granted": {
+            "type": "boolean"
+          },
+          "channel": {
+            "const": "VERIFIED_ACCOUNT_EMAIL"
+          },
+          "verifiedEmail": {
+            "type": "string",
+            "format": "email",
+            "description": "Own verified synthetic address only; never included in operator views."
+          },
+          "consentVersion": {
+            "const": "optin-v1"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "grantedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deliveryActive": {
+            "type": "boolean",
+            "description": "Availability of transactional DEMO capture capability; not consent, SMTP health, acceptance, receipt or reading."
+          },
+          "deliveryNotice": {
+            "type": "string",
+            "description": "Must state DEMO capture, no SMTP delivery or receipt/reading claim."
+          }
+        },
+        "required": [
+          "granted",
+          "channel",
+          "verifiedEmail",
+          "consentVersion",
+          "version",
+          "grantedAt",
+          "revokedAt",
+          "updatedAt",
+          "deliveryActive",
+          "deliveryNotice"
+        ]
+      },
+      "ConsentEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "granted": {
+            "type": "boolean"
+          },
+          "consentVersion": {
+            "const": "optin-v1"
+          },
+          "channel": {
+            "const": "VERIFIED_ACCOUNT_EMAIL"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "sequence",
+          "granted",
+          "consentVersion",
+          "channel",
+          "occurredAt",
+          "correlationId"
+        ]
+      },
+      "ConsentResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "consent": {
+            "$ref": "#/components/schemas/ConsentSummary"
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/ConsentEvent"
+            }
+          }
+        },
+        "required": ["consent", "history"]
+      },
+      "UpdateConsentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "granted": {
+            "type": "boolean"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "consentVersion": {
+            "const": "optin-v1"
+          }
+        },
+        "required": ["granted", "expectedVersion", "consentVersion"]
+      }
+    }
+  },
+  "x-audit-actions": [
+    "NOTIFICATION_PREPARED",
+    "NOTIFICATION_CAPTURE_ACCEPTED",
+    "NOTIFICATION_SUPPRESSED",
+    "NOTIFICATION_OUTCOME_UNKNOWN",
+    "NOTIFICATION_RECOVERY_REQUESTED",
+    "NOTIFICATION_RECOVERY_RESOLVED"
+  ],
+  "x-audit-contract": "Access and denied actions use existing audit mechanisms with safe allowlist fields. New values additive; no body or envelope in logs.",
+  "x-internal-ports": {
+    "sourceCapture": {
+      "projected": true,
+      "owner": "shared capture port composed in app.ts",
+      "input": "Existing transaction + barrier context + stable domain event.",
+      "output": "Same-transaction immutable eligibility snapshot, no transport side effect.",
+      "design": "../research.md"
+    },
+    "materialize": {
+      "projected": true,
+      "input": "Dedicated READ COMMITTED R with immutable xid8-bound prepared slot and ordered locks.",
+      "output": "Full RFC822 and verified envelope, true resource command start evidence and durable acceptance at commit; no external IO.",
+      "design": "../research.md"
+    },
+    "recover": {
+      "projected": true,
+      "input": "Resource try-lock before rows; terminal transaction proof and authoritative accepted object lookup.",
+      "output": "Accepted receipt or safe negative/unknown result; no blind retransmission.",
+      "design": "../data-model.md"
+    }
+  }
+}

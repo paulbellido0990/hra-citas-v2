@@ -1,6 +1,6 @@
-# Research: Notificaciones administrativas del HRA — Phase 0 bloqueada
+# Research: Notificaciones administrativas del HRA
 
-**Fecha**: 2026-12-01 (America/Lima). **Estado**: ERROR por B-007-01; investigación parcial conservada, sin declarar resueltos todos los controles. No habilita Phase 1.
+**Fecha**: 2026-12-01 (America/Lima). **Estado vigente**: Phase 0 completada tras ratificación B y protocolo definitivo al final de este documento. B-007-01 cerrado arquitectónicamente, pendiente de implementación y pruebas. Las secciones anteriores a «Resolución vigente» conservan investigación y decisiones históricas: sus estados pendiente/ERROR no son el estado actual.
 
 ## Evidencia y método
 
@@ -129,9 +129,9 @@ Los nueve controles se organizan según los frentes exigidos en la instrucción.
 - **Riesgos/compromisos**: revisión humana de cinco participantes con identidades sintéticas sigue pendiente; no hay resultados fabricados. El contrato existente fija deliveryActive=false y requerirá evolución explícita futura, no mutación en Plan de SPEC-006.
 - **Trazabilidad**: FR-002/009–015; AC-009–011/016–020; SC-001/005–009.
 
-## Cobertura pendiente de diseño y pruebas futuras
+## Cobertura FR/AC/SC y pruebas futuras
 
-Esta matriz registra cobertura a desarrollar tras levantar el bloqueo; no es tasks.md, ni una lista de pruebas ya ejecutadas, ni trazabilidad de un contrato inexistente.
+Esta matriz conserva los objetivos verificables FR/AC/SC. El diseño vigente D1–D5 y los artefactos Phase 1 al final la desarrollan; las pruebas siguen siendo futuras. No es tasks.md ni una lista de pruebas ya ejecutadas.
 
 | FR     | AC                         | SC                     | Verificación futura requerida                                                                                                      |
 | ------ | -------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -321,3 +321,101 @@ Impactos y sweep ya tienen HRA: añadir locks de destinatarios después invertir
 **Pruebas necesarias tras ratificación**: RED → GREEN con PostgreSQL real para ambos órdenes revocación/inicio; backend terminado antes/durante materialización; pausa arbitraria de cliente con y sin locks; commit con respuesta perdida y reconciliación sin aceptación duplicada; inhabilitación y cambio de vínculo/contacto; reloj antes/en/después de límites; dos procesos y 100 evaluaciones; captura íntegra mínima con MIME/sobre correcto; fallo de evidencia; ninguna conexión SMTP administrativa, autenticación sin regresión; ninguna bandeja ni exposición de cuerpos en UI operativa; SC-008 humana con cinco participantes y WCAG 2.2 AA sin resultados fabricados. Los tests deberán observar inicio de la operación real y aceptación por separado, no fabricar un registro STARTED para dar por probada la frontera.
 
 **Decisión requerida**: ratificar expresamente el conjunto B anterior (semántica de correo DEMO y textos propuestos) antes de actualizar spec.md y continuar Phase 1, o rechazarlo indicando que se mantiene entrega SMTP y se requiere otra ampliación arquitectónica explícita. No se solicita permiso para cada decisión técnica ordinaria.
+
+## Resolución vigente — ratificación B y cierre de Phase 0
+
+La decisión del usuario posterior a 58af4ec ratifica los textos propuestos de FR-001/US1/AC-010/AC-020 y autoriza su actualización formal. Se registró en commit independiente bcecdeb. SC-001 permanece literal. No se atribuye aprobación al docente o al HRA. Se adopta B como efecto final: sobre y correo RFC 822/MIME materializados en PostgreSQL, sin SMTP administrativo ni exportación/importación a Mailpit. Autenticación no cambia de transporte. El contraejemplo SMTP y A/B/C anteriores se conservan como evidencia histórica, no alternativas aún pendientes de ratificación.
+
+### D1 — Captura fuente transaccional distinta del transporte final
+
+**Decisión**: Transactional Outbox PostgreSQL con snapshot histórico inmutable en la misma transacción que AppointmentEvent. El consumidor materializa intenciones únicas; el transporte final materializa un objeto diferente de correo íntegro en otra transacción. No usar SyntheticOutbox de autenticación. Puerto de captura inyectado, definido en una frontera shared y compuesto en app.ts, evita appointments→notifications→appointments. Los proveedores de proyección/pertinencia pertenecen al dominio y se inyectan al coordinador de notificaciones.
+
+**Justificación/alternativas**: envío posterior en memoria pierde eventos; barrido con consentimiento actual inventa elegibilidad pasada. El registro mínimo durable sí participa del commit fuente: si falla ese registro, no puede afirmarse que se consolidó un evento elegible sin él. Esto no hace depender la cita del resultado del transporte final. No hay I/O SMTP en ninguna transacción de citas.
+
+**Tiempo fuente**: E es el recordedAt original del AppointmentEvent persistido por la autoridad del dominio, fijado después de locks del origen; nunca hora de procesamiento del consumidor ni de conciliación. En IMPACT_OPENED por sweep, el evento fuente nace al consolidarse la detección; se preserva effective_at del vencimiento por separado para pertinencia y explicación histórica. No se afirma que el snapshot de detección describa la elegibilidad al vencimiento anterior. Si ya existía evento fuente, su UUID/E son inmutables y una detección o conciliación posterior no lo rejuvenece. Una afectación histórica ya resuelta no genera aviso. Esta asignación aplica la definición aprobada de E como evento consolidado, sin cambiar sus ventanas.
+
+**Cutover**: activar captura en un despliegue coordinado sin escritores antiguos, con watermark transaccional de activación y migraciones aditivas. Eventos anteriores sin snapshot no se convierten en campaña retroactiva; quedan LEGACY_NOT_ELIGIBLE_FOR_REPLAY. Desde activación, todo evento fuente notificable de los tipos autorizados tiene decisión de captura, incluso si es ineligible; ATTENDED/NO_SHOW y otros eventos no habilitan tipos nuevos de aviso. Un consumidor recupera intenciones faltantes exclusivamente de snapshots elegibles, no reejecuta origen.
+
+**Riesgos/compromisos**: la elegibilidad incluye cuenta activa/PACIENTE/contacto sintético exacto/vínculo/consentimiento, con evento y versión de decisión. Cambios concurrentes requieren D2. No se añade FK al destinatario en outbox desde sweep: un FK tomaría KEY SHARE de cuenta después de HRA e introduciría un deadlock oculto. Se conservan UUIDs históricos validados y evidencia; consumidor bajo orden correcto verifica relaciones. Inmutabilidad/no borrado impide huérfanos históricos silenciosos.
+
+### D2 — Barrera y orden global, OBS-007-06
+
+**Decisión**: barrera advisory transaccional de elegibilidad HRA con clave reservada int-pair (17007,0), separada de claves bigint de operación. SHARED en fuentes y admisión final; EXCLUSIVE en escritores de elegibilidad. Se toma una sola vez al entrar, antes de locks de operación/cuentas/sesiones/HRA; nunca upgrade ni readquisición anidada. El orden restante es operación advisory → cuentas UUID → sesiones/RBAC → HRA → dominio/vínculo → intención → intento. Proveedores reciben contexto que demuestra barrera ya adquirida; no la toman de nuevo.
+
+| Participante real                                                                | Modo y punto de entrada futuro                                                                                                   |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| runAppointmentTransaction, appointment-transaction.ts                            | SHARED antes del advisory de operación. Incluye reserva, lifecycle, programación referida y las operaciones que usan su wrapper. |
+| Mutaciones de medical-schedules y catalogs que llaman registerAppointmentImpacts | SHARED en la transacción exterior, antes de authorizeInTransaction y beginSchedulingWrite; no dentro de captura.                 |
+| sweepAppointmentImpacts                                                          | SHARED antes de lockSchedulingEstablishment. Lee destinatarios sin FOR UPDATE/FK de cuenta después de HRA.                       |
+| NotificationConsentService.updateOwn                                             | EXCLUSIVE antes de advisory/cuenta. No cambia API ni autoridad del titular.                                                      |
+| registration.service.ts, activación de contacto                                  | EXCLUSIVE en transacción de activación, antes de locks de cuenta/token. El correo/token de autenticación mantiene su adaptador.  |
+| admin-accounts.routes.ts, executeAtomic para setStatus/setRoles                  | EXCLUSIVE antes de autorizar: no adquirir dentro del método cuando las cuentas ya están bloqueadas.                              |
+| hospital-records.service.ts, link invocado por admin-accounts.routes.ts          | EXCLUSIVE en la entrada de executeAtomic antes de autorización y locks.                                                          |
+| Transporte final y recuperación de resultado                                     | SHARED antes de cualquier lock de elegibilidad; resource fence D3 antes de filas.                                                |
+
+Futuros cambios de email/verificación/unlink deben tomar EXCLUSIVE; no existen rutas actuales de email/unlink que se presuman implementadas. Login/password/sesión/MFA que no cambian elegibilidad no adquieren esa barrera por rutina. Lecturas sin efecto de entrega tampoco la necesitan. El middleware idempotente actual toma su advisory antes de authorize; se proyecta un preámbulo transaccional opcional beforeTransactionLocks en executeAtomic, para que los comandos participantes tomen barrera antes del advisory. No basta añadirla al callback authorize tardío. Los llamadores directos la toman en su entrada. Se debe inventariar en Implement cada llamador de las funciones de impacto; no se permite captura desde un contexto sin barrera.
+
+**Demostración**: writer exclusivo no puede consolidar entre snapshot fuente y su commit ni entre validación final e inicio. Dos fuentes SHARED pueden coexistir; por ello outbox no inserta FK de destinatario ni adquiere cuenta tras HRA. No tomaría un lock nuevo de cuenta aunque la barrera esté compartida. La admisión final sí toma cuentas primero y sus FKs posteriores respetan ese orden. No se mantienen conexiones de red bajo HRA. Esperas están acotadas del lado servidor. El costo es serializar brevemente los cambios de elegibilidad frente a las fuentes HRA; se medirá y no se afirma una latencia ya obtenida.
+
+### D3 — Preparación irreversible y fencing de transacción, OBS-007-05
+
+Un ordinal de presupuesto consumido no se devuelve por rollback. Preparación no es inicio. Para impedir que un cliente reanude la misma reserva y ejecute varios comienzos tras abortos, cada reserva se liga a una única transacción recurso de PostgreSQL mediante xid8 completo, no a PID reciclable ni a una marca local.
+
+1. R abre una transacción READ COMMITTED en conexión pg dedicada, asigna pg_current_xact_id(), toma SHARED de elegibilidad y un advisory transaccional de recurso (17008, hash estable del UUID de reserva), todavía sin filas de cuenta/HRA/intención. La composición MIME ya está lista y no contiene tokens o detalles de cita.
+2. P, otra conexión, ejecuta una transacción corta de contabilidad: bloquea solo intención, reserva ordinal 1..3 y persiste UUID/nonce, xid8 de R, prepared_at y evidencia. P **no toma la barrera de elegibilidad**, ni cuentas/sesión/HRA, ni el fence de R: no cambia elegibilidad ni autoriza materialización. Esto evita que un writer EXCLUSIVE en cola haga esperar una segunda toma SHARED mientras R la mantiene. Se espera confirmación durable de P; si su respuesta se pierde, se consulta esa reserva, no se crea otra a ciegas.
+3. R, tras confirmar P, toma cuentas y demás filas en orden D2, revalida todo y verifica que su xid8 coincide con el slot abierto. Solo entonces ejecuta el comando materializador D4. En R no hay savepoints, captura de errores SQL para continuar, ni auto-retry/reconexión transparente. Un error aborta la transacción superior. Un xid8 nuevo jamás reutiliza ese slot.
+4. Si R muere antes/después de P, el slot confirmado sigue consumido. Si P no confirmó, no se admite comando de materialización. La conexión tiene dueño exclusivo; no se usa por dos trabajos. Como máximo un R puede corresponder a un slot; dentro de R se ejecuta una sola materialización, con guard de ausencia y unicidad física de correo. Una segunda llamada en R exitosa devuelve el objeto ya materializado sin ejecutar otro comienzo; UNIQUE/ON CONFLICT por sí solo no reemplaza ese guard.
+5. El recuperador toma barrera SHARED y prueba el advisory de recurso **sin esperar** antes de tomar filas. Si no lo obtiene, abandona la transacción completa y reprograma; no espera con cuentas/HRA/intención retenidos. Al obtenerlo y bloquear intención/slot en orden, sabe que R original —que poseía ese fence antes de P— terminó. Comprueba el objeto aceptado y el resultado autoritativo; pg_xact_status corrobora terminación mientras la historia esté disponible; si informa in progress o no puede acreditarse un resultado terminal seguro, se conserva UNCERTAIN. No se toma la mera obtención del fence como autorización de reenvío.
+6. Correo aceptado existente → recuperar recibo, sin otro intento. Sin correo y R terminal → acreditar NOT_COMMITTED y cerrar el nonce; started_at queda null y start_certainty UNKNOWN si no hay evidencia positiva de inicio. La falta de fila por sí sola mientras R vive no es prueba. Una reserva nueva usa ordinal nuevo, nuevo R/xid8 y vuelve a revalidar.
+
+**Presupuesto y estados**: budget_used es número de slots durables y monotonía 0..3; confirmed_starts y unknown_starts se distinguen en UI. Todo inicio real exige slot previo irreversible, y un slot no admite dos transacciones recurso: por lo tanto comienzos <= slots <=3. Se acepta conservadoramente gastar un slot aunque el inicio no haya ocurrido. Si el recurso rechazó antes de materializar y pudo conservarlo, start_certainty=NOT_STARTED; no se infiere de timeout. Tres slots abortados pueden agotar presupuesto sin tres comienzos confirmados; no se oculta como tres envíos.
+
+**Retries**: solo tras acreditar ausencia de aceptación y causa transitoria permitida. Slots segundo/tercero no antes de 1/5 minutos después del fallo anterior acreditado; si el instante real de fallo se desconoce, usar observed_failure_at autoritativo de recuperación, más conservador. Desconocimiento de aceptación mantiene UNCERTAIN y bloquea nuevos slots. Falta de evidencia obligatoria no autoriza otro comienzo. Revocación/obsolescencia/expiración suprimen independientemente del presupuesto. Reserva fallida antes de slot durable no consume comienzo ni habilita transporte.
+
+**Progreso**: R/P no dependen de ack indefinido del cliente para liberar autoridad. Límites servidor por operación: lock_timeout 1 s, statement_timeout 2 s, idle_in_transaction_session_timeout 2 s; R está limitado además por watchdog local 5 s que es higiene, no prueba de seguridad. P solo bloquea intención y nunca espera R; no usa PREPARE TRANSACTION. Por proceso, un trabajo y a lo sumo dos conexiones pg dedicadas para esta coordinación; adquirirlas con límite y abortar si no están disponibles. No imponer límites nuevos a todos los clientes del sistema. Con servidor capaz de ejecutar/abortar, una conexión abandonada se cancela; si ese backend/autoridad no puede procesar ni terminación, el recurso está indisponible y no se promete revocación finita hasta su recuperación.
+
+### D4 — Inicio efectivo y evidencia temporal, OBS-007-07
+
+El inicio es la ejecución efectiva del comando de admisión/materialización del correo completo en el recurso final bajo locks ya obtenidos. Antes de él, componer bytes, abrir R, reservar P o escribir PREPARED no cuentan como inicio. Después de todos los locks contenciosos, un solo comando protegido evalúa clock_timestamp() en el recurso y aplica a la materialización el guard de tiempo/nonce/xid/ausencia de aceptación. No hay SELECT de tiempo en cliente seguido de await y escritura. El guard no es un estado STARTED autónomo: forma parte del comando que escribe sobre/MIME íntegro y evidencia.
+
+La observación positiva guardada por ese comando es resource_started_at; el objeto materializado y la evidencia se consolidan juntos. La aceptación existe al commit; recorded_at del objeto no pretende ser el timestamp físico exacto del commit. El recibo permite confirmar aceptación durable; ack_observed_at, si existe, solo es el momento en que otro proceso observó el resultado. No activar track_commit_timestamp ni inventar un accepted_at preciso.
+
+Las ventanas se evalúan en ese comienzo: [T−24 h,T−2 h) para recordatorio, elegibilidad de asignación creada/cambiada >=24 h antes de T y min(E+24 h,T) para inmediatos. Test con barrera **antes del comando** verifica espera y vencimiento; barrera **después de escritura real y antes de commit** distingue inicio válido y commit posterior al límite. Un rollback elimina la evidencia transaccional positiva; D3 conserva slot y registra inicio UNKNOWN sin inventar fecha. El orden real interno del comando es parte de la prueba de integración futura, no se sustituye por sleeps o marcar un estado.
+
+### D5 — Revalidación, estados y modalidad honesta, OBS-007-08
+
+Snapshot fuente elegible y autoridad actual deben coincidir en cuenta, correo normalizado exacto y vínculo; versión de otorgamiento original permanece vigente. Revocar/reotorgar cierra la época anterior: no reactivar intenciones. Cuenta inactiva, pérdida de rol/verificación, sustitución de contacto/vínculo o evento obsoleto suprimen. Programación referida exige inspectReferralScheduling coherente con cita/asociación/ticket; el snapshot de reserva no permite avisar desde admisión PENDING. No cambiar E al conciliar.
+
+Nodemailer streamTransport se reutiliza únicamente para componer bytes RFC 822/MIME y texto genérico. La aceptación corresponde a la persistencia final completa, no al resultado de streamTransport. No hay adaptador administrativo SMTP ni fallback a ContactDeliveryPort. deliveryActive=true solo significa que la capacidad DEMO se habilitó con esquema/worker compatibles; false si deshabilitada/no preparada. No depende del consentimiento particular ni del resultado de una captura; PostgreSQL no disponible produce error de servicio, no recepción ficticia. La UI informa «Captura DEMO administrativa; no entrega SMTP ni lectura».
+
+Permisos separados administrative_notification:read_work y :recover para ADMISION_HRA con MFA y ámbito HRA por acción/objeto, siguiendo referral_scopes. ADMIN_SEGURIDAD conserva auditoría sin heredar consulta operativa o recuperación. Proyección mínima de estados/presupuesto/tiempos/correlación; no correo completo, cuerpo o IDs de cita. La inspección de MIME solo existe como procedimiento de validación autorizado, sin endpoint de producto ni bandeja del paciente. Recuperar agenda una evaluación, nunca fuerza un envío ni permite editar destinatario.
+
+### Demostración arquitectónica de cierre B-007-01
+
+- Revocación primero: EXCLUSIVE consolida y SHARED posterior observa inhabilitación. Cero comandos de materialización autorizados.
+- R primero: SHARED impide consolidar writer EXCLUSIVE hasta que la operación real y su commit/rollback terminan. Autorización no se confunde con inicio: P por sí sola no activa transporte.
+- Backend terminado antes del efecto: su xid8 ya no puede ejecutar/commit; el cliente viejo con capacidad de reconectar debe obtener otro slot y revalidar, o queda rechazado. No existe socket SMTP administrativo alternativo.
+- Commit de aceptación con respuesta perdida: fence terminal + objeto único permiten recuperar recibo; resultado incierto no se vuelve otro correo. Historia de preparación no desaparece con R.
+- Emisor cliente arbitrariamente suspendido: límites servidor permiten liberar R cuando la autoridad opera; una vez abortado, ese xid8 no revive. El límite favorece progreso, no sustituye la exclusión aplicada por el recurso.
+
+**Resultado**: B-007-01 resuelto al nivel arquitectónico para el transporte B expresamente ratificado. No se afirma corrección ejecutable ni satisfacción funcional; la prueba requiere las carreras y fallos de quickstart. El contraejemplo SMTP sigue siendo válido para una futura evolución SMTP y se conserva. No se cambió el modelo de fallos para ocultarlo.
+
+### Re-evaluación final de controles y observaciones
+
+| Control    | Decisión definitiva                                                                                       | FR / AC / SC                                                   |
+| ---------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| ARQ-007-01 | Outbox snapshot atómico D1 + barrera D2; distinto del correo final.                                       | FR-002–004/007/011; AC-001–003/009–011/015; SC-001/003–005     |
+| ARQ-007-02 | Recurso final único, locks D2 y slot/xid D3; cierre B-007-01.                                             | FR-004/006–010; AC-002/008/010/012–016; SC-001/003–006         |
+| ARQ-007-03 | UUID fuente/titular/tipo/asignación, índices únicos y nonce por xid.                                      | FR-003/006–007/014–015; AC-005–008/012/015; SC-002–005         |
+| ARQ-007-04 | Preparación durable, inicio probado/UNKNOWN, aceptación atómica y recuperabilidad. OBS-007-05 resuelta.   | FR-006–009; AC-012–015/020; SC-002/004–005/008                 |
+| ARQ-007-05 | Puertos acíclicos en fuentes reales, conciliación y E inmutable.                                          | FR-003–004/011/014–015; AC-001/003/005–008/015; SC-003–005     |
+| ARQ-007-06 | Consentimiento único, ámbitos/MFA, sobre sintético y sin SMTP administrativo.                             | FR-001–002/005/010; AC-001–004/009/016/020; SC-001–002/006/008 |
+| ARQ-007-07 | clock_timestamp dentro del comando materializador post-lock. OBS-007-07 resuelta.                         | FR-004/008/014–015; AC-001/005–008/010–015; SC-001/003–005     |
+| ARQ-007-08 | PostgreSQL multi-proceso, fence recuperable y sin mutex local como autoridad. OBS-007-06 resuelta por D2. | FR-003/006–009/011; AC-012–015; SC-002/004–005                 |
+| ARQ-007-09 | deliveryActive DEMO y evaluación humana de distinciones. OBS-007-08 resuelta documentalmente.             | FR-002/009–015; AC-009–011/016–020; SC-001/005–009             |
+
+### Fuentes primarias nuevas y límites de la prueba
+
+[PostgreSQL 16: identificadores de transacción](https://www.postgresql.org/docs/16/functions-info.html) respalda xid8/pg_current_xact_id y las limitaciones de pg_xact_status; [reloj](https://www.postgresql.org/docs/16/functions-datetime.html), [bloqueos](https://www.postgresql.org/docs/16/explicit-locking.html) y [timeouts servidor](https://www.postgresql.org/docs/16/runtime-config-client.html) fundamentan D2–D4. Son justificación de mecanismos disponibles, no resultados funcionales. Se descarta un slot reutilizable tras rollback porque permitiría varios comienzos por ordinal; el binding xid8 y la prohibición de savepoints/autoretry cierran esa variante adversarial.
+
+No quedan decisiones materiales pendientes para Plan. La captura histórica/locks/FKs, el fence por xid y la instrumentación temporal son riesgos de implementación que deben validarse, no bloqueos ocultos. Las versiones y limitaciones documentales anteriores continúan vigentes. RF-031 permanece pendiente global sin etapa futura asignada.
