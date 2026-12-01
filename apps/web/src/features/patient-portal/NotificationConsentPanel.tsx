@@ -34,8 +34,12 @@ export function NotificationConsentPanel({
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const userTouchedRef = useRef<boolean>(false);
+  const stateGenerationRef = useRef<number>(0);
+  const latestVersionRef = useRef<number>(initialSummary.version);
 
   useEffect(() => {
+    if (initialSummary.version < latestVersionRef.current) return;
+    latestVersionRef.current = initialSummary.version;
     setConsent(initialSummary);
     if (!userTouchedRef.current) {
       setChecked(initialSummary.granted);
@@ -44,11 +48,19 @@ export function NotificationConsentPanel({
 
   useEffect(() => {
     let active = true;
+    const reqGeneration = stateGenerationRef.current;
     async function loadDetails() {
       setLoadingHistory(true);
       try {
         const res = await patientPortalApi.getNotificationConsent();
-        if (!active) return;
+        if (
+          !active ||
+          reqGeneration !== stateGenerationRef.current ||
+          res.consent.version < latestVersionRef.current
+        ) {
+          return;
+        }
+        latestVersionRef.current = res.consent.version;
         setConsent(res.consent);
         if (!userTouchedRef.current) {
           setChecked(res.consent.granted);
@@ -57,7 +69,9 @@ export function NotificationConsentPanel({
       } catch {
         // Keep initial summary cleanly without leaking technical details.
       } finally {
-        if (active) setLoadingHistory(false);
+        if (active && reqGeneration === stateGenerationRef.current) {
+          setLoadingHistory(false);
+        }
       }
     }
     void loadDetails();
@@ -80,7 +94,10 @@ export function NotificationConsentPanel({
         expectedVersion: consent.version,
         consentVersion: 'optin-v1',
       });
+      stateGenerationRef.current += 1;
+      latestVersionRef.current = updated.consent.version;
       userTouchedRef.current = false;
+      setLoadingHistory(false);
       setConsent(updated.consent);
       setChecked(updated.consent.granted);
       setHistory(updated.history);
@@ -106,6 +123,10 @@ export function NotificationConsentPanel({
         );
         try {
           const latest = await patientPortalApi.getNotificationConsent();
+          stateGenerationRef.current += 1;
+          latestVersionRef.current = latest.consent.version;
+          userTouchedRef.current = false;
+          setLoadingHistory(false);
           setConsent(latest.consent);
           setChecked(latest.consent.granted);
           setHistory(latest.history);
