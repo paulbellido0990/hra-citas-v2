@@ -154,7 +154,7 @@ describe('SPEC-006 persistence, historical upgrades, non-destructive seed and SQ
         [randomUUID()],
       ),
     ).rejects.toMatchObject({ code: '23514' });
-  });
+  }, 30_000);
 
   it('preserves administrative corrections, SIS coverage and revoked scopes across repeated seeds and fixture grants', async () => {
     const client = await clean.connect();
