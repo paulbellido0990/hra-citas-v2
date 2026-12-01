@@ -250,21 +250,19 @@ export async function seedSyntheticData(
       );
     }
 
-    const permissionIds = new Map<string, string>();
-    for (const permission of HRA_PERMISSIONS.filter(includePermission)) {
-      const saved = await tx.permission.upsert({
-        where: {
-          resource_action: {
-            resource: permission.resource,
-            action: permission.action,
-          },
-        },
-        update: {},
-        create: permission,
-      });
-      permissionIds.set(`${saved.resource}:${saved.action}`, saved.id);
-    }
+    const filteredPermissions = HRA_PERMISSIONS.filter(includePermission);
+    await tx.permission.createMany({
+      data: filteredPermissions.map(({ resource, action }) => ({ resource, action })),
+      skipDuplicates: true,
+    });
+    const allPermissions = await tx.permission.findMany({
+      select: { id: true, resource: true, action: true },
+    });
+    const permissionIds = new Map<string, string>(
+      allPermissions.map((saved) => [`${saved.resource}:${saved.action}`, saved.id]),
+    );
 
+    const rolePermissionRows: Array<{ roleId: string; permissionId: string }> = [];
     for (const [roleCode, permissions] of Object.entries(HRA_ROLE_PERMISSIONS) as Array<
       [RoleCode, ReadonlyArray<{ resource: string; action: string }>]
     >) {
@@ -279,20 +277,14 @@ export async function seedSyntheticData(
             `Permiso no encontrado durante la semilla: ${permission.resource}:${permission.action}`,
           );
         }
-        await tx.rolePermission.upsert({
-          where: {
-            roleId_permissionId: {
-              roleId,
-              permissionId,
-            },
-          },
-          update: {},
-          create: {
-            roleId,
-            permissionId,
-          },
-        });
+        rolePermissionRows.push({ roleId, permissionId });
       }
+    }
+    if (rolePermissionRows.length > 0) {
+      await tx.rolePermission.createMany({
+        data: rolePermissionRows,
+        skipDuplicates: true,
+      });
     }
 
     // Non-destructive, schema-aware insert: works on pre-0017 historical cuts and >= 0017

@@ -231,7 +231,8 @@ test.describe('SPEC-006 Trámites propios integrados y D4 E2E-01–03 (T034)', (
       await page.goto('/mi-portal');
       await page.getByRole('link', { name: /Mis citas y tickets/i }).click();
       await expect(page).toHaveURL(/\/mis-citas/);
-      await expect(page.getByText(/CONFIRMED|Confirmada/i).first()).toBeVisible();
+      await page.getByRole('button', { name: /Consultar mis citas/i }).click();
+      await expect(page.getByText(/Confirmada/i).first()).toBeVisible();
     });
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiClientError } from '../../shared/api/httpClient';
 import {
   patientPortalApi,
@@ -33,10 +33,13 @@ export function NotificationConsentPanel({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const userTouchedRef = useRef<boolean>(false);
 
   useEffect(() => {
     setConsent(initialSummary);
-    setChecked(initialSummary.granted);
+    if (!userTouchedRef.current) {
+      setChecked(initialSummary.granted);
+    }
   }, [initialSummary]);
 
   useEffect(() => {
@@ -47,7 +50,9 @@ export function NotificationConsentPanel({
         const res = await patientPortalApi.getNotificationConsent();
         if (!active) return;
         setConsent(res.consent);
-        setChecked(res.consent.granted);
+        if (!userTouchedRef.current) {
+          setChecked(res.consent.granted);
+        }
         setHistory(res.history);
       } catch {
         // Keep initial summary cleanly without leaking technical details.
@@ -75,6 +80,7 @@ export function NotificationConsentPanel({
         expectedVersion: consent.version,
         consentVersion: 'optin-v1',
       });
+      userTouchedRef.current = false;
       setConsent(updated.consent);
       setChecked(updated.consent.granted);
       setHistory(updated.history);
@@ -195,7 +201,10 @@ export function NotificationConsentPanel({
             id="portal-notification-optin"
             type="checkbox"
             checked={checked}
-            onChange={(event) => setChecked(event.target.checked)}
+            onChange={(event) => {
+              userTouchedRef.current = true;
+              setChecked(event.target.checked);
+            }}
             disabled={submitting}
             className="mt-1 h-5 w-5 shrink-0 rounded border-slate-500 text-sky-900 focus:ring-2 focus:ring-sky-900"
           />

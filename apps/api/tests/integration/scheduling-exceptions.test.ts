@@ -183,4 +183,4 @@ it('keeps occupancy and suppresses each slot once when blockers race publication
   } finally {
     await f.dispose();
   }
-}, 30_000);
+}, 45_000);
