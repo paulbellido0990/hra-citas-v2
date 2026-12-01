@@ -50,14 +50,57 @@ const logger = createLogger({ level: 'silent' });
 let cleanupApi: (() => Promise<void>) | undefined;
 let closeWeb: (() => Promise<void>) | undefined;
 
-const fixture = await createPatientPortalHttpFixture();
+function formatLimaDate(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === 'year')!.value;
+  const month = parts.find((p) => p.type === 'month')!.value;
+  const day = parts.find((p) => p.type === 'day')!.value;
+  return `${year}-${month}-${day}`;
+}
+
+function nextOpenLimaDate(base: Date, allowedWeekdays: readonly number[]): string {
+  const allowed = new Set(allowedWeekdays);
+  for (let offsetDays = 1; offsetDays <= 14; offsetDays++) {
+    const candidate = new Date(base.getTime() + offsetDays * 24 * 60 * 60 * 1000);
+    const localDate = formatLimaDate(candidate);
+    // Compute ISO weekday (1=Mon..7=Sun) strictly for that Lima calendar date
+    const utcDay = new Date(`${localDate}T12:00:00Z`).getUTCDay();
+    const isoWeekday = utcDay === 0 ? 7 : utcDay;
+    if (allowed.has(isoWeekday)) {
+      return localDate;
+    }
+  }
+  return formatLimaDate(new Date(base.getTime() + 24 * 60 * 60 * 1000));
+}
+
+const startupNow = new Date();
+const fixture = await createPatientPortalHttpFixture({
+  initialTime: startupNow.toISOString(),
+});
 const prisma = fixture.db.prisma;
 
 try {
-  // Prepare a published schedule on 2026-12-01 (3 slots) and 1 SIS booking + 1 ACCEPTED referral for pacienteA
+  const policyEffectiveFrom = new Date(startupNow.getTime() - 24 * 60 * 60 * 1000);
   await prisma.schedulingPolicyRevision.updateMany({
-    data: { effectiveFrom: new Date('2026-11-30T00:00:00Z') },
+    data: { effectiveFrom: policyEffectiveFrom },
   });
+  await prisma.demoEligibility.updateMany({
+    data: { validFrom: policyEffectiveFrom },
+  });
+  const policy = await prisma.schedulingPolicyRevision.findFirstOrThrow({
+    orderBy: { version: 'desc' },
+    select: { weekdays: true },
+  });
+  const scheduleDate = nextOpenLimaDate(startupNow, policy.weekdays);
+  const referralIssueDate = formatLimaDate(startupNow);
+  const referralReceivedAt = new Date(startupNow.getTime() - 60 * 60 * 1000).toISOString();
+
+  // Prepare a future published schedule relative to the real clock (3 slots) + 1 SIS booking + 1 ACCEPTED referral for pacienteA
   const room = await prisma.consultationRoom.findFirstOrThrow({ where: { code: 'CONS-101' } });
   const physician = (
     await fixture.admission
@@ -72,13 +115,13 @@ try {
     .send('put', `/admin/scheduling/physicians/${physician.id}/availability`, {
       expectedVersion: physician.version,
       reasonCode: 'SCHEDULE_CORRECTION',
-      windows: [{ date: '2026-12-01', startLocal: '08:00', endLocal: '12:00' }],
+      windows: [{ date: scheduleDate, startLocal: '08:00', endLocal: '12:00' }],
     })
     .expect(200);
   const draft = (
     await fixture.admission
       .send('post', '/admin/scheduling/schedules', {
-        date: '2026-12-01',
+        date: scheduleDate,
         shiftCode: 'AM',
         physicianId: physician.id,
         specialtyId: room.specialtyId,
@@ -97,7 +140,7 @@ try {
     .expect(200);
   const avail = (
     await fixture.pacienteA
-      .get(`/scheduling/availability?date=2026-12-01&physicianId=${physician.id}`)
+      .get(`/scheduling/availability?date=${scheduleDate}&physicianId=${physician.id}`)
       .expect(200)
   ).body;
   await fixture.pacienteA
@@ -125,18 +168,25 @@ try {
   );
   await client.query(
     `INSERT INTO referrals (id, origin_id, folio, establishment_id, patient_id, origin_label_at_receipt, received_at, current_revision_id, version, state)
-     VALUES ($1, $2, 'REF-LAB06-0001', $3, $4, 'Centro Salud Sintetico Lab', '2026-12-01T09:00:00Z', $5, 1, 'RECEIVED')`,
-    [refId, originId, est.id, fixture.recordA.id, revId],
+     VALUES ($1, $2, 'REF-LAB06-0001', $3, $4, 'Centro Salud Sintetico Lab', $5, $6, 1, 'RECEIVED')`,
+    [refId, originId, est.id, fixture.recordA.id, referralReceivedAt, revId],
   );
   await client.query(
     `INSERT INTO referral_revisions (id, referral_id, ordinal, recorded_by, recorded_at, issue_date, requested_specialty_id, source_ref, source_received_at)
-     VALUES ($1, $2, 1, $3, '2026-12-01T09:00:00Z', '2026-12-01', $4, 'SRC-LAB06-1', '2026-12-01T09:00:00Z')`,
-    [revId, refId, fixture.admission.account.id, room.specialtyId],
+     VALUES ($1, $2, 1, $3, $4, $5, $6, 'SRC-LAB06-1', $4)`,
+    [
+      revId,
+      refId,
+      fixture.admission.account.id,
+      referralReceivedAt,
+      referralIssueDate,
+      room.specialtyId,
+    ],
   );
   await client.query(
     `INSERT INTO referral_events (id, referral_id, sequence, revision_id, actor_account_id, to_state, action, occurred_at, correlation_id)
-     VALUES ($1, $2, 1, $3, $4, 'RECEIVED', 'RECEIVE', '2026-12-01T09:00:00Z', $5)`,
-    [randomUUID(), refId, revId, fixture.admission.account.id, randomUUID()],
+     VALUES ($1, $2, 1, $3, $4, 'RECEIVED', 'RECEIVE', $5, $6)`,
+    [randomUUID(), refId, revId, fixture.admission.account.id, referralReceivedAt, randomUUID()],
   );
   await client.query(`UPDATE referrals SET state = 'IN_REVIEW', version = 2 WHERE id = $1`, [
     refId,
@@ -153,9 +203,8 @@ try {
     MFA_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
     CSRF_SECRET: randomBytes(32).toString('hex'),
   });
-  const authTime = Date.now();
-  const logicalStart = new Date('2026-12-01T12:00:00Z').getTime();
-  const labClock = () => new Date(logicalStart + Date.now() - authTime);
+  // Use the real system clock so browser cookie Expires and TOTP codes stay synchronized with Chromium (OBS-006-21).
+  const labClock = () => new Date();
 
   const accounts: string[] = [];
   for (const [alias, id] of [
@@ -218,11 +267,9 @@ try {
 
   const accountFile = path.join(envDir, 'cuentas-sinteticas.txt');
   await writeFile(accountFile, accounts.join('\n') + '\n', { mode: 0o600 });
-  await writeFile(
-    path.join(envDir, 'totp-local.json'),
-    JSON.stringify({ secret, offset: logicalStart - authTime }),
-    { mode: 0o600 },
-  );
+  await writeFile(path.join(envDir, 'totp-local.json'), JSON.stringify({ secret, offset: 0 }), {
+    mode: 0o600,
+  });
 
   process.stdout.write(
     [
@@ -230,6 +277,7 @@ try {
       `URL Web: ${webOrigin}`,
       `Portal paciente: ${webOrigin}/mi-portal`,
       `Gestión Admisión: ${webOrigin}/admin/pacientes`,
+      `Fecha de oferta sintética futura (Lima): ${scheduleDate}`,
       `Credenciales sintéticas temporales: ${accountFile}`,
       `Directorio de control: ${envDir}`,
       `DNI sintéticos existentes para lookup: ${fixture.recordA.syntheticDni} (${fixture.recordA.hraHistoryCode}), ${fixture.recordB.syntheticDni} (${fixture.recordB.hraHistoryCode})`,
