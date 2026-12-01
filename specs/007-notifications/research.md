@@ -153,6 +153,171 @@ Esta matriz registra cobertura a desarrollar tras levantar el bloqueo; no es tas
 
 La implementación futura requiere RED → GREEN con reloj y barreras de fallo controladas, integración PostgreSQL real, contratos y E2E, más regresión de las fronteras existentes. No se fijan comandos de suites nuevas aún inexistentes ni se ejecutan fases posteriores.
 
-## Condición para reanudar
+## Condición original para reanudar (resuelta como autorización de investigación)
 
-Es necesaria una resolución humana explícita de B-007-01: delimitar el modelo de fallos/criterio de inicio admitido, o autorizar investigar un transporte con frontera coordinada demostrable. Si implica cambiar aceptación, deberá formalizarse antes de continuar el diseño. No se exige autorización para elecciones técnicas ordinarias ya resueltas; el obstáculo es una garantía material no demostrada.
+La autorización posterior del usuario permite investigar una frontera coordinada sin debilitar garantías. Esa investigación se registra a continuación; no autoriza automáticamente adoptar una sustitución material del transporte. La condición vigente de reanudación es la ratificación concreta propuesta al final.
+
+## Investigación autorizada de alternativas A/B/C — 2026-12-01
+
+**Resultado**: B-007-01 continúa abierto. Se recomienda una modificación explícita y limitada de la semántica de transporte DEMO (alternativa B), pendiente de ratificación. No se adopta ni se modifica Specify. La investigación razonable concluye aquí; no se repiten los controles no afectados.
+
+### Versiones y evidencia adicional
+
+Se contrastaron package-lock.json y metadatos de paquetes locales: Nodemailer 10.6.1, pg 8.23.1; lockfile Prisma Client/PrismaPg 7.10.1, Express 5.3.0 y TypeScript 5.9.3. Compose declara postgres:16-alpine y axllent/mailpit:v1.24: son etiquetas, no evidencia de patch/digest ni de imágenes actualmente ejecutadas. No se iniciaron contenedores ni se modificaron dependencias.
+
+El código instalado de Nodemailer se encuentra en `node_modules/nodemailer/dist/esm/smtp-transport/index.js`: send, AbortSignal, smtp.send y connection.connect son operaciones distintas del cliente PostgreSQL. `node_modules/nodemailer/dist/esm/stream-transport/index.js` genera un stream del mensaje, sin aceptación remota. Se corrigió la búsqueda inicial en la ruta lib/ antigua; no se presenta ese fallo de búsqueda como ausencia del componente.
+
+Fuentes primarias adicionales: [Nodemailer, stream transport](https://nodemailer.com/transports/stream), [Mailpit, SMTP](https://mailpit.axllent.org/docs/configuration/smtp/), [Mailpit, opciones actuales](https://mailpit.axllent.org/docs/configuration/runtime-options/), [PostgreSQL 16, PREPARE TRANSACTION](https://www.postgresql.org/docs/16/sql-prepare-transaction.html), [PostgreSQL 16, cancelación](https://www.postgresql.org/docs/16/libpq-cancel.html) y [PostgreSQL 16, timeouts de sesión](https://www.postgresql.org/docs/16/runtime-config-client.html). La documentación Mailpit actual advierte diferencias con versiones antiguas; no se atribuyen sus opciones posteriores a v1.24. Dos intentos de consultar archivos históricos concretos de v1.24.0 no devolvieron contenido; no se afirma auditoría de ese código ni su equivalencia al tag desplegado. No hay en el adaptador/configuración del repositorio un protocolo PostgreSQL de fencing aplicado por el SMTP.
+
+### Modelo de fallos explícito
+
+Las propuestas se analizan con procesos Express correctos pero suspendibles y reiniciables, sesión PostgreSQL terminable independientemente, conectividad interrumpible, respuestas perdidas y clientes antiguos que pueden reanudar. No se supone que un timeout del cliente detenga un recurso remoto. PostgreSQL es una única autoridad transaccional recuperable con durabilidad normal; no se promete tolerar administradores maliciosos, corrupción de almacenamiento ni dos primarios divergentes. Estas condiciones no excluyen ninguno de los fallos ordinarios exigidos.
+
+La seguridad se exige incluso si un proceso deja de avanzar. El progreso se analiza cuando PostgreSQL vuelve a estar disponible y su servidor puede ejecutar comandos/cancelaciones con planificación justa. Una caída del propio servidor puede impedir temporalmente revocar; no equivale a una revocación ya consolidada violada. No se exige disponibilidad absoluta durante esa caída.
+
+### Propiedades separadas
+
+- **Seguridad S1**: si revocación o inhabilitación consolidó antes del inicio efectivo protegido, no existe inicio autorizado posterior para esa versión. Un cliente antiguo no puede usar una autorización guardada para producir ese efecto.
+- **Seguridad S2**: cuenta/contacto exacto/vínculo/consentimiento/pertinencia y plazo se comprueban en el recurso que impone la exclusión, sin copiar autoridad a memoria ni redirigir destinatarios.
+- **Seguridad S3**: evidencia obligatoria y resultado material se preservan; respuesta perdida no genera otro efecto aceptado. Nunca se infiere recepción/lectura de aceptación.
+- **Progreso P1**: con PostgreSQL disponible y operativo, un emisor muerto no impide indefinidamente consolidar revocación. La recuperación no depende de esperar que ese emisor vuelva.
+- **Progreso P2**: trabajo elegible puede recuperarse dentro de su plazo, máximo tres intentos y esperas 1/5 minutos; no es obligación enviar si expiró o no puede descartarse aceptación. No se mantienen operaciones de citas pendientes de SMTP.
+
+### A — Frontera coordinada con SMTP
+
+**Evaluación**: gateway delante de Mailpit con SELECT→envío, token que solo valida el emisor, mutex local, callback de desconexión o lease no cambian el recurso que puede ejecutar SMTP. Un emisor pausado conserva esa capacidad. Auth/TLS prueban credenciales/canal, no serialización con consentimiento PostgreSQL. Ni el adaptador ni la configuración examinados ofrecen un participante transaccional de ese tipo.
+
+**Autorización/inicio**: la autorización puede estar en PostgreSQL; el inicio real continúa en otro proceso/socket. La autoridad de orden no es única. Si se mueve la consulta al gateway, ese gateway se convierte en el emisor obsoleto del contraejemplo original.
+
+**Cancelación**: solicitar o despachar cancelación no prueba que el efecto no ocurrió. Esperar confirmación puede conservar seguridad, pero el servidor que perdió al emisor no dispone de una liberación finita segura si este aún puede volver a enviar. Reintentar o liberar por timeout recupera progreso sacrificando S1.
+
+**Decisión**: no adoptable con los componentes actuales. No se concluye que todo transporte coordinado imaginable sea imposible; se descarta esta composición sin fencing aplicado en la frontera efectiva. La sustitución por un recurso nuevo requiere una prueba propia, no otro chequeo remoto.
+
+### B — Transporte DEMO transaccional como recurso final PostgreSQL
+
+**Qué debe existir realmente**: un adaptador administrativo nuevo, separado de autenticación, que reciba un sobre dirigido exclusivamente al correo sintético verificado y materialice el correo completo RFC 822/MIME genérico con identidad estable, intento, correlación, integridad del contenido y recibo de aceptación. Su objeto persistido es el mensaje aceptado por el recurso final DEMO; no una intención de envío futuro ni una marca SENT. Generar bytes con Nodemailer solo compone el mensaje: no constituye aceptación. La SyntheticOutbox de tokens existente no se reutiliza como si ya cumpliera este contrato.
+
+**Frontera propuesta, sujeta a ratificación**:
+
+1. Intención previa recuperable no implica autorización ni transporte iniciado.
+2. Express invoca una operación corta de admisión/materialización en PostgreSQL; la llegada de la solicitud no constituye inicio efectivo autorizado.
+3. El recurso adquiere los bloqueos en el orden compatible, revalida elegibilidad y tiempo y comienza efectivamente la materialización del mensaje bajo esos bloqueos. Este es el inicio protegido propuesto, no una autorización persistida con una acción posterior aún ejecutable por Node. La futura instrumentación deberá distinguir ese comienzo de una mera comprobación y no confiar en un timestamp antiguo del cliente.
+4. El commit del objeto de correo íntegro junto con su evidencia acredita aceptación durable; inicio y aceptación son hechos distintos y pueden terminar en rollback. No se afirma que el commit ocurra en el instante del inicio.
+5. La inspección de ese objeto por herramientas del entorno de validación demuestra contenido/captura, no entrega en un buzón del titular, recepción ni lectura. No se añade una bandeja del paciente, consulta de cuerpos en UI operativa ni exportación del producto.
+6. **No hay SMTP posterior para estos avisos**. Si se enviara después a Mailpit, retornaría exactamente B-007-01 en ese nuevo borde. Autenticación conserva su transporte actual intacto.
+
+**Razón de seguridad condicional**: el único recurso que produce el efecto final es PostgreSQL. Revocación y admisión compiten por bloqueos comunes; revocación primero implica nueva lectura revocada y cero materialización autorizada; materialización primero retiene exclusión hasta commit/rollback, antes de que revocación pueda consolidar. Si se termina el backend antes del commit, ese backend no puede después consolidar la operación vieja. El cliente Node reanudado debe abrir otra transacción y revalidar; no conserva un socket SMTP de notificaciones como ruta alternativa. Con commit confirmado antes de revocar, el objeto aceptado ya existe y se conserva como evidencia histórica.
+
+**Respuesta perdida**: si PostgreSQL puede haber aceptado, se mantiene incertidumbre del cliente hasta consultar autoritativamente la misma identidad. La consulta debe resolver la transacción anterior antes de usar ausencia como evidencia; no basta una lectura mientras la operación original sigue abierta. Si existe correo aceptado, recuperar recibo sin otra aceptación. Si se acredita aborto y ausencia estable, puede evaluarse un intento permitido. Con PostgreSQL inaccesible no se decide reenvío.
+
+**Progreso condicional**: operación enteramente en servidor, sin red externa dentro del bloqueo. Un cliente que queda inactivo con transacción abierta requiere límites del lado servidor, incluidos statement_timeout, lock_timeout e idle_in_transaction_session_timeout según corresponda. Esos límites posibilitan abortar sesiones abandonadas; aquí no son demostración de seguridad: la seguridad proviene de que el backend abortado ya no puede consolidar el efecto final. No usar PREPARE TRANSACTION para mantener locks ni gates durables pendientes del cliente. No se promete progreso mientras PostgreSQL mismo esté congelado/inaccesible.
+
+**Tiempo**: el reloj se evalúa en la operación real de admisión, después de adquirir bloqueos, con las ventanas aprobadas. Componer bytes o autorizar antes de la ventana no permite materializar después del límite. El diseño futuro debe instrumentar el comienzo real en el recurso y comprobar suspensión antes/después de esa frontera; un commit posterior al límite no se confunde automáticamente con inicio tardío. No se aprueba aún un esquema de timestamps que sustituya esa demostración.
+
+**Materialidad**: conserva dirección VERIFIED_ACCOUNT_EMAIL, contenido de AC-004, consentimiento y distinciones de AC-020, pero cambia la observación del correo: captura final verificable sin entrega SMTP/Mailpit al titular. No se puede afirmar unilateralmente equivalencia funcional con «recibir correo» de US1/RF-056 o COM-085. Los originales D4 siguen ausentes. Un visor/buzón del paciente para compensarlo violaría la exclusión vigente. Por eso B es propuesta técnicamente razonable condicionada, no cierre aprobado del bloqueo.
+
+### C — Otras composiciones acotadas
+
+| Opción                                                                  | Seguridad y progreso                                                                                                                                                                              | Resultado                                                                                                                                                                                                                                            |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PREPARE TRANSACTION y gate durable                                      | Puede conservar locks tras perder sesión; sin recurso SMTP participante no acredita inicio. Liberar tras fallo permite emisor antiguo; no liberar bloquea revocación.                             | No resuelve simultáneamente S1 y P1; añade coordinador innecesario.                                                                                                                                                                                  |
+| SMTP sincrónico dentro del mismo backend PostgreSQL que posee los locks | Podría acoplar vida del emisor y autoridad si no quedan hijos/hilos capaces de enviar al abortar. Exige demostrar cancelación, terminación, fallos, evidencia y límites de red del ejecutor real. | No es imposible en abstracto, pero no existe aquí una extensión/runtime madura seleccionada ni prueba. Agrega red privilegiada en PostgreSQL y cambios de despliegue/superficie de confianza. No se adopta como elección ordinaria de reutilización. |
+| COPY TO PROGRAM, proceso hijo o envío después del commit                | Un hijo puede conservar capacidad tras perder el backend; un envío posterior es nuevamente doble frontera.                                                                                        | Traslada el contraejemplo; no aprobado.                                                                                                                                                                                                              |
+| Importar a Mailpit o relay tras captura B                               | El nuevo envío puede empezar después de revocar, aunque la captura previa sea correcta.                                                                                                           | Reabre B-007-01; excluido de la propuesta B.                                                                                                                                                                                                         |
+| Solo registrar ACCEPTED o componer MIME en memoria                      | No demuestra un efecto final de transporte; puede perder el mensaje y equivale a una simulación de estado.                                                                                        | Rechazado expresamente.                                                                                                                                                                                                                              |
+
+No se añaden brokers, servicios ni dependencias. No se prolonga investigación de implementaciones nuevas sin una elección de alcance: ninguna composición examinada con SMTP existente elimina el emisor obsoleto.
+
+### Secuencias adversariales y evidencia futura
+
+| Caso                                                               | A / C con SMTP independiente                                                    | B, solo si se ratifica el recurso final                                                         |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Revocación consolida antes de tomar locks                          | Necesita otra consulta; sigue expuesto a una pérdida posterior.                 | Operación lee versión revocada y rechaza materialización; verificar ausencia de objeto y causa. |
+| Inicio protegido precede a revocación                              | Orden normal verificable mientras sobreviven locks.                             | Verificar barrera en inicio real; revocación espera commit/rollback y conserva orden.           |
+| Pausa del cliente, terminación de backend, revocación, reanudación | Contraejemplo original conservado: puede iniciar SMTP después.                  | Transacción vieja es inválida; reconexión debe revalidar y no puede aceptar tras revocación.    |
+| Emisor pausado con locks activos                                   | Mantener SMTP bajo lock demora revocación y puede afectar HRA.                  | El servidor puede abortar transacción abandonada; no queda emisor externo con capacidad final.  |
+| Commit perdió respuesta y luego reinicio                           | Ausencia Mailpit no prueba no aceptación; incertidumbre sin reenvío.            | Recuperar resultado por identidad tras resolver transacción anterior; no aceptar dos veces.     |
+| Pérdida de conectividad PostgreSQL                                 | Detectar desconexión no cancela atómicamente SMTP.                              | Sin acceso al único recurso no hay aceptación nueva; disponibilidad temporalmente reducida.     |
+| Caída de PostgreSQL                                                | No se exige revocación disponible durante caída; emisor SMTP aún independiente. | Recuperación normal decide commits; antes de ella mantener incertidumbre.                       |
+| Expiración durante espera o suspensión previa al inicio            | Chequeo antiguo no demuestra inicio dentro de ventana.                          | Revalidar al comienzo real de admisión tras locks; probar antes/en/después, sin rejuvenecer E.  |
+| Dos réplicas e intención repetida                                  | Locks/leases no impiden emisor SMTP obsoleto.                                   | Unicidad y exclusión en recurso final; clientes reconectados revalidan.                         |
+
+Todas estas secuencias son razonamiento de protocolo, no pruebas PostgreSQL/Mailpit ejecutadas. La prueba conceptual B es condicional al contrato de recurso propuesto; no acredita implementación, límites de rendimiento o comportamiento de una función aún no creada.
+
+### Bloqueos e impacto sobre citas
+
+El orden existente de mutaciones es advisory → cuentas en UUID → sesiones/RBAC → singleton HRA → dominio. La admisión B podría usar cuentas/vínculo antes de HRA y dominio/intención en una transacción breve sin SMTP, pero no se fija una secuencia final de objetos nuevos antes de ratificación. No tomar una intención y después esperar por cuenta/HRA si otra mutación pudiera hacerlo al revés.
+
+Impactos y sweep ya tienen HRA: añadir locks de destinatarios después invertiría ese orden. Su futura captura debe reorganizarse por un protocolo justificado, o aportar evidencia histórica consistente sin bloqueo tardío. El historial de consentimiento no demuestra por sí mismo todos los cambios de contacto/vínculo al instante original. Esto sigue siendo trabajo ordinario de diseño pendiente, no garantía resuelta por B. La captura de evento sigue en la transacción fuente; aceptación del transporte B va en otra transacción. Fallos del transporte no revierten ni repiten cita, asociación, ticket o auditoría de origen.
+
+### Revisión de los nueve controles afectados
+
+| Control    | Resultado de esta continuación                                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ARQ-007-01 | Outbox continúa candidata para evento/eligibilidad histórica recuperable; separada del objeto final de correo B. No se modifica autenticación.                     |
+| ARQ-007-02 | B elimina condicionalmente al emisor externo obsoleto trasladando el efecto final al recurso PostgreSQL. Requiere ratificación material; B-007-01 sigue abierto.   |
+| ARQ-007-03 | Identidad estable sigue válida; una eventual unicidad de captura B no significa entrega externa exactamente una vez.                                               |
+| ARQ-007-04 | Separar intención, autorización, inicio real de materialización, aceptación durable y observación. Respuesta perdida queda incierta hasta evidencia autoritativa.  |
+| ARQ-007-05 | Integraciones de los cinco eventos y E original siguen vigentes. La propuesta no repite reservas ni cambia conciliación.                                           |
+| ARQ-007-06 | Destinatario exacto y privacidad siguen obligatorios; sin cuerpos/direcciones completas en UI operativa. Inspección de pruebas no es bandeja del paciente.         |
+| ARQ-007-07 | Ventanas, revalidación y supresión sin cambios; instrumentación temporal real pendiente del diseño.                                                                |
+| ARQ-007-08 | B admitiría futuros procesos sin estado mediante un recurso PostgreSQL único; no justifica relay ni leases como prueba de seguridad.                               |
+| ARQ-007-09 | deliveryActive deberá describir captura DEMO, si se aprueba; nunca disponibilidad SMTP o recepción. WCAG y SC-008 siguen pendientes, sin fabricar pruebas humanas. |
+
+### Comprobación de las nueve condiciones de aceptación arquitectónica
+
+1. Cero inicios tras revocación: no demostrado para SMTP actual; argumento condicional para B, sin adopción.
+2. Revalidación de cuenta/contacto/titularidad/pertinencia: exigida en recurso B; secuencias/contratos definitivos pendientes.
+3. Evidencia obligatoria: B exige objeto íntegro y recibo atómicos; un flag no basta.
+4. Emisor obsoleto: B no le deja otro recurso final de correo; SMTP independiente sí conserva esa capacidad.
+5. Recuperación: B exige resolver resultado autoritativo antes de otro intento; no se infiere fracaso de ausencia temporal.
+6. Revocación sin bloqueo indefinido: progreso B condicionado a servidor disponible y mecanismos server-side; no exige disponibilidad durante caída del propio PostgreSQL.
+7. Independencia de citas/referencias: aceptación B separada de transacciones fuente; el diseño de captura todavía debe preservar su integridad.
+8. Constitución y alcance académico: conceptualmente compatible sin nueva infraestructura, pero cambia semántica de correo y requiere decisión explícita.
+9. Sin cambios materiales no ratificados: se conserva spec.md; B sigue propuesta. Por esta condición no se cierra Phase 0 ni B-007-01.
+
+## Propuesta mínima concreta para ratificación humana — pendiente, no aplicada
+
+**Recomendación**: ratificar B como transporte final de captura DEMO de SPEC-007, conservando la garantía estricta sobre su inicio real. Se recomienda esta modificación explícita de alcance antes que debilitar consentimiento o excluir silenciosamente fallos. No se recomienda continuar SMTP con un estado STARTED ficticio.
+
+**Texto actual de alcance (FR-001)**:
+
+> Limitar avisos al HRA, datos sintéticos y canal exclusivo VERIFIED_ACCOUNT_EMAIL, en transporte DEMO controlado sin destinatarios reales ni canales alternativos.
+
+**Texto propuesto de alcance (FR-001, precisión y restricción de transporte)**:
+
+> Limitar avisos al HRA, datos sintéticos y canal exclusivo VERIFIED_ACCOUNT_EMAIL. El transporte administrativo DEMO tiene como efecto final la captura transaccional durable del sobre verificado y del mensaje íntegro en PostgreSQL, con evidencia de aceptación. No utiliza SMTP, relay ni importación posterior a Mailpit para estos avisos. La inspección del artefacto corresponde al entorno de validación, sin bandeja del paciente ni exposición de contenido en la UI operativa. No se modifica el transporte de autenticación. La captura no acredita recepción o lectura del titular.
+
+**Texto actual de US1**:
+
+> Como paciente titular, quiero recibir un aviso de mi cita consolidada en mi correo sintético verificado, únicamente si he consentido, para conocer el resultado sin exponer información médica.
+
+**Texto propuesto de US1**:
+
+> Como paciente titular en el entorno DEMO, quiero que un aviso genérico de mi cita consolidada, dirigido exclusivamente a mi correo sintético verificado, pueda ser aceptado por el transporte transaccional de captura solo si he consentido. La validación académica comprueba ese correo íntegro en el recurso DEMO; los detalles de mi cita se consultan en el portal autenticado. Esta etapa no proporciona entrega SMTP ni buzón del paciente.
+
+**Texto actual de AC-010**:
+
+> Si revocación se consolida antes de autorizar el inicio de un intento, este se suprime. Si el inicio autorizado precede a revocación, queda acreditada la secuencia y se explica que un envío iniciado puede no ser recuperable. Autorización e inicio constituyen una frontera única observable: una comprobación antigua no habilita iniciar después de revocación consolidada. Cada nuevo intento revalida la autoridad vigente.
+
+**Texto propuesto de AC-010**:
+
+> En el transporte DEMO transaccional, si revocación se consolida antes del inicio efectivo de la operación de materialización del correo, el intento se suprime. El inicio efectivo ocurre en el recurso PostgreSQL que impone la exclusión y realiza esa materialización, tras revalidar cuenta, consentimiento/versionado, contacto exacto, vínculo, pertinencia y ventana vigente; no equivale a enviar una solicitud, guardar autorización, componer bytes ni marcar STARTED. Si ese inicio precede a revocación, queda acreditado el orden y la operación puede terminar aceptada o abortada. La aceptación solo se acredita al consolidar el correo íntegro y su evidencia. Una sesión terminada no puede consolidar la operación vieja: todo nuevo intento debe revalidar. No hay un envío SMTP posterior que eluda esta frontera.
+
+**Texto actual de AC-020**:
+
+> Los estados distinguen intención registrada, intento iniciado, aceptación por transporte, supresión, fallo e incertidumbre. Ni titular ni operador ven «recibido», «leído» o «entregado al buzón» solo por aceptación del transporte. Un aviso no reemplaza la consulta autenticada ni garantiza disponibilidad futura.
+
+**Texto propuesto de AC-020**:
+
+> Los estados distinguen intención registrada, autorización, inicio efectivo de materialización, aceptación durable del correo por el transporte DEMO, supresión, fallo e incertidumbre. La visualización del artefacto por herramientas de validación es un hecho separado; no equivale a entrega en un buzón del titular, recepción o lectura. Ni titular ni operador ven «recibido», «leído» o «entregado al buzón» por esa aceptación. Un aviso no reemplaza la consulta autenticada ni garantiza disponibilidad futura.
+
+**SC-001**: conservar literalmente su garantía de cero intentos posteriores a inhabilitación consolidada, aplicada al recurso final ratificado. No se propone un permiso residual para emisores SMTP antiguos. FR-004 y FR-009 conservarían revalidación y distinción de estados, referidas a esa frontera. Una ratificación deberá autorizar la actualización coherente de estas referencias y del checklist Specify antes de cerrar Plan; este texto no la ejecuta.
+
+**Impacto funcional**: se sustituye la demostración de correo por SMTP/Mailpit en notificaciones administrativas por captura final durable verificable. No se entrega el correo a un buzón del titular. Se conserva la dirección verificada como destinatario del sobre; no es canal alternativo ni nueva bandeja del producto. RF-056/COM-085 solo podrán considerarse cubiertos bajo esta modalidad si se ratifica expresamente esa interpretación DEMO; no se atribuye aprobación al auditor por inferencia ni lectura del original ausente.
+
+**Riesgos y garantías conservadas**: requiere validación académica explícita de esa sustitución. Persisten el trabajo de diseño temporal/locks/eligibilidad histórica y las pruebas reales. Se conservan opt-in versionado/revocable, cuenta/contacto/vínculo, privacidad, cinco eventos, límites exactos, máximo tres intentos, incertidumbre sin reenvío ciego, no recepción/lectura, RF-031 pendiente y exclusiones SPEC-008–012. Mailpit/autenticación no cambian. No se tolera que SMTP vuelva a incorporarse como detalle de implementación.
+
+**Pruebas necesarias tras ratificación**: RED → GREEN con PostgreSQL real para ambos órdenes revocación/inicio; backend terminado antes/durante materialización; pausa arbitraria de cliente con y sin locks; commit con respuesta perdida y reconciliación sin aceptación duplicada; inhabilitación y cambio de vínculo/contacto; reloj antes/en/después de límites; dos procesos y 100 evaluaciones; captura íntegra mínima con MIME/sobre correcto; fallo de evidencia; ninguna conexión SMTP administrativa, autenticación sin regresión; ninguna bandeja ni exposición de cuerpos en UI operativa; SC-008 humana con cinco participantes y WCAG 2.2 AA sin resultados fabricados. Los tests deberán observar inicio de la operación real y aceptación por separado, no fabricar un registro STARTED para dar por probada la frontera.
+
+**Decisión requerida**: ratificar expresamente el conjunto B anterior (semántica de correo DEMO y textos propuestos) antes de actualizar spec.md y continuar Phase 1, o rechazarlo indicando que se mantiene entrega SMTP y se requiere otra ampliación arquitectónica explícita. No se solicita permiso para cada decisión técnica ordinaria.
