@@ -209,69 +209,65 @@ export class PatientPortalSummaryService {
 
         const sisCoverage = await readActiveSisCoverage(tx, record.id, now);
 
-        // Reuse SPEC-004 appointment projections and pending impacts.
-        const totalAppointmentsCount = await tx.appointment.count({
-          where: { patientId: record.id },
-        });
-        const pendingImpactsCount = await tx.appointmentImpact.count({
-          where: {
-            resolvedAt: null,
-            assignment: { appointment: { patientId: record.id } },
-          },
-        });
-        const confirmedRows = await tx.$queryRaw<{ id: string }[]>`
-          SELECT a.id
-          FROM appointments a
-          JOIN LATERAL (
-            SELECT aa.starts_at, aa.ends_at
-            FROM appointment_assignments aa
-            WHERE aa.appointment_id = a.id
-            ORDER BY aa.ordinal DESC
-            LIMIT 1
-          ) curr ON true
-          WHERE a.patient_id = ${record.id}::uuid
-            AND a.state = 'CONFIRMED'::"AppointmentState"
-            AND curr.ends_at >= ${now}
-          ORDER BY curr.starts_at ASC, a.id ASC
-          LIMIT 3
-        `;
-        const upcomingConfirmedAppointments = await Promise.all(
-          confirmedRows.map(async ({ id }) => {
-            const detail = (await appointmentDetail(tx, record.id, id, now)).appointment;
-            return {
-              appointmentId: detail.appointmentId,
-              ticketId: detail.ticketId,
-              specialty: detail.specialty,
-              localDate: detail.localDate,
-              startsAt: detail.startsAt,
-              state: detail.state,
-              impactPending: detail.impactPending,
-            };
-          }),
-        );
-
-        // Reuse SPEC-005 inspectReferralScheduling reconciliation rules for own referrals.
+        // Reuse SPEC-005 inspectReferralScheduling reconciliation rules FIRST so appointments linked
+        // to referrals in PENDING_VERIFICATION are never projected as confirmed in the portal summary
+        // (OBS-006-16), while pre-filtering referrals with zero attempts/appointments in a single batch
+        // query to eliminate N+1 queries on unscheduled historical referrals (OBS-006-19).
         const allReferrals = await tx.referral.findMany({
           where: { patientId: record.id, establishmentId: hra.id },
           orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
           select: { id: true, folio: true, state: true },
         });
 
+        const referralIds = allReferrals.map((r) => r.id);
+        const referralsWithActivity = new Set<string>();
+        if (referralIds.length > 0) {
+          const activityRows = await tx.$queryRaw<{ referral_id: string }[]>`
+            SELECT DISTINCT referral_id
+            FROM (
+              SELECT rsa.referral_id
+              FROM referral_scheduling_attempts rsa
+              WHERE rsa.referral_id = ANY(${referralIds}::uuid[])
+              UNION
+              SELECT a.referral_id
+              FROM appointments a
+              WHERE a.patient_id = ${record.id}::uuid
+                AND a.referral_id IS NOT NULL
+            ) linked
+          `;
+          for (const row of activityRows) {
+            referralsWithActivity.add(row.referral_id);
+          }
+        }
+
         let activeReferralsCount = 0;
         let acceptedWithoutAppointmentCount = 0;
         let pendingVerificationReferralsCount = 0;
+        const unsafeReferralIds: string[] = [];
         const latestReferrals: PatientPortalSummaryResponse['activity']['latestReferrals'] = [];
 
         for (const ref of allReferrals) {
           if (ref.state !== 'REJECTED' && ref.state !== 'CLOSED') {
             activeReferralsCount++;
           }
-          const sched = await inspectReferralScheduling(tx, ref.id);
-          const unsafe = sched.pending || sched.inconsistent;
-          const activeAppt = unsafe
-            ? undefined
-            : (sched.appointments.find(({ state }) => state !== 'CANCELLED') ??
-              sched.appointments[0]);
+
+          let unsafe = false;
+          let activeAppt:
+            | Awaited<ReturnType<typeof inspectReferralScheduling>>['appointments'][number]
+            | undefined;
+
+          if (referralsWithActivity.has(ref.id)) {
+            const sched = await inspectReferralScheduling(tx, ref.id);
+            unsafe = Boolean(sched.pending || sched.inconsistent);
+            if (unsafe) {
+              unsafeReferralIds.push(ref.id);
+            } else {
+              activeAppt =
+                sched.appointments.find(({ state }) => state !== 'CANCELLED') ??
+                sched.appointments[0];
+            }
+          }
+
           const programming = unsafe
             ? 'PENDING_VERIFICATION'
             : (activeAppt?.state ?? 'NOT_SCHEDULED');
@@ -296,6 +292,75 @@ export class PatientPortalSummaryService {
             });
           }
         }
+
+        // Reuse SPEC-004 appointment projections and pending impacts, excluding appointments tied
+        // to referrals currently gated in PENDING_VERIFICATION (without modifying physical rows).
+        const safeAppointmentWhere: Prisma.AppointmentWhereInput =
+          unsafeReferralIds.length > 0
+            ? {
+                patientId: record.id,
+                OR: [{ referralId: null }, { referralId: { notIn: unsafeReferralIds } }],
+              }
+            : { patientId: record.id };
+
+        const totalAppointmentsCount = await tx.appointment.count({
+          where: safeAppointmentWhere,
+        });
+        const pendingImpactsCount = await tx.appointmentImpact.count({
+          where: {
+            resolvedAt: null,
+            assignment: { appointment: safeAppointmentWhere },
+          },
+        });
+        const confirmedRows =
+          unsafeReferralIds.length > 0
+            ? await tx.$queryRaw<{ id: string }[]>`
+                SELECT a.id
+                FROM appointments a
+                JOIN LATERAL (
+                  SELECT aa.starts_at, aa.ends_at
+                  FROM appointment_assignments aa
+                  WHERE aa.appointment_id = a.id
+                  ORDER BY aa.ordinal DESC
+                  LIMIT 1
+                ) curr ON true
+                WHERE a.patient_id = ${record.id}::uuid
+                  AND a.state = 'CONFIRMED'::"AppointmentState"
+                  AND curr.ends_at >= ${now}
+                  AND (a.referral_id IS NULL OR NOT (a.referral_id = ANY(${unsafeReferralIds}::uuid[])))
+                ORDER BY curr.starts_at ASC, a.id ASC
+                LIMIT 3
+              `
+            : await tx.$queryRaw<{ id: string }[]>`
+                SELECT a.id
+                FROM appointments a
+                JOIN LATERAL (
+                  SELECT aa.starts_at, aa.ends_at
+                  FROM appointment_assignments aa
+                  WHERE aa.appointment_id = a.id
+                  ORDER BY aa.ordinal DESC
+                  LIMIT 1
+                ) curr ON true
+                WHERE a.patient_id = ${record.id}::uuid
+                  AND a.state = 'CONFIRMED'::"AppointmentState"
+                  AND curr.ends_at >= ${now}
+                ORDER BY curr.starts_at ASC, a.id ASC
+                LIMIT 3
+              `;
+        const upcomingConfirmedAppointments = await Promise.all(
+          confirmedRows.map(async ({ id }) => {
+            const detail = (await appointmentDetail(tx, record.id, id, now)).appointment;
+            return {
+              appointmentId: detail.appointmentId,
+              ticketId: detail.ticketId,
+              specialty: detail.specialty,
+              localDate: detail.localDate,
+              startsAt: detail.startsAt,
+              state: detail.state,
+              impactPending: detail.impactPending,
+            };
+          }),
+        );
 
         return {
           simulationLabel: PORTAL_SIMULATION_LABEL,
