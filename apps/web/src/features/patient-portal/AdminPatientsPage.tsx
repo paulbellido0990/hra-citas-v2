@@ -622,6 +622,31 @@ export function AdminPatientsPage() {
           </div>
         </div>
       )}
+
+      <section
+        aria-labelledby="admin-assisted-links-heading"
+        className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
+      >
+        <h2 id="admin-assisted-links-heading" className="text-lg font-semibold text-slate-900">
+          Accesos operativos asistidos acotados
+        </h2>
+        <p className="text-sm leading-relaxed text-slate-700">
+          Toda acción asistida exige MFA vigente, alcance explícito y conformidad vigente del
+          titular cuando corresponde. Admisión HRA nunca puede suplantar al titular ni alterar su
+          opt-in de notificaciones informativas.
+        </p>
+        <nav aria-label="Flujos asistidos relacionados" className="flex flex-wrap gap-2">
+          <Link to="/admin/account-access" className={secondaryBtnClass}>
+            Vinculación de cuentas y registros
+          </Link>
+          <Link to="/admin/citas" className={secondaryBtnClass}>
+            Citas asistidas con conformidad vigente
+          </Link>
+          <Link to="/admin/referencias/conformidades" className={secondaryBtnClass}>
+            Programación referida con conformidad
+          </Link>
+        </nav>
+      </section>
     </section>
   );
 }
