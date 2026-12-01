@@ -39,7 +39,8 @@ if (command === '--otp' || command === '--stop') {
   process.exit(0);
 }
 
-if (process.env.CI || !process.stdin.isTTY) {
+const allowNonTty = process.argv.includes('--allow-non-tty');
+if (process.env.CI || (!process.stdin.isTTY && !allowNonTty)) {
   throw new Error('El laboratorio T046 requiere una terminal local interactiva.');
 }
 
