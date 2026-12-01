@@ -38,3 +38,70 @@ Se reserva para la fase final tras aprobar todas las suites automatizadas:
 - **Escritorio y 360 CSS px**: recorridos esenciales de `/mi-portal` y `/admin/pacientes` con teclado y Narrador de Windows (navegador, versión, viewport, operador sintético, foco visible, etiquetas, anuncios `aria-live`/`role="alert"`, contraste y tiempos humanos de `SC-001`).
 - **Reflujo a 320 CSS px**: comprobación específica del criterio WCAG 2.2 AA 1.4.10 sobre `/mi-portal` y `/admin/pacientes` sin desplazamiento horizontal innecesario ni pérdida de funcionalidad.
 - Si falta esta revisión humana, `SC-001` (componente humano) y `SC-007` permanecen abiertos hasta consignar evidencia real.
+
+## 5. Evidencia consolidada ejecutada (Implementación, Remediaciones y Revisión Humana Parcial `T046`)
+
+*Estado al `2026-12-01` (`America/Lima`) sobre la rama `006-patient-portal` (`HEAD` ejecutable verificado: `b6b0ef36de0762352cef9f7a239706e70bbb3b7f`; `main` intacta en `4f0b9f4a22f794febaed38ce5c5c0d2242878b39`). Se consignan exclusivamente resultados reales verificados y sanitizados.*
+
+### 5.1 Verificación automatizada acumulada (`T001`–`T045`, `OBS-006-13`–`19` y `OBS-006-21`)
+
+| Dimensión | Evidencia real verificada | Estado |
+| --- | --- | --- |
+| Migraciones y esquema | `17` migraciones (`0001`–`0017`, incorporando `0016_patient_portal_audit_actions` y `0017_patient_portal_records_and_consent`); checksums `0001`–`0015` intactos. | Verificado |
+| Instalación limpia y cortes históricos | Base limpia (`T043`): `0 digital_accounts`, `0 hospital_record_scopes`, `3 hospital_records` sembrados (`HRA-SYN-0001`..`0003`), `17` migraciones. Cortes históricos `0001`–`0002`, `0001`–`0004`, `0001`–`0010` y upgrade `0001`–`0015` → `0017` con siembra no destructiva verificados en `patient-portal-persistence.test.ts`. | Verificado |
+| Contratos OpenAPI y checklist | `93` operaciones OpenAPI acumuladas (`18 + 14 + 17 + 14 + 22 + 8`) validadas con Ajv 2020; `specs/006-patient-portal/checklists/requirements.md` permanece `16/16`. | Verificado |
+| Pruebas backend y E2E | `77` archivos / `232` pruebas backend (`apps/api`) y `29` pruebas Playwright E2E (`apps/web`, incluyendo `E2E-01`–`03` D4 y `E2E-006-01`–`04`) en verde en local (`verify-spec001.ps1`, salida `0`) y en CI ejecutable. | Verificado |
+| Accesibilidad automatizada (`WCAG 2.2 AA`) | `@axe-core/playwright` en `/mi-portal` y `/admin/pacientes` con `0` violaciones en escritorio (`1280×800`), móvil (`360×800`) y comprobación de reflujo a `320 CSS px` (criterio 1.4.10). | Verificado |
+| Integración continua (GitHub Actions) | Ejecución `46580322779` (`6eb46d0`, suite completa tras `OBS-006-13`–`19`): `SUCCESS` (`77/77` archivos / `232/232` backend, `29/29` E2E). Ejecución `46678203888` (`b6b0ef3`, tras `OBS-006-21`): `SUCCESS` (`Workspace lint, typecheck, build, test & compose`). | Verificado |
+| Disciplina de alcance (`T045`) | `0` dependencias nuevas en `package-lock.json`, `0` variables `.env` nuevas obligatorias, `0` código o invocaciones de `SPEC-007`–`012`. | Verificado |
+
+### 5.2 Métricas separadas medidas (`SC-001` técnico, `OBS-006-19` y no regresión de reservas)
+
+- **`T_http_summary` (`GET /api/v1/patient-portal/summary`, `N = 20`)**:
+  - Local (Windows/PostgreSQL TEST): `p50 = 81.2 ms`, `p95 = 111.1 ms`, `max = 123.7 ms` (objetivo de diseño `< 500 ms`).
+  - CI GitHub Actions (`46580322779`): `p50 = 40.5 ms`, `p95 = 55.5 ms`, `max = 63.3 ms`.
+- **`T_portal_ready` (renderizado completo de `/mi-portal`, `N = 20`)**:
+  - Local (Playwright/Chromium): `p50 = 337.12 ms`, `p95 = 383.77 ms`, `max = 387.57 ms` (objetivo de diseño `< 2 000 ms`).
+  - CI GitHub Actions (`46580322779`): `p50 = 321.3 ms`, `p95 = 340.78 ms`, `max = 372.51 ms`.
+- **Pre-filtrado en lote de referencias (`OBS-006-19`, paciente con `50` referencias, `N = 10`)**:
+  - Local: reducción de `p50` desde `205.43 ms` a `58.59 ms` (`p95 = 77.05 ms`).
+  - CI GitHub Actions (`46580322779`): `p50 = 83.95 ms`, `p95 = 104.55 ms`.
+- **No regresión de reserva (`SPEC-004`/`005`)**:
+  - `k6` no se encuentra instalado en el entorno local. Como verificación complementaria aislada en Node/Supertest sobre PostgreSQL TEST local: flujo normal (`N = 20`) `p50 = 52.91 ms`, `p95 = 65.25 ms`, `max = 66.74 ms`; contención de `10` solicitudes simultáneas sobre un mismo cupo: `1` ganadora (`201`), `9` conflictos (`409`), `0` errores inesperados, `p95 = 585.65 ms`.
+- **`T_humano_SC001` (`< 15 s`)**: **No medido numéricamente todavía** (ver sección `5.3`). No se declara acreditado el umbral humano `SC-001 < 15 s` sin cronometraje externo real.
+
+### 5.3 Evidencia humana parcial registrada en `T046` (Google Chrome, `2026-12-01`)
+
+Durante la revisión humana interactiva sobre el laboratorio local aislado de `SPEC-006` usando **Google Chrome** (sin credenciales persistidas; el laboratorio temporal y su directorio fueron detenidos y eliminados tras la sesión, puerto `5276` cerrado), el revisor humano confirmó funcionamiento cualitativo satisfactorio en los siguientes recorridos:
+
+- **Portal propio del paciente (`/mi-portal`)**: validados `PACIENTE_A` (vinculado), `PACIENTE_B` (vinculado) y `PACIENTE_SIN_VINCULO` (modo limitado con orientación administrativa y sin autovinculación), así como la consulta de disponibilidad.
+- **Autenticación privilegiada con MFA (`ADMISION_HRA`)**: flujo completo validado en navegador real tras la corrección de `OBS-006-21` (`Login ADMISION_HRA → MFA_PENDING → Verificar segundo factor → TOTP → MFA_VERIFIED → /admin/pacientes`).
+- **Alta manual sintética (`RF-009`)**: registro satisfactorio del expediente sintético `HRA-SYN-0010`.
+- **Consulta puntual protegida (`RF-012`)**: búsqueda puntual satisfactoria de `HRA-SYN-0001`.
+- **Corrección controlada (`RF-013`, `RF-014`)**: corrección de nombre sintético y cobertura SIS sobre `HRA-SYN-0001` con incremento de versión `1 → 2`, historial de correcciones conservado y actualización reflejada en el portal del paciente.
+- **Consentimiento opt-in de notificaciones (`RF-015`)**: otorgamiento y revocación expresos por el titular con progresión de revisiones `0 → 1 → 2`.
+- **Accesibilidad, vista móvil y fluidez**: accesibilidad, adaptación móvil y rapidez percibida conformes según evaluación cualitativa del revisor humano.
+
+**Vacíos explícitos de evidencia humana (motivo por el cual `T046`–`T048` permanecen abiertos `[ ]`)**:
+
+1. No se registraron **tiempos humanos numéricos cronometrados externamente** (`T_humano_SC001 < 15 s` no acreditado cuantitativamente).
+2. No se consignó la **versión exacta de Google Chrome** empleada.
+3. No se consignaron las **dimensiones exactas de todos los viewports revisados** (`1280×800`, `360×800` y reflujo `320 CSS px`) ni un registro explícito de recorridos con **Narrador de Windows**.
+
+### 5.4 Registro de observaciones humanas y técnicas (`OBS-006-20`–`OBS-006-22`)
+
+| ID | Descripción | Estado | Disposición |
+| --- | --- | --- | --- |
+| `OBS-006-20` | Sustituir posteriormente el identificador técnico del médico por un selector descriptivo legible en los flujos de consulta/reserva. | Abierta (mejora posterior no bloqueante) | Registrada para mejora de usabilidad posterior; no invalida criterios de aceptación de `SPEC-006`. |
+| `OBS-006-21` | Desfase entre `logicalStart` fijo (`2026-12-01T12:00:00Z`) en el laboratorio manual y el reloj real del navegador, que hacía expirar la cookie MFA antes de completar el segundo factor. | **Resuelta y validada humanamente** | Corregida en `apps/api/tests/integration/patient-portal-manual-lab.ts` con reloj real y fechas relativas `America/Lima` (commit `b6b0ef3`, CI `46678203888`) sin relajar MFA ni TTLs de producción; validada en Google Chrome por el usuario. |
+| `OBS-006-22` | Traducir etiquetas técnicas del historial de correcciones (`fullName`, `sisCoverageStatus`, códigos internos) a español comprensible y mejorar la coherencia del motivo administrativo mostrado. | Abierta (mejora posterior no bloqueante) | Registrada para mejora de usabilidad posterior; no invalida criterios de aceptación de `SPEC-006`. |
+
+### 5.5 Riesgos residuales preservados
+
+- **Seguridad de dependencias (heredado)**: aviso `GHSA-7589-6fvf-x4pw` en cadena transitiva `Prisma → Effect` (monitoreado en dependencia upstream).
+- **Rendimiento bajo contención extrema y herramienta `k6` (heredado de `SPEC-005`)**: se preservan `p95 = 12 301,73 ms` bajo contención extrema de `SPEC-005`, `OBS-005-12`–`15` y la ausencia local de `k6`.
+- **Escalabilidad horizontal diferida (`OBS-006-19` → `SPEC-009`)**: el pre-filtrado en lote elimina N+1 dentro del monolito actual, pero `SPEC-006` no acredita 500 usuarios simultáneos; la caché compartida Redis y réplicas quedan diferidas a `SPEC-009`.
+- **Infraestructura CI (heredado)**: aviso de deprecación de Node.js 20 en `actions/checkout@v4` en GitHub Actions.
+- **Trazabilidad documental histórica (heredado)**: los archivos originales DOCX de `D1`–`D5` y el registro histórico `U-COM-001` no están presentes localmente en el repositorio; se mantiene trazabilidad sobre las fuentes ratificadas de `SPEC-001`–`005` y citas verificadas en auditoría externa.
+- **Cierre humano pendiente (`T046`–`T048`)**: permanecen pendientes los 2 tiempos humanos numéricos de `SC-001` (`T_humano_SC001 < 15 s`), la versión exacta de Google Chrome y el registro explícito de viewports (`1280×800`, `360×800`, reflujo `320 CSS px`) y Narrador de Windows — o bien una decisión humana expresa de aceptación con la evidencia cualitativa ya confirmada.
+- **Mejoras de usabilidad diferidas**: `OBS-006-20` y `OBS-006-22`.
