@@ -36,7 +36,7 @@ La separación captura fuente/intención/preparación/inicio/aceptación/visuali
 
 ### Tests e implementación incremental
 
-- [ ] T001 [CHECK] Verificar baseline aprobado, constitución, SC-001 literal y árbol limpio; registrar en `specs/007-notifications/tasks.md` la evidencia inicial y comandos reales del workspace, sin reinitializar ni alterar artefactos aprobados. (FR-011; SC-001) **Depende de**: ninguna.
+- [x] T001 [CHECK] Verificar baseline aprobado, constitución, SC-001 literal y árbol limpio; registrar en `specs/007-notifications/tasks.md` la evidencia inicial y comandos reales del workspace, sin reinitializar ni alterar artefactos aprobados. (FR-011; SC-001) **Depende de**: ninguna.
 - [ ] T002 [SETUP] Preparar fixtures sintéticas aisladas, dos pacientes y operadores con/sin ámbitos, conexiones PostgreSQL reales, barreras deterministas de ejecución y reloj de recurso exclusivo TEST en `apps/api/tests/integration/notification-fixture.ts` y `apps/api/tests/integration/notification-worker-process.ts`; usar `apps/api/tests/support/spec001.ts` sin sleeps, permisos productivos de terminación ni cambios globales de timeout. **Depende de**: T001.
 - [ ] T003 [P] [SETUP] Crear arnés Ajv 2020 reutilizable para el contrato aprobado en `apps/api/tests/contract/notifications-openapi-contract.ts`, resolviendo referencias/formatos y ejemplos positivos/negativos, no solo existencia de rutas. No modificar contratos cerrados. **Depende de**: T001.
 
@@ -317,6 +317,10 @@ MVP técnico de US1: Setup + Foundation + T018–T028 para demostrar confirmaci�
 Entregar por unidades RED→GREEN con regresión y commit individual. Completar Source/Intent/R/P antes de recuperación, recuperación antes de operación/worker, luego UI y eventos restantes; las pruebas independientes pueden adelantarse según el DAG. No ejecutar despliegue público, fusionar main ni abrir PR por completar una fase.
 
 ## Notes y validación documental de Tasks
+
+### Ejecución Implement — evidencia por incremento
+
+- T001 (2026-12-01): rama 007-notifications y HEAD local/remoto c245afd2af927601dd62c5661dda4e8567335d2b comprobados; main local/remoto 2d101515df3eee79c36db44aa2cdc672d70cfe73, árbol inicialmente limpio. Constitución v1.0.0 y SC-001 conservados. Prerrequisitos nativos resuelven este FEATURE_DIR y todos los artefactos; requirements.md 16/16, solo lectura, sin hooks. Ignore existentes adecuados para este incremento; paquetes privados, sin publicación npm. Node 26.13.1, npm 11.20.0, Prisma/client 7.10.1 y Playwright 1.65.1 comprobados. Docker Desktop existente iniciado; daemon 29.9.3, PostgreSQL 16.16 local en 5433 y Mailpit local 1025/8025 disponibles. Consulta de diagnóstico exclusivamente a postgres, sin migrar ni sembrar hra_citas_v2. Bases futuras aleatorias hra_test_appointments_<32 hex> verificadas por fixture; PostgreSQL personal 18 en otro servicio excluido. Prisma requiere ejecución fuera del sandbox para sus procesos hijos. Comandos vigentes: npm.cmd run lint/typecheck/build, npm.cmd test, npm.cmd run test:e2e; pruebas selectivas mediante npm.cmd test -- <archivo>. T070/T071/T072 permanecen fuera del alcance autorizado.
 
 El inventario T012/T013 es obligatorio antes de fuentes: booking/lifecycle/resultados, programación referida y conciliación, agendas/catálogos/impactos/sweep, consentimiento, contacto, roles/estado y link. Futuros cambios de correo/unlink deben integrarse con EXCLUSIVE; no se inventan rutas existentes. T040/T041 construyen el mecanismo y permiten activación aislada TEST; T068/T069 comprueban la preparación completa y prueban el cutover solo en TEST después de todas las fuentes. La habilitación operativa requiere autorización posterior del entorno y procedimiento coordinado comprobable sin escritor antiguo; una marca local no prueba ausencia de otros procesos.
 
