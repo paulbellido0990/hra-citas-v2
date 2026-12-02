@@ -15,6 +15,62 @@ describe('SPEC-007 outer eligibility gate (T010/T011)', () => {
     await f?.dispose();
   });
 
+  it('bounds participating source/writer transactions on the server without changing pool defaults', async () => {
+    const { acquireEligibilityBarrier } =
+      await import('../../src/shared/notifications/eligibility-barrier.js');
+    const { NotificationResourceSession } =
+      await import('../../src/modules/notifications/notification-resource-session.js');
+    await f.db.prisma.$transaction(async (tx) => {
+      await acquireEligibilityBarrier(tx, 'SHARED');
+      const [row] = await tx.$queryRaw<
+        { lock: string; statement: string; idle: string }[]
+      >`SELECT current_setting('lock_timeout') AS lock,current_setting('statement_timeout') AS statement,current_setting('idle_in_transaction_session_timeout') AS idle`;
+      expect(row).toEqual({ lock: '20s', statement: '20s', idle: '20s' });
+    });
+    const r = await NotificationResourceSession.open(f.url);
+    try {
+      const limits = await queryOne<{ lock: string; statement: string; idle: string }>(
+        r.client,
+        "SELECT current_setting('lock_timeout') AS lock,current_setting('statement_timeout') AS statement,current_setting('idle_in_transaction_session_timeout') AS idle",
+      );
+      expect(limits).toEqual({ lock: '1s', statement: '2s', idle: '2s' });
+    } finally {
+      await r.close();
+    }
+    const c = await f.connect();
+    expect(
+      (await queryOne<{ value: string }>(c, "SELECT current_setting('statement_timeout') AS value"))
+        .value,
+    ).toBe('0');
+  });
+
+  it('releases the eligibility barrier on the server when a holding client stays idle in transaction', async () => {
+    const { acquirePgEligibilityBarrier } =
+      await import('../../src/shared/notifications/eligibility-barrier.js');
+    const abandoned = await f.connect(),
+      writer = await f.connect(),
+      observer = await f.connect();
+    abandoned.on('error', () => {});
+    await abandoned.query("BEGIN; SET LOCAL idle_in_transaction_session_timeout='200ms'");
+    await writer.query('BEGIN');
+    const apid = await queryOne<{ pid: number }>(abandoned, 'SELECT pg_backend_pid() AS pid');
+    const wpid = await queryOne<{ pid: number }>(writer, 'SELECT pg_backend_pid() AS pid');
+    try {
+      await acquirePgEligibilityBarrier(abandoned, 'SHARED');
+      const blocked = acquirePgEligibilityBarrier(writer, 'EXCLUSIVE');
+      await waitForBlock(observer, wpid.pid, apid.pid);
+      await blocked;
+      const { locks } = await queryOne<{ locks: number }>(
+        writer,
+        "SELECT count(*)::int AS locks FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted",
+      );
+      expect(locks).toBe(1);
+    } finally {
+      await writer.query('ROLLBACK').catch(() => {});
+      await abandoned.end().catch(() => {});
+    }
+  });
+
   it('runs beforeTransactionLocks before operation advisory and authorization, including replay', async () => {
     const account = await f.db.prisma.digitalAccount.create({
       data: { email: 'gate-order@synthetic.hra.local', passwordHash: 'synthetic-fixture' },

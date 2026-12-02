@@ -419,3 +419,39 @@ it('preserves the exact six-digit resource start in both capture and checked att
     await f.dispose();
   }
 }, 30_000);
+
+it('preserves six-digit microsecond precision when deferring before eligible_at (CONT-007-03)', async () => {
+  const f = await setup();
+  try {
+    const c = await f.connect();
+    const reminderId = randomUUID();
+    await c.query(
+      `INSERT INTO administrative_notifications
+        (id,source_snapshot_id,source_event_id,account_id,assignment_id,type,establishment_id,link_id,
+         recipient_email,consent_event_id,consent_revision,eligible_at,expires_at,event_at,starts_at,correlation_id)
+       SELECT $1::uuid,source_snapshot_id,source_event_id,account_id,assignment_id,'REMINDER',establishment_id,link_id,
+         recipient_email,consent_event_id,consent_revision,'2026-12-01T12:00:00.654321Z'::timestamptz,
+         '2026-12-02T10:00:00.654321Z'::timestamptz,event_at,starts_at,correlation_id
+       FROM administrative_notifications WHERE id=$2::uuid`,
+      [reminderId, f.n.id],
+    );
+    const mail = await composeNotification('REMINDER', f.n.recipientEmail, 'http://127.0.0.1:5173');
+    await c.query("UPDATE spec007_test_clock SET at='2026-12-01T12:00:00.654320Z'");
+    const result = await f.attempts.execute(reminderId, (r) =>
+      f.repo.materialize(reminderId, r, mail),
+    );
+    expect(result).toEqual({ kind: 'DEFERRED', reason: 'NONE' });
+    const row = await queryOne<{ next: string; eligible: string }>(
+      c,
+      `SELECT
+      to_char(next_attempt_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS next,
+      to_char(eligible_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS eligible
+      FROM administrative_notifications WHERE id=$1`,
+      [reminderId],
+    );
+    expect(row.next).toBe('2026-12-01T12:00:00.654321Z');
+    expect(row.next).toBe(row.eligible);
+  } finally {
+    await f.dispose();
+  }
+}, 30_000);

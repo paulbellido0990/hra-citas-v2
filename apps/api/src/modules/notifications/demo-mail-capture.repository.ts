@@ -161,8 +161,12 @@ export class DemoMailCaptureRepository {
       ],
     );
     await c.query(
-      `UPDATE administrative_notifications SET state=$2,reason_code=$3,active_attempt_id=NULL,next_attempt_at=$4,version=version+1,updated_at=clock_timestamp() WHERE id=$1`,
-      [n.id, state, reason, state === 'PENDING' ? n.eligible_at : null],
+      `UPDATE administrative_notifications
+       SET state=$2::"NotificationState",reason_code=$3,active_attempt_id=NULL,
+           next_attempt_at=CASE WHEN $2::"NotificationState"='PENDING' THEN eligible_at ELSE NULL END,
+           version=version+1,updated_at=clock_timestamp()
+       WHERE id=$1`,
+      [n.id, state, reason],
     );
     await this.evidence.recordPg(c, {
       notificationId: n.id,

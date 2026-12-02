@@ -31,10 +31,16 @@ async function acquire(
   return result;
 }
 
+const SOURCE_SERVER_LIMITS_SQL = `SELECT
+  CASE WHEN current_setting('lock_timeout')='0' THEN set_config('lock_timeout','20s',true) END,
+  CASE WHEN current_setting('statement_timeout')='0' THEN set_config('statement_timeout','20s',true) END,
+  CASE WHEN current_setting('idle_in_transaction_session_timeout')='0' THEN set_config('idle_in_transaction_session_timeout','20s',true) END`;
+
 export async function acquireEligibilityBarrier(
   tx: Prisma.TransactionClient,
   mode: EligibilityMode,
 ) {
+  await tx.$executeRawUnsafe(SOURCE_SERVER_LIMITS_SQL);
   const [row] = await tx.$queryRaw<{ xid: string }[]>`SELECT pg_current_xact_id()::text AS xid`;
   if (!row) throw new Error('Missing eligibility transaction identity.');
   return acquire(tx, row.xid, mode, () =>
@@ -46,6 +52,7 @@ export async function acquireEligibilityBarrier(
 
 /** Caller owns a dedicated, already-open transaction; never accepts an HTTP connection/clock. */
 export async function acquirePgEligibilityBarrier(tx: Client | PoolClient, mode: EligibilityMode) {
+  await tx.query(SOURCE_SERVER_LIMITS_SQL);
   const { rows } = await tx.query<{ xid: string }>('SELECT pg_current_xact_id()::text AS xid');
   if (!rows[0]) throw new Error('Missing eligibility transaction identity.');
   return acquire(tx, rows[0].xid, mode, () =>
