@@ -134,7 +134,7 @@ export async function confirmAppointment(
       endsAt: slot.endsAt,
     },
   });
-  await tx.appointmentEvent.create({
+  const sourceEvent = await tx.appointmentEvent.create({
     data: {
       id: randomUUID(),
       appointmentId,
@@ -145,6 +145,8 @@ export async function confirmAppointment(
       recordedAt: now,
     },
   });
+  if (request.modality !== 'REFERRED')
+    await context.sourceCapture?.capture(context, sourceEvent.id);
   return {
     appointmentId,
     assignmentId: assignment.id,

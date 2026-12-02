@@ -4,6 +4,7 @@ import {
 } from '../../shared/notifications/eligibility-barrier.js';
 import { Prisma, type AuditAction, type PrismaClient } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
+import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
 import {
   assertNoSecretsInIdempotentResponse,
   computeIdempotencyRequestHash,
@@ -27,6 +28,7 @@ type Mutation = {
 export type AppointmentTransactionContext = {
   tx: Tx;
   barrier: EligibilityBarrier;
+  sourceCapture?: NotificationSourceCapturePort;
   now: Date;
   establishmentId: string;
 };
@@ -43,6 +45,7 @@ export async function runAppointmentTransaction<T>(options: {
   intent: Parameters<typeof computeIdempotencyRequestHash>[0]['body'];
   auditTargetId?: string;
   clock?: () => Date;
+  sourceCapture?: NotificationSourceCapturePort;
   advisoryLockKey?: bigint;
   resolveTargetAccount?: (tx: Tx) => Promise<string>;
   authorizeObject: (context: AppointmentTransactionContext) => Promise<T>;
@@ -73,7 +76,7 @@ export async function runAppointmentTransaction<T>(options: {
           options.clock?.() ??
           (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
         await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa, targetId });
-        const context = { tx, now, establishmentId, barrier };
+        const context = { tx, now, establishmentId, barrier, sourceCapture: options.sourceCapture };
         const authorized = await options.authorizeObject(context);
         const prior = await tx.appointmentReceipt.findUnique({
           where: { actorAccountId_operation_keyDigest: selector },

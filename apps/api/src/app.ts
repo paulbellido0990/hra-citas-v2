@@ -3,6 +3,7 @@ import cors from 'cors';
 import express, { Router, type Express } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
+import { NotificationSourceRepository } from './modules/notifications/notification-source.repository.js';
 import type { AppEnv } from './config/env.js';
 import {
   createActiveSessionContextMiddleware,
@@ -237,7 +238,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   );
   apiRouter.use(csrf.csrfProtectionMiddleware);
   apiRouter.use(schedulingRouter(authzDeps, options.clock));
-  apiRouter.use(appointmentsRouter(authzDeps, options.clock));
+  apiRouter.use(appointmentsRouter(authzDeps, options.clock, new NotificationSourceRepository()));
   apiRouter.use(referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock));
 
   apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));

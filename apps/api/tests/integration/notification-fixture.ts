@@ -2,6 +2,7 @@ import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createPatientPortalHttpFixture } from './patient-portal-fixture.js';
+import { acquireEligibilityBarrier } from '../../src/shared/notifications/eligibility-barrier.js';
 
 export { queryOne, waitForBlock, waitForBlockedTransactions } from './appointments-fixture.js';
 
@@ -27,6 +28,24 @@ export function signal() {
     resolve = done;
   });
   return { reached, release: () => resolve() };
+}
+
+/** Partial feature activation is exclusively an isolated TEST fixture, never operational readiness. */
+export async function activateNotificationFixture(
+  f: { url: string; db: Awaited<ReturnType<typeof createPatientPortalHttpFixture>>['db'] },
+  watermark = new Date('2026-12-01T00:00:00Z'),
+) {
+  const url = assertNotificationTestUrl(f.url);
+  if (process.env.NODE_ENV !== 'test') throw new Error('Only TEST may activate a fixture.');
+  await f.db.prisma.$transaction(async (tx) => {
+    const [row] = await tx.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+    if (row?.name !== url.pathname.slice(1)) throw new Error('Unexpected fixture destination.');
+    await acquireEligibilityBarrier(tx, 'EXCLUSIVE');
+    await tx.notificationMechanismState.update({
+      where: { id: 1 },
+      data: { enabled: true, activatedFrom: watermark },
+    });
+  });
 }
 
 export async function createNotificationFixture() {
