@@ -11,6 +11,122 @@ import {
 } from './appointments-fixture.js';
 import { readAppointmentOracle } from './report-appointments-oracle.js';
 
+it('uses the last assignment for the census and preserves each reschedule destination', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const { patient, admission, draft, path } = await publishedAppointmentFixture(f);
+    const room = await f.db.prisma.consultationRoom.findFirstOrThrow({
+      where: { isActive: true, specialtyId: { not: draft.specialtyId } },
+    });
+    const operator = '/admin/scheduling';
+    const physician = (
+      await admission
+        .send('post', operator + '/physicians', {
+          code: 'MED-SYN-REPORT',
+          displayName: 'Personal de prueba',
+          specialtyIds: [room.specialtyId],
+        })
+        .expect(201)
+    ).body;
+    await admission
+      .send('put', operator + '/physicians/' + physician.id + '/availability', {
+        expectedVersion: physician.version,
+        reasonCode: 'SCHEDULE_CORRECTION',
+        windows: [{ date: '2026-12-02', startLocal: '08:00', endLocal: '12:00' }],
+      })
+      .expect(200);
+    const alternate = (
+      await admission
+        .send('post', operator + '/schedules', {
+          date: '2026-12-02',
+          shiftCode: 'AM',
+          physicianId: physician.id,
+          specialtyId: room.specialtyId,
+          roomId: room.id,
+          startLocal: '08:00',
+          endLocal: '09:00',
+          capacity: 1,
+        })
+        .expect(201)
+    ).body;
+    await admission
+      .send('post', operator + '/schedules/' + alternate.id + '/publish', {
+        expectedVersion: alternate.version,
+        reasonCode: 'SCHEDULE_CORRECTION',
+      })
+      .expect(200);
+    const slots = (await patient.get(path).expect(200)).body.items;
+    const target = (
+      await patient
+        .get('/scheduling/availability?date=2026-12-02&physicianId=' + physician.id)
+        .expect(200)
+    ).body.items[0];
+    const booking = (
+      await patient
+        .send(
+          'post',
+          '/appointments',
+          {
+            targetSlotId: slots[0].id,
+            confirmed: true,
+            modality: 'SIS',
+          },
+          randomUUID(),
+        )
+        .expect(201)
+    ).body;
+    for (const [position, slotId] of [target.id, slots[1].id].entries()) {
+      await patient
+        .send(
+          'post',
+          '/appointments/' + booking.appointmentId + '/reschedule',
+          {
+            targetSlotId: slotId,
+            expectedVersion: position + 1,
+            confirmed: true,
+            reasonCode: 'PATIENT_REQUEST',
+          },
+          randomUUID(),
+        )
+        .expect(200);
+    }
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    await f.db.prisma.reportScope.create({
+      data: {
+        accountId: admission.account.id,
+        establishmentId: hra.id,
+        action: 'appointments_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
+    await f.db.pool.query(
+      `UPDATE sessions SET idle_expires_at=clock_timestamp()+interval '30 minutes',
+        absolute_expires_at=clock_timestamp()+interval '1 hour' WHERE account_id=$1`,
+      [admission.account.id],
+    );
+    const from = '2026-12-01';
+    const report = async (specialtyId: string) => {
+      const { code } = await f.db.prisma.specialty.findUniqueOrThrow({
+        where: { id: specialtyId },
+      });
+      return (
+        await admission
+          .get('/admin/reports/appointments?from=' + from + '&to=2026-12-02&specialty=' + code)
+          .expect(200)
+      ).body.report;
+    };
+    const original = await report(draft.specialtyId);
+    const destination = await report(room.specialtyId);
+    expect(original.appointments.values.visibleTotal).toBe(1);
+    expect(destination.appointments.values.visibleTotal).toBe(0);
+    expect(original.rescheduling.values.events).toBe(1);
+    expect(destination.rescheduling.values.events).toBe(1);
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
 it('includes attended and absent visits in the independently reconciled state census', async () => {
   const f = await createAppointmentsTestDatabase();
   try {
