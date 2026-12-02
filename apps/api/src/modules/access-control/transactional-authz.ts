@@ -1,4 +1,4 @@
-import type { AuditAction, Prisma } from '../../generated/prisma/client.js';
+import type { AuditAction, Prisma, RoleCode } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import type { ValidatedSessionContext } from '../auth/session.service.js';
@@ -16,6 +16,24 @@ export async function authorizeInTransaction(
   clock: () => Date,
   options: { targetId?: string; requireMfa?: boolean } = {},
 ): Promise<void> {
+  await lockAndCheckActor(tx, actor, permission, clock, options);
+}
+
+export function authorizeReportSessionInTransaction(
+  tx: Prisma.TransactionClient,
+  actor: AccessActor,
+  clock: () => Date,
+) {
+  return lockAndCheckActor(tx, actor, null, clock, { requireMfa: true });
+}
+
+async function lockAndCheckActor(
+  tx: Prisma.TransactionClient,
+  actor: AccessActor,
+  permission: PermissionPair | null,
+  clock: () => Date,
+  options: { targetId?: string; requireMfa?: boolean },
+) {
   const { accountId, sessionId } = actor.session;
   const targetId = options.targetId ?? accountId;
   // Match COM-014: account parents in UUID order, then sessions and RBAC rows.
@@ -23,16 +41,18 @@ export async function authorizeInTransaction(
     WHERE id IN (${accountId}::uuid, ${targetId}::uuid) ORDER BY id FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM sessions
     WHERE id = ${sessionId}::uuid AND account_id = ${accountId}::uuid FOR SHARE`;
-  const roles = await tx.$queryRaw<{ is_privileged: boolean }[]>`
-    SELECT r.is_privileged FROM account_roles ar JOIN roles r ON r.id = ar.role_id
+  const roles = await tx.$queryRaw<{ is_privileged: boolean; code: RoleCode }[]>`
+    SELECT r.is_privileged, r.code FROM account_roles ar JOIN roles r ON r.id = ar.role_id
     WHERE ar.account_id = ${accountId}::uuid ORDER BY r.id FOR SHARE OF ar, r
   `;
-  const grants = await tx.$queryRaw<PermissionPair[]>`
+  const grants = permission
+    ? await tx.$queryRaw<PermissionPair[]>`
     SELECT p.resource, p.action FROM account_roles ar JOIN role_permissions rp ON rp.role_id = ar.role_id
     JOIN permissions p ON p.id = rp.permission_id
     WHERE ar.account_id = ${accountId}::uuid AND p.resource = ${permission.resource} AND p.action = ${permission.action}
     ORDER BY rp.role_id, p.id FOR SHARE OF rp, p
-  `;
+  `
+    : [];
   const session = await tx.session.findUnique({
     where: { id: sessionId },
     select: {
@@ -56,7 +76,8 @@ export async function authorizeInTransaction(
   ) {
     throw new HttpError(401, 'UNAUTHENTICATED', 'La sesión ya no está vigente.');
   }
-  if (!hasHraPermission(grants, permission.resource, permission.action)) throw forbiddenAccess();
+  if (permission && !hasHraPermission(grants, permission.resource, permission.action))
+    throw forbiddenAccess();
   if (
     session.authLevel === 'MFA_PENDING' ||
     ((options.requireMfa || roles.some((role) => role.is_privileged)) &&
@@ -64,6 +85,7 @@ export async function authorizeInTransaction(
   ) {
     throw new HttpError(401, 'MFA_REQUIRED', 'Se requiere una sesión con MFA vigente.');
   }
+  return roles.map(({ code }) => code);
 }
 
 export async function rethrowWithAccessAudit(

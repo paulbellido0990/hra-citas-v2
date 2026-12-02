@@ -57,9 +57,9 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Capacidades propias
 
-- [ ] T009 RED — Probar `reportsCapabilities` en `apps/api/tests/contract/report-capabilities.contract.test.ts` sobre API real. Cubrir sesión/MFA, proyección cerrada, no-store y correlación. La lista vacía de una sesión válida confirma SUCCESS con actor y variante. Forzar fallo de escritura de evidencia y comprobar que se omite la proyección. Afirmar denegaciones mínimas. Depende de T008.
+- [X] T009 RED — Probar `reportsCapabilities` en `apps/api/tests/contract/report-capabilities.contract.test.ts` sobre API real. Cubrir sesión/MFA, proyección cerrada, no-store y correlación. La lista vacía de una sesión válida confirma SUCCESS con actor y variante. Forzar fallo de escritura de evidencia y comprobar que se omite la proyección. Afirmar denegaciones mínimas. Depende de T008.
 
-- [ ] T010 GREEN — Exponer capacidades propias con MFA y scopes efectivos en `apps/api/src/modules/reports/report-capabilities.routes.ts` y montar en `apps/api/src/app.ts`. Aplicar [data-model.md](data-model.md) `ReportCapability.actions` y R4, sin inferencia por rol. Trazabilidad: FR-001/017; AC-004/007/019; SC-005; R4. Confirmar reporte de acceso incluso para una lista vacía según la tabla de evidencia del modelo. Sin evidencia no se entrega la proyección. Depende de T009.
+- [X] T010 GREEN — Exponer capacidades propias con MFA y scopes efectivos en `apps/api/src/modules/reports/report-capabilities.routes.ts` y montar en `apps/api/src/app.ts`. Aplicar [data-model.md](data-model.md) `ReportCapability.actions` y R4, sin inferencia por rol. Trazabilidad: FR-001/017; AC-004/007/019; SC-005; R4. Confirmar reporte de acceso incluso para una lista vacía según la tabla de evidencia del modelo. Sin evidencia no se entrega la proyección. Depende de T009.
 
 ### Fixture E2E, conexión real y limpieza
 

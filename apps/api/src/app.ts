@@ -31,6 +31,7 @@ import {
 } from './modules/access-control/authz.middleware.js';
 import { createAdminAccountsRouter } from './modules/access-control/admin-accounts.routes.js';
 import { AccountAdminService } from './modules/access-control/account-admin.service.js';
+import { createReportCapabilitiesRouter } from './modules/reports/report-capabilities.routes.js';
 import { createHospitalRecordAdminRouter } from './modules/hospital-records/hospital-record-admin.routes.js';
 import { HospitalRecordAdminService } from './modules/hospital-records/hospital-record-admin.service.js';
 import { createHospitalRecordsRouter } from './modules/hospital-records/hospital-records.routes.js';
@@ -371,6 +372,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     createPatientPortalRouter(notificationConsentService, patientPortalSummaryService, authzDeps),
   );
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
+  apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
   const consultationRoomService = new ConsultationRoomService(db.prisma, auditRepository, clock);
