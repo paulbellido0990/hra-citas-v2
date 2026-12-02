@@ -82,6 +82,7 @@ import { createHttpLogger, createLogger } from './shared/observability/logger.js
 import { createMetrics } from './shared/observability/metrics.js';
 import { createOperationRegistry } from './shared/observability/operation-registry.js';
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
+import { createReportsRouter } from './modules/reports/reports.routes.js';
 import {
   createPostgresAbuseProtectionStore,
   type AbuseProtectionStore,
@@ -397,6 +398,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
   apiRouter.use(createDiagnosticsRouter(authzDeps, clock, () => metrics.snapshot()));
+  apiRouter.use(createReportsRouter(authzDeps, db.pool));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
   const consultationRoomService = new ConsultationRoomService(db.prisma, auditRepository, clock);

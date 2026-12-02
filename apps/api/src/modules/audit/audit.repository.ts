@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import type { Client, PoolClient } from 'pg';
 import {
   AccountStatus,
   AuditOutcome,
@@ -168,7 +167,7 @@ export class AuditRepository {
 
   /** Dedicated pg transactions used by notification P/R; caller owns commit/rollback. */
   async recordPgSuccessInTransaction(
-    tx: Client | PoolClient,
+    tx: { query: (text: string, params: unknown[]) => Promise<unknown> },
     input: AuditSuccessInput,
   ): Promise<void> {
     const correlationId = resolveRequiredCorrelationId(input.correlationId);

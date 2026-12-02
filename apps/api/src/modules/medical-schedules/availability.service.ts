@@ -88,9 +88,13 @@ export async function suppressIneligibleSlots(
   `;
 }
 
-export const bookableOffer = Prisma.sql`
+export const eligibleOffer = Prisma.sql`
   c.valid
   AND NOT EXISTS (SELECT 1 FROM slot_suppressions WHERE slot_id = c.id)
+`;
+
+export const bookableOffer = Prisma.sql`
+  ${eligibleOffer}
   AND NOT EXISTS (SELECT 1 FROM appointment_occupancies WHERE slot_id = c.id)
 `;
 

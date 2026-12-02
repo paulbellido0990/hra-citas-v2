@@ -1,6 +1,7 @@
-import type { AuditAction, Prisma, RoleCode } from '../../generated/prisma/client.js';
+import { Prisma, type AuditAction, type RoleCode } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
+import type { ReportSql } from '../reports/report-transaction.js';
 import type { ValidatedSessionContext } from '../auth/session.service.js';
 import { forbiddenAccess, hasHraPermission, type PermissionPair } from './rbac-policy.js';
 
@@ -27,6 +28,64 @@ export function authorizeReportSessionInTransaction(
   return lockAndCheckActor(tx, actor, null, clock, { requireMfa: true });
 }
 
+type ReadRows = <T extends object>(statement: Prisma.Sql) => Promise<T[]>;
+
+async function lockActor(
+  read: ReadRows,
+  actor: AccessActor,
+  targetId: string,
+  permission: PermissionPair | null,
+) {
+  const { accountId, sessionId } = actor.session;
+  // Match COM-014: account parents in UUID order, then sessions and RBAC rows.
+  await read(Prisma.sql`SELECT id FROM digital_accounts
+    WHERE id IN (${accountId}::uuid, ${targetId}::uuid) ORDER BY id FOR UPDATE`);
+  await read(Prisma.sql`SELECT id FROM sessions
+    WHERE id = ${sessionId}::uuid AND account_id = ${accountId}::uuid FOR SHARE`);
+  const roles = await read<{ is_privileged: boolean; code: RoleCode }>(Prisma.sql`
+    SELECT r.is_privileged, r.code FROM account_roles ar JOIN roles r ON r.id = ar.role_id
+    WHERE ar.account_id = ${accountId}::uuid ORDER BY r.id FOR SHARE OF ar, r
+  `);
+  const grants = permission
+    ? await read<PermissionPair>(Prisma.sql`
+    SELECT p.resource, p.action FROM account_roles ar JOIN role_permissions rp ON rp.role_id = ar.role_id
+    JOIN permissions p ON p.id = rp.permission_id
+    WHERE ar.account_id = ${accountId}::uuid AND p.resource = ${permission.resource} AND p.action = ${permission.action}
+    ORDER BY rp.role_id, p.id FOR SHARE OF rp, p
+  `)
+    : [];
+  return { roles, grants };
+}
+
+export function reportSqlReader(sql: ReportSql): ReadRows {
+  return async <T extends object>(statement: Prisma.Sql) =>
+    (await sql.query<T>(statement.text, statement.values)).rows;
+}
+
+async function requireLiveReportSession(read: ReadRows, actor: AccessActor) {
+  const { sessionId, accountId } = actor.session;
+  const [session] = await read<{ live: boolean; mfa: boolean }>(Prisma.sql`
+    SELECT s.status='ACTIVE' AND a.status='ACTIVE' AND a.contact_verified_at IS NOT NULL
+       AND s.idle_expires_at>clock_timestamp() AND s.absolute_expires_at>clock_timestamp() AS live,
+       s.auth_level='MFA_VERIFIED' AND a.mfa_status='ENABLED' AS mfa
+    FROM sessions s JOIN digital_accounts a ON a.id=s.account_id
+    WHERE s.id=${sessionId}::uuid AND a.id=${accountId}::uuid`);
+  if (!session?.live) throw new HttpError(401, 'UNAUTHENTICATED', 'La sesión ya no está vigente.');
+  if (!session.mfa)
+    throw new HttpError(401, 'MFA_REQUIRED', 'Se requiere una sesión con MFA vigente.');
+}
+
+export function revalidateReportSession(sql: ReportSql, actor: AccessActor) {
+  return requireLiveReportSession(reportSqlReader(sql), actor);
+}
+
+export async function authorizePgReportSession(sql: ReportSql, actor: AccessActor) {
+  const read = reportSqlReader(sql);
+  const { roles } = await lockActor(read, actor, actor.session.accountId, null);
+  await requireLiveReportSession(read, actor);
+  return roles.map(({ code }) => code);
+}
+
 async function lockAndCheckActor(
   tx: Prisma.TransactionClient,
   actor: AccessActor,
@@ -35,24 +94,12 @@ async function lockAndCheckActor(
   options: { targetId?: string; requireMfa?: boolean },
 ) {
   const { accountId, sessionId } = actor.session;
-  const targetId = options.targetId ?? accountId;
-  // Match COM-014: account parents in UUID order, then sessions and RBAC rows.
-  await tx.$queryRaw`SELECT id FROM digital_accounts
-    WHERE id IN (${accountId}::uuid, ${targetId}::uuid) ORDER BY id FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM sessions
-    WHERE id = ${sessionId}::uuid AND account_id = ${accountId}::uuid FOR SHARE`;
-  const roles = await tx.$queryRaw<{ is_privileged: boolean; code: RoleCode }[]>`
-    SELECT r.is_privileged, r.code FROM account_roles ar JOIN roles r ON r.id = ar.role_id
-    WHERE ar.account_id = ${accountId}::uuid ORDER BY r.id FOR SHARE OF ar, r
-  `;
-  const grants = permission
-    ? await tx.$queryRaw<PermissionPair[]>`
-    SELECT p.resource, p.action FROM account_roles ar JOIN role_permissions rp ON rp.role_id = ar.role_id
-    JOIN permissions p ON p.id = rp.permission_id
-    WHERE ar.account_id = ${accountId}::uuid AND p.resource = ${permission.resource} AND p.action = ${permission.action}
-    ORDER BY rp.role_id, p.id FOR SHARE OF rp, p
-  `
-    : [];
+  const { roles, grants } = await lockActor(
+    (statement) => tx.$queryRaw(statement),
+    actor,
+    options.targetId ?? accountId,
+    permission,
+  );
   const session = await tx.session.findUnique({
     where: { id: sessionId },
     select: {

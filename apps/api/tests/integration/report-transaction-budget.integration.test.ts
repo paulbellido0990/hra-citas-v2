@@ -1,0 +1,145 @@
+import type { Pool, PoolClient } from 'pg';
+import { expect, it, vi } from 'vitest';
+import { createReportTransaction } from '../../src/modules/reports/report-transaction.js';
+import { createReportHttpFixture } from './report-http-fixture.js';
+
+it('holds the admission slot until a late checkout is disposed without running SQL', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const lease = await f.db.pool.connect();
+    const release = vi.spyOn(lease, 'release');
+    const query = vi.spyOn(lease, 'query');
+    let resolveCheckout!: (value: PoolClient) => void;
+    const late = new Promise<PoolClient>((resolve) => {
+      resolveCheckout = resolve;
+    });
+    const connect = vi.fn(async () => late);
+    const tx = createReportTransaction({ connect } as unknown as Pool);
+    try {
+      await expect(
+        tx.run('late', new AbortController().signal, () => Promise.resolve('invalid')),
+      ).rejects.toMatchObject({ statusCode: 503 });
+      await expect(
+        tx.run('late', new AbortController().signal, () => Promise.resolve('invalid')),
+      ).rejects.toMatchObject({ statusCode: 429 });
+      resolveCheckout(lease);
+      await vi.waitFor(() => expect(release).toHaveBeenCalledExactlyOnceWith(true));
+      expect(query).not.toHaveBeenCalled();
+    } finally {
+      resolveCheckout(lease);
+    }
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
+it('uses one physical connection for an attempt and rolls back before retrying serialization failures', async () => {
+  const fixture = await createReportHttpFixture();
+  try {
+    const transaction = createReportTransaction(fixture.db.pool);
+    const attempts: number[] = [];
+    const value = await transaction.run(
+      'test-session',
+      new AbortController().signal,
+      async (sql) => {
+        const first = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        const second = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        const pid = first.rows[0]!.pid;
+        expect(second.rows[0]!.pid).toBe(pid);
+        attempts.push(pid);
+        if (attempts.length === 1) {
+          await sql.query(
+            `DO $$ BEGIN RAISE EXCEPTION 'synthetic retry' USING ERRCODE='40001'; END $$`,
+          );
+        }
+        return pid;
+      },
+    );
+    expect(attempts).toHaveLength(2);
+    expect(value).toBe(attempts[1]);
+    expect(fixture.db.pool.totalCount - fixture.db.pool.idleCount).toBe(0);
+  } finally {
+    await fixture.dispose();
+  }
+}, 60_000);
+
+it('enforces per-session admission and cancels active work without leaking the lease', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const controller = new AbortController();
+    const transaction = createReportTransaction(f.db.pool);
+    let started!: (pid: number) => void;
+    const observed = new Promise<number>((resolve) => {
+      started = resolve;
+    });
+    const running = transaction.run('same-session', controller.signal, async (sql) => {
+      const result = await sql.query<{ pid: number }>('SELECT pg_backend_pid() pid');
+      started(result.rows[0]!.pid);
+      await sql.query('SELECT pg_sleep(10)');
+    });
+    const completion = expect(running).rejects.toMatchObject({ statusCode: 503 });
+    const pid = await observed;
+    await expect(
+      transaction.run('same-session', new AbortController().signal, () => Promise.resolve(true)),
+    ).rejects.toMatchObject({ statusCode: 429 });
+    controller.abort();
+    await completion;
+    await vi.waitFor(
+      async () => {
+        expect(
+          (await f.db.pool.query('SELECT pid FROM pg_stat_activity WHERE pid=$1', [pid])).rowCount,
+        ).toBe(0);
+      },
+      { timeout: 3000 },
+    );
+    await expect(
+      transaction.run(
+        'same-session',
+        new AbortController().signal,
+        async (sql) => (await sql.query('SELECT 1')).rowCount,
+      ),
+    ).resolves.toBe(1);
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
+it('never retries an uncertain COMMIT and discards the only lease', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const client = await f.db.pool.connect();
+    const order: string[] = [];
+    const release = vi.spyOn(client, 'release');
+    const wrapper = {
+      on: client.on.bind(client),
+      once: client.once.bind(client),
+      removeListener: client.removeListener.bind(client),
+      release,
+      query(sql: string, params?: unknown[]) {
+        order.push(sql);
+        if (sql === 'COMMIT') {
+          return client.query(sql).then(() => {
+            throw Object.assign(new Error('synthetic transport loss'), { code: 'ECONNRESET' });
+          });
+        }
+        return client.query(sql, params);
+      },
+    };
+    const connect = vi.fn(async () => wrapper as unknown as PoolClient);
+    try {
+      const transaction = createReportTransaction({ connect } as unknown as Pool);
+      await expect(
+        transaction.run('test-session', new AbortController().signal, (sql) =>
+          sql.query('SELECT 1'),
+        ),
+      ).rejects.toMatchObject({ statusCode: 503 });
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(order.filter((sql) => sql === 'COMMIT' || sql === 'ROLLBACK')).toEqual(['COMMIT']);
+      expect(release).toHaveBeenCalledExactlyOnceWith(true);
+    } finally {
+      if (!release.mock.calls.length) client.release(true);
+    }
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
