@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 
 import { useAuth } from './AuthContext';
+import { readReportCapabilities } from '../features/reports/report-capabilities';
 
 interface NavigationItem {
   to: string;
@@ -29,6 +30,22 @@ export function Layout() {
     state.status === 'authenticated' &&
     state.identity.authLevel === 'MFA_VERIFIED' &&
     state.identity.account.roles.includes('ADMISION_HRA');
+  const reportAccount =
+    (canManageCatalogs || canSchedule) && state.status === 'authenticated'
+      ? state.identity.account.id
+      : undefined;
+  const [diagnosticsAccount, setDiagnosticsAccount] = useState<string>();
+  useEffect(() => {
+    if (!reportAccount) return;
+    const abort = new AbortController();
+    function store(allowed: boolean) {
+      if (!abort.signal.aborted) setDiagnosticsAccount(allowed ? reportAccount : undefined);
+    }
+    void readReportCapabilities(abort.signal)
+      .then((actions) => store(actions.includes('diagnostics_read')))
+      .catch(() => store(false));
+    return () => abort.abort();
+  }, [reportAccount, location.key]);
   const canBook =
     state.status === 'authenticated' && state.identity.account.roles.includes('PACIENTE');
   const canViewAvailability =
@@ -51,6 +68,9 @@ export function Layout() {
     ...(canSchedule ? [{ to: '/admin/programacion', label: 'Programación médica' }] : []),
     ...(canManageCatalogs
       ? [{ to: '/admin/programacion/politica', label: 'Política de programación' }]
+      : []),
+    ...(reportAccount && diagnosticsAccount === reportAccount
+      ? [{ to: '/admin/diagnostico', label: 'Diagnóstico técnico' }]
       : []),
     { to: '/login', label: sessionLabel, end: true },
   ];

@@ -11,9 +11,10 @@ export const reportActionLabels = {
 export type ReportAction = keyof typeof reportActionLabels;
 export type ReportScopeView = { action: ReportAction; enabled: boolean; revision: string };
 
-export async function readReportCapabilities() {
+export async function readReportCapabilities(signal?: AbortSignal) {
   const response = await httpClient.request<{ actions: ReportAction[] }>(
     '/admin/reports/capabilities',
+    { signal },
   );
   return response.data.actions;
 }

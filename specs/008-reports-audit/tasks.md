@@ -109,11 +109,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T025
 
-- [ ] T025 [US1] RED — Cubrir diagnóstico actual y rechazo sin permiso en `apps/web/tests/e2e/spec008-diagnostics.spec.ts` con sesiones TEST reales. Depende de T022.
+- [X] T025 [US1] RED — Cubrir diagnóstico actual y rechazo sin permiso en `apps/web/tests/e2e/spec008-diagnostics.spec.ts` con sesiones TEST reales. Depende de T022.
 
 ### Implementación · T026
 
-- [ ] T026 [US1] GREEN — Integrar navegación protegida y lectura de latencia, censura y ventana en `apps/web/src/features/reports/DiagnosticsPage.tsx` y `apps/web/src/app/App.tsx`. Usar `MetricsWindow.cut` y `MetricSeries.latencyCensored` de [data-model.md](data-model.md). Depende de T025.
+- [X] T026 [US1] GREEN — Integrar navegación protegida y lectura de latencia, censura y ventana en `apps/web/src/features/reports/DiagnosticsPage.tsx` y `apps/web/src/app/App.tsx`. Usar `MetricsWindow.cut` y `MetricSeries.latencyCensored` de [data-model.md](data-model.md). Depende de T025.
 
 ### Comprobación · T027
 
