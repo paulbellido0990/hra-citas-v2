@@ -191,7 +191,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas de redención y CSV
 
-- [ ] T044 [US3] RED — En `apps/api/tests/contract/report-export.contract.test.ts` y `apps/api/tests/integration/report-export.integration.test.ts`, usar un sello emitido por la API real. Cubrir proyección y corte, alteración, versión/propósito, actor, familia, sesión, generaciones, expiración, rotación, revocación, tamaño, reuso, auditoría, fallo de generación, commit incierto y digests. Depende de T043.
+- [X] T044 [US3] RED — En `apps/api/tests/contract/report-export.contract.test.ts` y `apps/api/tests/integration/report-export.integration.test.ts`, usar un sello emitido por la API real. Cubrir proyección y corte, alteración, versión/propósito, actor, familia, sesión, generaciones, expiración, rotación, revocación, tamaño, reuso, auditoría, fallo de generación, commit incierto y digests. Depende de T043.
 
 ### Implementación de descarga
 

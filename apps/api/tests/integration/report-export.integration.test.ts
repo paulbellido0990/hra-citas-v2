@@ -1,7 +1,9 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import request from 'supertest';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
+import * as csvBuilder from '../../src/modules/reports/report-csv.js';
 import {
   createAppointmentsTestDatabase,
   publishedAppointmentFixture,
@@ -84,6 +86,82 @@ it('downloads the reviewed occupied visit after the underlying booking has been 
       expect(confirmed).toContain(reviewed.report.cut);
       expect(confirmed).toMatch(/,"1","conteo"$/);
       expect(cancelled).toMatch(/,"0","conteo"$/);
+      const failedId = randomUUID();
+      const fault = vi.spyOn(csvBuilder, 'buildReportCsv').mockImplementationOnce(() => {
+        throw new Error('Synthetic CSV encoding failure');
+      });
+      try {
+        const failed = await web
+          .post(root + '/export')
+          .set('Cookie', cookie)
+          .set('Origin', schedulingOrigin)
+          .set('X-CSRF-Token', csrf)
+          .set('X-Correlation-Id', failedId)
+          .send({ seal: reviewed.exportSeal })
+          .expect(500);
+        expect(failed.headers['content-digest']).toBeUndefined();
+        expect(
+          await f.db.prisma.securityAuditLog.count({
+            where: {
+              correlationId: failedId,
+              action: 'REPORT_EXPORTED',
+              outcome: 'SUCCESS',
+            },
+          }),
+        ).toBe(0);
+      } finally {
+        fault.mockRestore();
+      }
+      const uncertainId = randomUUID();
+      const patched = new Map<PoolClient, PoolClient['query']>();
+      let sentCommits = 0;
+      function intercept(client: PoolClient) {
+        if (patched.has(client)) return;
+        const query = client.query;
+        patched.set(client, query);
+        let exporting = false;
+        client.query = ((...args: unknown[]) => {
+          if (
+            Array.isArray(args[1]) &&
+            args[1].includes(uncertainId) &&
+            args[1].includes('REPORT_EXPORTED')
+          )
+            exporting = true;
+          const result = Reflect.apply(query, client, args) as unknown;
+          if (!exporting || args[0] !== 'COMMIT') return result;
+          sentCommits++;
+          return Promise.resolve(result).then(() => {
+            throw Object.assign(new Error('Synthetic lost COMMIT acknowledgement'), {
+              code: 'ECONNRESET',
+            });
+          });
+        }) as PoolClient['query'];
+      }
+      f.db.pool.on('acquire', intercept);
+      try {
+        const uncertain = await web
+          .post(root + '/export')
+          .set('Cookie', cookie)
+          .set('Origin', schedulingOrigin)
+          .set('X-CSRF-Token', csrf)
+          .set('X-Correlation-Id', uncertainId)
+          .send({ seal: reviewed.exportSeal })
+          .expect(503);
+        expect(uncertain.headers['content-digest']).toBeUndefined();
+        expect(sentCommits).toBe(1);
+      } finally {
+        f.db.pool.removeListener('acquire', intercept);
+        for (const [client, query] of patched) client.query = query;
+      }
+      expect(
+        await f.db.prisma.securityAuditLog.count({
+          where: {
+            correlationId: uncertainId,
+            action: 'REPORT_EXPORTED',
+            outcome: 'SUCCESS',
+          },
+        }),
+      ).toBe(1);
     } finally {
       await real.drainBackgroundWork();
       await app.drainBackgroundWork();
