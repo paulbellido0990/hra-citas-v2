@@ -26,7 +26,7 @@ it('honors the report scope HTTP contract, including privacy and idempotent conf
     const path = '/admin/accounts/' + admission.account.id + '/report-scopes';
     const correlation = randomUUID();
     const web = request(app.app);
-    const { cookies, csrf } = admin.syntheticHttpCredentials();
+    const { cookies } = admin.syntheticHttpCredentials();
     await web.get('/api/v1' + path).expect(401);
     await pending.get(path).expect(401);
     await admission.get(path).expect(403);
