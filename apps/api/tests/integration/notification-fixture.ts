@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createPatientPortalHttpFixture } from './patient-portal-fixture.js';
 import { acquireEligibilityBarrier } from '../../src/shared/notifications/eligibility-barrier.js';
+import {
+  createAppointmentsTestDatabase,
+  publishedAppointmentFixture,
+} from './appointments-fixture.js';
 
 export { queryOne, waitForBlock, waitForBlockedTransactions } from './appointments-fixture.js';
 
@@ -46,6 +50,46 @@ export async function activateNotificationFixture(
       data: { enabled: true, activatedFrom: watermark },
     });
   });
+}
+
+export async function createNotificationSourceFixture() {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const setup = await publishedAppointmentFixture(f);
+    await activateNotificationFixture(f);
+    await setup.patient
+      .send(
+        'put',
+        '/patient-portal/notification-consent',
+        {
+          granted: true,
+          expectedVersion: 0,
+          consentVersion: 'optin-v1',
+        },
+        randomUUID(),
+      )
+      .expect(200);
+    const offer = await setup.patient.get(setup.path).expect(200);
+    const booked = await setup.patient
+      .send(
+        'post',
+        '/appointments',
+        {
+          targetSlotId: offer.body.items[0].id,
+          modality: 'SIS',
+          confirmed: true,
+        },
+        randomUUID(),
+      )
+      .expect(201);
+    const source = await f.db.prisma.notificationSourceSnapshot.findFirstOrThrow({
+      where: { appointmentId: booked.body.appointmentId },
+    });
+    return { ...f, setup, source };
+  } catch (error) {
+    await f.dispose();
+    throw error;
+  }
 }
 
 export async function createNotificationFixture() {
