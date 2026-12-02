@@ -328,6 +328,15 @@ export class NotificationOperationsService {
                 id: last.id,
               })
             : null;
+        await this.audit.recordSuccessInTransaction(tx, {
+          action: 'AUDIT_LOG_QUERIED',
+          targetResource: 'administrative_notification',
+          targetId: null,
+          actorAccountId: actor.session.accountId,
+          ipAddress: actor.ipAddress ?? null,
+          reasonCode: 'READ_WORK_LIST',
+          metadata: { scope: 'notifications', resultCount: items.length },
+        });
         return { items, nextCursor };
       });
     } catch (error) {
@@ -358,6 +367,15 @@ export class NotificationOperationsService {
         const row = rows[0];
         if (!row) throw safeNotFound();
         const aggs = await this.loadAttemptAggregates(tx, [row.id]);
+        await this.audit.recordSuccessInTransaction(tx, {
+          action: 'AUDIT_LOG_QUERIED',
+          targetResource: 'administrative_notification',
+          targetId: row.id,
+          actorAccountId: actor.session.accountId,
+          ipAddress: actor.ipAddress ?? null,
+          reasonCode: 'READ_WORK_DETAIL',
+          metadata: { scope: 'notifications', resultCount: 1 },
+        });
         return projectNotificationView(row, aggs.get(row.id));
       });
     } catch (error) {

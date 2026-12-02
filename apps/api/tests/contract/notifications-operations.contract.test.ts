@@ -408,6 +408,62 @@ describe('SPEC-007 Administrative Notification Operations OpenAPI 3.1 contract (
       deniedReplay.cid,
     );
 
+    // OBS-007-10: verify minimized security_audit_logs for successful list, detail, recovery, and denials
+    const auditedList = callAdmin(f.setup.admission, 'get', '/admin/notifications');
+    expect((await auditedList.req).status).toBe(200);
+    const auditedDetail = callAdmin(f.setup.admission, 'get', `/admin/notifications/${acceptedId}`);
+    expect((await auditedDetail.req).status).toBe(200);
+
+    const listAuditRow = await f.db.prisma.securityAuditLog.findFirst({
+      where: {
+        correlationId: auditedList.cid,
+        targetResource: 'administrative_notification',
+        outcome: 'SUCCESS',
+      },
+    });
+    expect(listAuditRow).not.toBeNull();
+    expect(listAuditRow!.action).toBe('AUDIT_LOG_QUERIED');
+    expect(listAuditRow!.actorAccountId).toBe(f.setup.admission.account.id);
+    expect(listAuditRow!.targetId).toBeNull();
+    expect(listAuditRow!.metadata).toMatchObject({ scope: 'notifications', resultCount: 2 });
+    expect(JSON.stringify(listAuditRow)).not.toContain(f.setup.patient.account.email);
+    expect(JSON.stringify(listAuditRow)).not.toContain(f.source.appointmentId);
+
+    const detailAuditRow = await f.db.prisma.securityAuditLog.findFirst({
+      where: {
+        correlationId: auditedDetail.cid,
+        targetResource: 'administrative_notification',
+        outcome: 'SUCCESS',
+      },
+    });
+    expect(detailAuditRow).not.toBeNull();
+    expect(detailAuditRow!.action).toBe('AUDIT_LOG_QUERIED');
+    expect(detailAuditRow!.actorAccountId).toBe(f.setup.admission.account.id);
+    expect(detailAuditRow!.targetId).toBe(acceptedId);
+    expect(detailAuditRow!.metadata).toMatchObject({ scope: 'notifications', resultCount: 1 });
+    expect(JSON.stringify(detailAuditRow)).not.toContain(f.setup.patient.account.email);
+    expect(JSON.stringify(detailAuditRow)).not.toContain(f.source.appointmentId);
+
+    const recoveryAuditRow = await f.db.prisma.securityAuditLog.findFirst({
+      where: {
+        correlationId: ok.cid,
+        action: 'NOTIFICATION_RECOVERY_REQUESTED',
+        outcome: 'SUCCESS',
+      },
+    });
+    expect(recoveryAuditRow).not.toBeNull();
+    expect(recoveryAuditRow!.targetId).toBe(notificationId);
+
+    const deniedAuditRow = await f.db.prisma.securityAuditLog.findFirst({
+      where: {
+        correlationId: deniedReplay.cid,
+        action: 'AUTHORIZATION_DENIED',
+        outcome: 'DENIED',
+      },
+    });
+    expect(deniedAuditRow).not.toBeNull();
+    expect(deniedAuditRow!.actorAccountId).toBe(f.setup.admission.account.id);
+
     // Exhausting actor rate budget returns 429 + Retry-After conforming to contract
     let rateLimited: request.Response | undefined;
     let rateLimitedCid = '';
