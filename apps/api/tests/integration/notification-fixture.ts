@@ -62,7 +62,8 @@ export async function activateNotificationFixture(
   watermark = new Date('2026-12-01T00:00:00Z'),
 ) {
   const url = assertNotificationTestUrl(f.url);
-  if (process.env.NODE_ENV !== 'test') throw new Error('Only TEST may activate a fixture.');
+  if (process.env.NODE_ENV !== 'test' && process.env.TEST_WORKER_INDEX === undefined)
+    throw new Error('Only TEST may activate a fixture.');
   await f.db.prisma.$transaction(async (tx) => {
     const [row] = await tx.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
     if (row?.name !== url.pathname.slice(1)) throw new Error('Unexpected fixture destination.');
