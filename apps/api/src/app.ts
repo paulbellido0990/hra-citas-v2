@@ -79,6 +79,9 @@ import {
   correlationMiddleware,
 } from './shared/observability/correlation.js';
 import { createHttpLogger, createLogger } from './shared/observability/logger.js';
+import { createMetrics } from './shared/observability/metrics.js';
+import { createOperationRegistry } from './shared/observability/operation-registry.js';
+import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
 import {
   createPostgresAbuseProtectionStore,
   type AbuseProtectionStore,
@@ -114,6 +117,7 @@ export interface CreateAppOptions {
 }
 
 export interface CreatedApp {
+  metrics: ReturnType<typeof createMetrics>;
   app: Express;
   services: AppServices;
   drainBackgroundWork: () => Promise<void>;
@@ -215,6 +219,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   };
 
   const app = express();
+  app.use((req, res, next) => metrics.middleware(req, res, next));
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY);
 
@@ -391,6 +396,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   );
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
+  apiRouter.use(createDiagnosticsRouter(authzDeps, clock, () => metrics.snapshot()));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
   const consultationRoomService = new ConsultationRoomService(db.prisma, auditRepository, clock);
@@ -408,8 +414,18 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     options.mountApiRoutes(apiRouter, services);
   }
 
-  app.use('/api/v1', apiRouter);
+  const prefix = '/api/v1';
+  app.use(prefix, apiRouter);
+  const registry = createOperationRegistry([
+    { router: app.router, prefix: '' },
+    { router: apiRouter, prefix },
+  ]);
+  const metrics = createMetrics(registry);
 
+  app.use((_req, res, next) => {
+    registry.markUnmatched(res);
+    next();
+  });
   app.use(createNotFoundHandler());
   app.use(csrf.csrfErrorHandler);
   app.use(createErrorHandler(logger));
@@ -417,6 +433,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   return {
     app,
     services,
+    metrics,
     drainBackgroundWork: async () => {
       await readiness.close();
       await notificationWorker.stop();

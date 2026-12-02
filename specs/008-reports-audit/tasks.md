@@ -92,12 +92,12 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas de métricas
 
-- [ ] T020 [P] [US1] RED — Probar en `apps/api/tests/integration/report-metrics.integration.test.ts` conteo por finish, exclusión de close prematuro, 4xx vs 5xx, p50/p95 independientes, reinicio/rotación, saturación, censura, fallback y catálogo ensamblado. Verificar límite de series, memoria total y accesos denegados. Depende de T019.
-- [ ] T021 [P] [US1] RED — Probar `observabilityMetrics` en `apps/api/tests/contract/report-metrics.contract.test.ts` con diagnóstico autorizado y denegado. Verificar proyección cerrada, no-store, alcance, actor, resultado, correlación y evento OBSERVABILITY_QUERIED. Comprobar rechazo y ausencia de entrega si se revierte la evidencia. Depende de T019.
+- [X] T020 [P] [US1] RED — Probar en `apps/api/tests/integration/report-metrics.integration.test.ts` conteo por finish, exclusión de close prematuro, 4xx vs 5xx, p50/p95 independientes, reinicio/rotación, saturación, censura, fallback y catálogo ensamblado. Verificar límite de series, memoria total y accesos denegados. Depende de T019.
+- [X] T021 [P] [US1] RED — Probar `observabilityMetrics` en `apps/api/tests/contract/report-metrics.contract.test.ts` con diagnóstico autorizado y denegado. Verificar proyección cerrada, no-store, alcance, actor, resultado, correlación y evento OBSERVABILITY_QUERIED. Comprobar rechazo y ausencia de entrega si se revierte la evidencia. Depende de T019.
 
 ### Implementación de métricas
 
-- [ ] T022 [US1] GREEN — Registrar catálogo, clasificar y exponer ventana protegida en `apps/api/src/shared/observability/operation-registry.ts`, `apps/api/src/shared/observability/metrics.ts`, `apps/api/src/modules/reports/diagnostics.routes.ts` y `apps/api/src/app.ts`. Implementar [data-model.md](data-model.md) `MetricSeries.operation`, `MetricSeries.method`, `MetricSeries.completed`, `MetricSeries.success`, `MetricSeries.expected`, `MetricSeries.technicalFailures`, `MetricSeries.technicalFailureRate`, `MetricSeries.p50Ms`, `MetricSeries.p95Ms`, `MetricSeries.latencyCensored`, `MetricSeries.saturated`, `MetricsWindow.instance`, `MetricsWindow.startedAt`, `MetricsWindow.windowStart`, `MetricsWindow.windowEnd`, `MetricsWindow.cut`. Confirmar evidencia antes de responder. Depende de T020, T021.
+- [X] T022 [US1] GREEN — Registrar catálogo, clasificar y exponer ventana protegida en `apps/api/src/shared/observability/operation-registry.ts`, `apps/api/src/shared/observability/metrics.ts`, `apps/api/src/modules/reports/diagnostics.routes.ts` y `apps/api/src/app.ts`. Implementar [data-model.md](data-model.md) `MetricSeries.operation`, `MetricSeries.method`, `MetricSeries.completed`, `MetricSeries.success`, `MetricSeries.expected`, `MetricSeries.technicalFailures`, `MetricSeries.technicalFailureRate`, `MetricSeries.p50Ms`, `MetricSeries.p95Ms`, `MetricSeries.latencyCensored`, `MetricSeries.saturated`, `MetricsWindow.instance`, `MetricsWindow.startedAt`, `MetricsWindow.windowStart`, `MetricsWindow.windowEnd`, `MetricsWindow.cut`. Confirmar evidencia antes de responder. Depende de T020, T021.
 
 ### Pruebas de privacidad de logs
 
