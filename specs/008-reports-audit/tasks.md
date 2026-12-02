@@ -265,6 +265,8 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 - [X] T058 CHECK — Validar forma y cobertura de las 11 operaciones de `specs/008-reports-audit/contracts/reports-openapi.json` con la especificación oficial y Ajv sobre respuestas reales. Reejecutar contratos previos afectados y comprobar `git diff --check` y trazabilidad desde `specs/008-reports-audit/plan.md`. Trazabilidad: FR-001–018; AC-001–020; SC-001–010; R1–R5. Efectuar cobertura final sobre la instancia ensamblada con las rutas de todas las historias registradas. Contrastar las variantes de evidencia, incluyendo capabilities vacío y replay, con el inventario y sus pruebas reales. Depende de T057.
 - [X] T059 CHECK — Ejecutar controles del `package.json` de raíz y suites afectadas en `apps/api/tests/integration/report-transaction-budget.integration.test.ts` y `apps/web/tests/e2e/spec008-report-accessibility.spec.ts` conforme a `specs/008-reports-audit/quickstart.md`. Verificar que migraciones históricas y riesgos de SPEC-001–007 conservan su alcance. Trazabilidad: FR-001–018; AC-001–020; SC-001–010; R1–R5. Depende de T058.
 
+  - OBS-008-12 CHECK ? CI 46974886326 observ? que pg a?n retiraba el checkout vencido al recibir el 503. La regresi?n comprueba por separado el plazo HTTP, el vaciado acotado de la cola y la recuperaci?n del pool, conforme a R1.
+
 ### Validación humana
 
 - [ ] T060 HUMANA — Realizar conciliación de citas/referencias y cotejo CSV/consulta según `specs/008-reports-audit/quickstart.md` A–D. Retener evidencia sintética del corte, SQL independiente, revocación y correlación. Trazabilidad: FR-001–013; AC-005–019; SC-001–005/007/009; R1–R4. Depende de T059.

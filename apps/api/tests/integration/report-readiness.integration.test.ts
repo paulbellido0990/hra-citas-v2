@@ -23,6 +23,7 @@ it('reports a saturated business pool as not ready and recovers on the next prob
       .expect('Cache-Control', 'no-store');
     expect(performance.now() - start).toBeLessThan(5_000);
     expect(pool.waitingCount).toBe(0);
+    const reportStarted = performance.now();
     const response = await web
       .get('/api/v1/admin/reports/appointments')
       .set('X-Correlation-Id', correlationId)
@@ -30,7 +31,9 @@ it('reports a saturated business pool as not ready and recovers on the next prob
       .expect(503);
     expect(response.body).toMatchObject({ code: 'REPORT_UNAVAILABLE', correlationId });
     expect(response.body.report).toBeUndefined();
-    expect(pool.waitingCount).toBe(0);
+    expect(performance.now() - reportStarted).toBeLessThan(8_000);
+    // pg can remove its timed-out waiter just after the HTTP deadline handler responds.
+    await vi.waitFor(() => expect(pool.waitingCount).toBe(0), { timeout: 1_000 });
     await web.get('/health').expect(200, { status: 'ok', service: 'hra-citas-v2-api' });
     for (const lease of leases.splice(0)) lease.release();
     await web.get('/ready').expect(200, { status: 'ready' });
