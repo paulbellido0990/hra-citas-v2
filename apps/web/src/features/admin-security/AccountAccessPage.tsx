@@ -2,6 +2,12 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
+import {
+  changeReportScope,
+  readReportScopes,
+  reportActionLabels,
+  type ReportScopeView,
+} from '../reports/report-capabilities';
 
 const uuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const fieldClass =
@@ -172,6 +178,115 @@ function AccountAccessForm({ admin, canLink }: { admin: boolean; canLink: boolea
   );
 }
 
+function ReportScopesPanel() {
+  const { refresh } = useAuth();
+  const [accountId, setAccountId] = useState('');
+  const [views, setViews] = useState<ReportScopeView[]>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const retry = useRef<{ intent: string; key: string }>(undefined);
+  const result = useRef<HTMLParagraphElement>(null);
+
+  async function load(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const id = accountId.trim();
+    setBusy(true);
+    setViews(undefined);
+    setMessage('');
+    try {
+      setViews(await readReportScopes(id));
+      setMessage('Permisos consultados.');
+    } catch (error) {
+      setMessage(errorMessage(error));
+      if (error instanceof ApiClientError && error.status === 401) void refresh();
+    } finally {
+      setBusy(false);
+      result.current?.focus();
+    }
+  }
+
+  async function mutate(view: ReportScopeView) {
+    if (busy) return;
+    const id = accountId.trim();
+    const intent = JSON.stringify([id, view.action, !view.enabled, view.revision]);
+    if (retry.current?.intent !== intent) retry.current = { intent, key: crypto.randomUUID() };
+    setBusy(true);
+    setMessage('');
+    try {
+      await changeReportScope(id, view, retry.current.key);
+      retry.current = undefined;
+      setViews(undefined);
+      setViews(await readReportScopes(id));
+      setMessage('Permisos actualizados.');
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status < 500) {
+        retry.current = undefined;
+        setViews(undefined);
+        if (error.status === 401) void refresh();
+      }
+      setMessage(
+        error instanceof ApiClientError && error.status === 409
+          ? 'La concesión cambió. Consulta los permisos otra vez.'
+          : errorMessage(error),
+      );
+    } finally {
+      setBusy(false);
+      result.current?.focus();
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="report-scopes-heading"
+      className="space-y-3 border-t border-slate-400 pt-4"
+    >
+      <h2 id="report-scopes-heading" className="text-xl font-semibold">
+        Permisos de reportes
+      </h2>
+      <form className="space-y-3" onSubmit={load}>
+        <label className="block">
+          Cuenta para permisos de reportes
+          <input
+            className={fieldClass}
+            value={accountId}
+            disabled={busy}
+            required
+            pattern={uuidPattern}
+            maxLength={36}
+            onChange={(event) => {
+              setAccountId(event.target.value);
+              setViews(undefined);
+              setMessage('');
+              retry.current = undefined;
+            }}
+          />
+        </label>
+        <button className="min-h-11 rounded border border-slate-600 px-3" disabled={busy}>
+          Consultar permisos
+        </button>
+      </form>
+      {views?.map((view) => (
+        <fieldset key={view.action} className="rounded border border-slate-500 p-3">
+          <legend>{reportActionLabels[view.action]}</legend>
+          <span>{view.enabled ? 'Concedido' : 'Sin concesión'}</span>{' '}
+          <button
+            type="button"
+            className="min-h-11 rounded border border-slate-600 px-3"
+            disabled={busy}
+            onClick={() => void mutate(view)}
+          >
+            {view.enabled ? 'Revocar' : 'Conceder'}
+          </button>
+        </fieldset>
+      ))}
+      <p ref={result} tabIndex={-1} role="status">
+        {message}
+      </p>
+    </section>
+  );
+}
+
 export function AccountAccessPage() {
   const { state } = useAuth();
   const identity = state.status === 'authenticated' ? state.identity : undefined;
@@ -189,6 +304,7 @@ export function AccountAccessPage() {
       ) : (
         <p>Inicia sesión con un rol autorizado y verifica tu segundo factor.</p>
       )}
+      {admin && <ReportScopesPanel key={identity.account.id} />}
       <Link to="/login" className="inline-flex min-h-11 items-center text-sky-900 underline">
         Volver a sesión
       </Link>

@@ -12,7 +12,9 @@ export async function attachReportBrowser(page: Page, port: number) {
     return route.continue({ url: `http://127.0.0.1:${port}${url.pathname}${url.search}` });
   };
   await page.route(matchesApi, routeHandler);
-  return () => page.unroute(matchesApi, routeHandler);
+  return async () => {
+    if (!page.isClosed()) await page.unroute(matchesApi, routeHandler);
+  };
 }
 
 export async function signInReportBrowser(page: Page, session: string) {

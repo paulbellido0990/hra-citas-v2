@@ -67,15 +67,15 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 - [X] T012 GREEN — En `apps/api/tests/integration/report-http-fixture.ts` y `apps/web/tests/e2e/report-browser-fixture.ts`, reutilizar el patrón real SPEC-005 y el guard TEST de SPEC-007 para cumplir [quickstart.md](quickstart.md). Provisionar base y datos sintéticos únicos, `createApp`, puerto loopback dinámico, redirección mediante route.continue, sesión/MFA reales y comprobación SQL independiente. Cubrir limpieza parcial, retirada de ruta, cierre HTTP, drenaje, liberación del pool y eliminación de la base propiedad del test. Depende de T011.
 - [X] T013 CHECK — Verificar `apps/web/tests/e2e/spec008-real-api-fixture.spec.ts` a través de `npm run test:e2e` con runner local y job CI vigentes. Comprobar persistencia, aislamiento paralelo y ausencia de recursos residuales. Depende de T012.
 
-- [ ] T014 RED — Probar con TEST real en `apps/web/tests/e2e/spec008-report-scopes.spec.ts` la gestión de cuenta ajena, refresco GET tras PUT/replay, revocación visible y navegación basada en capacidades del servidor. Trazabilidad: FR-001/017; AC-004/007/011/019; SC-005; R4. Depende de T010, T013.
+- [X] T014 RED — Probar con TEST real en `apps/web/tests/e2e/spec008-report-scopes.spec.ts` la gestión de cuenta ajena, refresco GET tras PUT/replay, revocación visible y navegación basada en capacidades del servidor. Trazabilidad: FR-001/017; AC-004/007/011/019; SC-005; R4. Depende de T010, T013.
 
 ### Implementación · T015
 
-- [ ] T015 GREEN — Integrar gestión de concesiones y lectura de capacidades en `apps/web/src/features/admin-security/AccountAccessPage.tsx` y `apps/web/src/features/reports/report-capabilities.ts`. Mostrar conflicto y refrescar tras confirmación histórica. Usar `ScopeView.revision` y `ReportCapability.actions` de [data-model.md](data-model.md). Trazabilidad: FR-001/017; AC-004/007/011/019; SC-005; R4. Depende de T014.
+- [X] T015 GREEN — Integrar gestión de concesiones y lectura de capacidades en `apps/web/src/features/admin-security/AccountAccessPage.tsx` y `apps/web/src/features/reports/report-capabilities.ts`. Mostrar conflicto y refrescar tras confirmación histórica. Usar `ScopeView.revision` y `ReportCapability.actions` de [data-model.md](data-model.md). Trazabilidad: FR-001/017; AC-004/007/011/019; SC-005; R4. Depende de T014.
 
 ### Comprobación · T016
 
-- [ ] T016 CHECK — Ejecutar las pruebas de migración, permisos y regresión de cuenta/roles/sesiones en `apps/api/tests/integration/report-scopes.integration.test.ts`, `apps/api/tests/integration/us4-rbac-object-authz.integration.test.ts` y la suite Playwright de concesiones. Verificar checksums 0001–0019 y cero concesiones ordinarias. Trazabilidad: FR-001/011/017; AC-004/007/008/011/019; SC-005/007; R4. Cada RED/GREEN verifica primero sus casos propios. El cierre agrega los contratos de gestión y capacidades y la prueba de fixture real. Depende de T015, T006.
+- [X] T016 CHECK — Ejecutar las pruebas de migración, permisos y regresión de cuenta/roles/sesiones en `apps/api/tests/integration/report-scopes.integration.test.ts`, `apps/api/tests/integration/us4-rbac-object-authz.integration.test.ts` y la suite Playwright de concesiones. Verificar checksums 0001–0019 y cero concesiones ordinarias. Trazabilidad: FR-001/011/017; AC-004/007/008/011/019; SC-005/007; R4. Cada RED/GREEN verifica primero sus casos propios. El cierre agrega los contratos de gestión y capacidades y la prueba de fixture real. Depende de T015, T006.
 
 ## Phase 3: User Story 1 - Distinguir vida, preparación y fallos del servicio (Priority: P1)
 
