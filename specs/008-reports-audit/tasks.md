@@ -183,11 +183,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas de emisión
 
-- [ ] T042 [US3] RED — Probar en `apps/api/tests/integration/report-seal-issuance.integration.test.ts` la emisión sobre reporte real de citas y verificación independiente de firma canónica, familia, ámbito y vínculo opaco. Comprobar sello nulo sin permiso o clave TEST y formato cerrado. Usar el endpoint de consulta existente tras T036 para demostrar RED. Depende de T036, T041.
+- [X] T042 [US3] RED — Probar en `apps/api/tests/integration/report-seal-issuance.integration.test.ts` la emisión sobre reporte real de citas y verificación independiente de firma canónica, familia, ámbito y vínculo opaco. Comprobar sello nulo sin permiso o clave TEST y formato cerrado. Usar el endpoint de consulta existente tras T036 para demostrar RED. Depende de T036, T041.
 
 ### Implementación · T043
 
-- [ ] T043 [US3] GREEN — Emitir sello y preparar el verificador en `apps/api/src/modules/reports/report-seal.ts` y conectarlo a la proyección revisada en `apps/api/src/modules/reports/reports.routes.ts`. Aplicar [data-model.md](data-model.md) `ReportSeal.version`, `ReportSeal.purpose`, `ReportSeal.family`, `ReportSeal.issuedAt`, `ReportSeal.expiresAt`, `ReportSeal.projection`, `ReportSeal.binding`, `ReportSeal.mac`. Depende de T042.
+- [X] T043 [US3] GREEN — Emitir sello y preparar el verificador en `apps/api/src/modules/reports/report-seal.ts` y conectarlo a la proyección revisada en `apps/api/src/modules/reports/reports.routes.ts`. Aplicar [data-model.md](data-model.md) `ReportSeal.version`, `ReportSeal.purpose`, `ReportSeal.family`, `ReportSeal.issuedAt`, `ReportSeal.expiresAt`, `ReportSeal.projection`, `ReportSeal.binding`, `ReportSeal.mac`. Depende de T042.
 
 ### Pruebas de redención y CSV
 

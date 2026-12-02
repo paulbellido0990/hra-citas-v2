@@ -19,6 +19,7 @@ import {
   type AccessActor,
 } from '../access-control/transactional-authz.js';
 import { appointmentReport } from './appointment-report.service.js';
+import { createReportSeal } from './report-seal.js';
 import { createReportTransaction, type ReportSql } from './report-transaction.js';
 
 const appointmentFilters = z
@@ -48,6 +49,12 @@ export async function authorizeReportAction(
   action: ReportScopeAction,
 ) {
   const roles = await authorizePgReportSession(sql, actor);
+  const grant = await findReportGrant(sql, actor, action);
+  if (!grant || !eligibleReportScope(action, roles)) throw forbiddenAccess();
+  return grant;
+}
+
+async function findReportGrant(sql: ReportSql, actor: AccessActor, action: ReportScopeAction) {
   const grant = await sql.query<{ establishmentId: string; generation: string }>(
     `SELECT h.id AS "establishmentId", s.generation
      FROM report_scopes s JOIN hra_establishment h ON h.id=s.establishment_id
@@ -55,7 +62,6 @@ export async function authorizeReportAction(
        AND s.action=$2::"ReportScopeAction" AND s.revoked_at IS NULL FOR SHARE OF s`,
     [actor.session.accountId, action],
   );
-  if (!grant.rows[0] || !eligibleReportScope(action, roles)) throw forbiddenAccess();
   return grant.rows[0];
 }
 
@@ -68,9 +74,10 @@ type ReportEvidence = {
   reportFilterFields?: string[];
 };
 
-export function createReportsRouter(deps: AuthzMiddlewareDependencies, pool: Pool) {
+export function createReportsRouter(deps: AuthzMiddlewareDependencies, pool: Pool, key?: string) {
   const router = Router();
   const transactions = createReportTransaction(pool);
+  const seal = key ? createReportSeal(key) : undefined;
   const access = [
     ((_req, res, next) => {
       res.set('Cache-Control', 'no-store');
@@ -86,13 +93,13 @@ export function createReportsRouter(deps: AuthzMiddlewareDependencies, pool: Poo
     action: ReportScopeAction,
     load: (
       sql: ReportSql,
-      establishmentId: string,
+      grant: { establishmentId: string; generation: string },
     ) => Promise<{ data: T; evidence: ReportEvidence }>,
   ) {
     try {
       return await transactions.run(actor.session.sessionId, signal, async (sql) => {
         const grant = await authorizeReportAction(sql, actor, action);
-        const { data, evidence } = await load(sql, grant.establishmentId);
+        const { data, evidence } = await load(sql, grant);
         await revalidateReportSession(sql, actor);
         await deps.auditRepository.recordPgSuccessInTransaction(sql, {
           action: 'REPORT_QUERIED',
@@ -138,7 +145,7 @@ export function createReportsRouter(deps: AuthzMiddlewareDependencies, pool: Poo
         actor,
         controller.signal,
         (family.data + '_read') as ReportScopeAction,
-        async (sql, establishmentId) => {
+        async (sql, { establishmentId }) => {
           const parsed = catalogFilters.safeParse(req.query);
           if (!parsed.success) throw badQuery();
           const offset = parsed.data.offset ?? 0;
@@ -182,12 +189,29 @@ export function createReportsRouter(deps: AuthzMiddlewareDependencies, pool: Poo
         actor,
         controller.signal,
         'appointments_read',
-        async (sql, establishmentId) => {
+        async (sql, { establishmentId, generation }) => {
           const parsed = appointmentFilters.safeParse(req.query);
           if (!parsed.success) throw badQuery();
           const report = await appointmentReport(sql, establishmentId, parsed.data);
+          const exportGrant = seal && (await findReportGrant(sql, actor, 'appointments_export'));
           return {
-            data: { report, exportSeal: null },
+            data: {
+              report,
+              exportSeal:
+                exportGrant && seal
+                  ? seal.issue(
+                      report,
+                      {
+                        accountId: actor.session.accountId,
+                        sessionId: actor.session.sessionId,
+                        establishmentId,
+                        readGeneration: generation,
+                        exportGeneration: exportGrant.generation,
+                      },
+                      Date.now(),
+                    )
+                  : null,
+            },
             evidence: {
               reportVariant: 'REPORT',
               reportFamily: 'appointments',
