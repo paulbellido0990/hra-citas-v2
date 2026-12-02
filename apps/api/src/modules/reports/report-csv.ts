@@ -20,9 +20,7 @@ const headings = [
 function quote(value: string | number) {
   const text = String(value);
   const safe =
-    typeof value === 'string' && (/^[\s\p{Cc}]*[=+\-@]/u.test(text) || /^[ \f\v]*[\t\r]/.test(text))
-      ? "'" + text
-      : text;
+    typeof value === 'string' && /^[\s\p{Cc}]*[=+\-@\t\r]/u.test(text) ? "'" + text : text;
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
