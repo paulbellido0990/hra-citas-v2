@@ -30,6 +30,55 @@ export type CheckedEligibility = {
   digests: ReturnType<typeof checkedRevalidationDigests> | null;
 };
 
+export type EligibilitySnapshotInput = {
+  account: { status: string; email: string; verified_at: string | null } | undefined;
+  hasPatientRole: boolean;
+  linkSynthetic: boolean;
+  recipientEmail: string;
+  expectedConsentRevision: number;
+  expectedConsentEventId: string;
+  consent:
+    | {
+        granted: boolean;
+        version: number;
+        consent_version: string;
+        event_id: string | null;
+        event_granted: boolean | null;
+      }
+    | undefined;
+  mechanism:
+    { enabled: boolean; code_contract_version: string; activated_from: Date | null } | undefined;
+};
+
+/** Single source of truth for current account, contact, link, consent epoch and mechanism validity. */
+export function evaluateCurrentEligibility(input: EligibilitySnapshotInput): NotificationReason {
+  if (!input.account || input.account.status !== 'ACTIVE' || !input.hasPatientRole)
+    return 'ACCOUNT_INELIGIBLE';
+  if (
+    !input.account.verified_at ||
+    input.account.email !== input.recipientEmail ||
+    !/^[^\s@<>]+@synthetic\.hra\.local$/.test(input.account.email)
+  )
+    return 'CONTACT_CHANGED';
+  if (!input.linkSynthetic) return 'LINK_CHANGED';
+  const current = input.consent;
+  if (
+    !current?.granted ||
+    !current.event_granted ||
+    current.consent_version !== 'optin-v1' ||
+    current.version !== input.expectedConsentRevision ||
+    current.event_id !== input.expectedConsentEventId
+  )
+    return 'CONSENT_INELIGIBLE';
+  if (
+    !input.mechanism?.enabled ||
+    !input.mechanism.activated_from ||
+    input.mechanism.code_contract_version !== 'spec007/v1'
+  )
+    return 'EVENT_OBSOLETE';
+  return 'NONE';
+}
+
 /** Accounts/RBAC -> HRA -> domain/link -> intention -> attempt. Never acquires the outer gate again. */
 export async function lockAndCheckNotification(
   r: NotificationResourceSession,
@@ -114,31 +163,6 @@ export async function lockAndCheckNotification(
     scheduling_attempt_id: initial.scheduling_attempt_id,
     ordinal: prepared.ordinal,
   };
-  let reason: NotificationReason = 'NONE';
-  if (
-    !account ||
-    account.status !== 'ACTIVE' ||
-    !roles.rows.some((role) => role.code === 'PACIENTE')
-  )
-    reason = 'ACCOUNT_INELIGIBLE';
-  else if (
-    !account.verified_at ||
-    account.email !== n.recipient_email ||
-    !/^[^\s@<>]+@synthetic\.hra\.local$/.test(account.email)
-  )
-    reason = 'CONTACT_CHANGED';
-  else if (!link.rows[0]?.is_synthetic) reason = 'LINK_CHANGED';
-  else {
-    const current = consent.rows[0];
-    if (
-      !current?.granted ||
-      !current.event_granted ||
-      current.consent_version !== 'optin-v1' ||
-      current.version !== n.consent_revision ||
-      current.event_id !== n.consent_event_id
-    )
-      reason = 'CONSENT_INELIGIBLE';
-  }
   const mechanism = await c.query<{
     enabled: boolean;
     code_contract_version: string;
@@ -146,8 +170,16 @@ export async function lockAndCheckNotification(
   }>(
     'SELECT enabled,code_contract_version,activated_from FROM notification_mechanism_states WHERE id=1',
   );
-  if (!mechanism.rows[0]?.enabled || mechanism.rows[0].code_contract_version !== 'spec007/v1')
-    reason = 'EVENT_OBSOLETE';
+  const reason = evaluateCurrentEligibility({
+    account,
+    hasPatientRole: roles.rows.some((role) => role.code === 'PACIENTE'),
+    linkSynthetic: Boolean(link.rows[0]?.is_synthetic),
+    recipientEmail: n.recipient_email,
+    expectedConsentRevision: n.consent_revision,
+    expectedConsentEventId: n.consent_event_id,
+    consent: consent.rows[0],
+    mechanism: mechanism.rows[0],
+  });
   const digests =
     reason === 'NONE'
       ? checkedRevalidationDigests(secret, {
