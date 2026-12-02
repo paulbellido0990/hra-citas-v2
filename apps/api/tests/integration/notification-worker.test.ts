@@ -168,3 +168,152 @@ it('converges 2 concurrent workers and 100 equivalent evaluations to a single du
     await f.dispose();
   }
 }, 45_000);
+
+it('rejects premature readiness/enablement, rejects local boolean flags, preserves disabled default on check, and enables only verified isolated TEST fixtures under EXCLUSIVE (T068/T069)', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    await publishedAppointmentFixture(f);
+    const mod = await import('../../src/modules/notifications/notification-mechanism.service.js');
+    const mechanism = new mod.NotificationMechanismService(f.db.prisma);
+
+    const fullSources = [
+      'own_confirmation',
+      'assisted_confirmation',
+      'referred_confirmation',
+      'reschedule',
+      'cancel',
+      'direct_impact',
+      'sweep_impact',
+      'reminder',
+      'five_event_integration',
+    ];
+    const fullWriters = [
+      'appointment_transaction',
+      'impact_sweep',
+      'catalogs_admin',
+      'scheduling_admin',
+      'notification_consent',
+      'contact_verification',
+      'account_admin',
+    ];
+    const fullValidations = [
+      'persistence_and_seed',
+      'contention_zero_deadlocks',
+      'lint_typecheck_build',
+      'backend_and_contracts',
+      'e2e_regression',
+    ];
+    const validAttestation = {
+      procedureRef: 'CUTOVER-SPEC007-TEST-001',
+      verifiedAtIso: '2026-12-01T12:00:00.000Z',
+      verifiedBy: 'cutover-coordinator-test',
+      activeWriterVersions: ['spec007/v1'],
+      incompatibleWritersActive: false,
+    };
+
+    // 1. Missing any source (e.g., sweep_impact or reminder) -> NOT ready
+    const missingSource = await mechanism.checkReadiness({
+      verifiedSources: fullSources.filter((s) => s !== 'sweep_impact'),
+      verifiedWriters: fullWriters,
+      verifiedValidations: fullValidations,
+      coordinatedCutover: validAttestation,
+    });
+    expect(missingSource.ready).toBe(false);
+    expect(missingSource.blockers.some((b) => b.includes('sweep_impact'))).toBe(true);
+
+    // 2. Missing any writer or validation gate -> NOT ready
+    const missingValidation = await mechanism.checkReadiness({
+      verifiedSources: fullSources,
+      verifiedWriters: fullWriters,
+      verifiedValidations: fullValidations.filter((v) => v !== 'e2e_regression'),
+      coordinatedCutover: validAttestation,
+    });
+    expect(missingValidation.ready).toBe(false);
+    expect(missingValidation.blockers.some((b) => b.includes('e2e_regression'))).toBe(true);
+
+    // 3. Incompatible writer process active -> NOT ready
+    const incompatibleWriter = await mechanism.checkReadiness({
+      verifiedSources: fullSources,
+      verifiedWriters: fullWriters,
+      verifiedValidations: fullValidations,
+      coordinatedCutover: {
+        ...validAttestation,
+        activeWriterVersions: ['spec007/v1', 'spec006/legacy'],
+      },
+    });
+    expect(incompatibleWriter.ready).toBe(false);
+    expect(incompatibleWriter.blockers.join(' ')).toMatch(/incompatible|version/i);
+
+    // 4. Mere local boolean flag (no procedureRef / verifiedBy / observed writer versions) -> REJECTED
+    const localFlagOnly = await mechanism.checkReadiness({
+      verifiedSources: fullSources,
+      verifiedWriters: fullWriters,
+      verifiedValidations: fullValidations,
+      coordinatedCutover: {
+        incompatibleWritersActive: false,
+      },
+    });
+    expect(localFlagOnly.ready).toBe(false);
+
+    // 5. Full readiness check passes WITHOUT mutating enabled or activated_from
+    const fullCheck = await mechanism.checkReadiness({
+      verifiedSources: fullSources,
+      verifiedWriters: fullWriters,
+      verifiedValidations: fullValidations,
+      coordinatedCutover: validAttestation,
+    });
+    expect(fullCheck.ready).toBe(true);
+    expect(fullCheck.blockers).toEqual([]);
+    expect(fullCheck.schemaReady).toBe(true);
+    const unchanged = await f.db.prisma.notificationMechanismState.findUniqueOrThrow({
+      where: { id: 1 },
+    });
+    expect(unchanged.enabled).toBe(false);
+    expect(unchanged.activatedFrom).toBeNull();
+
+    // 6. Rejects personal DEMO database even when readiness input is complete
+    await expect(
+      mechanism.enableForIsolatedTestWithReadinessGate(
+        'postgresql://postgres:postgres@127.0.0.1:5433/hra_citas_v2',
+        {
+          verifiedSources: fullSources,
+          verifiedWriters: fullWriters,
+          verifiedValidations: fullValidations,
+          coordinatedCutover: validAttestation,
+        },
+      ),
+    ).rejects.toThrow(/TEST|isolated/i);
+
+    // 7. Rejects premature TEST enablement when cutover attestation is missing
+    await expect(
+      mechanism.enableForIsolatedTestWithReadinessGate(f.url, {
+        verifiedSources: fullSources,
+        verifiedWriters: fullWriters,
+        verifiedValidations: fullValidations,
+        coordinatedCutover: null,
+      }),
+    ).rejects.toThrow(/readiness|cutover|blocked/i);
+    expect(
+      (await f.db.prisma.notificationMechanismState.findUniqueOrThrow({ where: { id: 1 } }))
+        .enabled,
+    ).toBe(false);
+
+    // 8. Enables strictly on verified isolated TEST fixture under EXCLUSIVE with transactional watermark
+    const enabled = await mechanism.enableForIsolatedTestWithReadinessGate(f.url, {
+      verifiedSources: fullSources,
+      verifiedWriters: fullWriters,
+      verifiedValidations: fullValidations,
+      coordinatedCutover: validAttestation,
+    });
+    expect(enabled.enabled).toBe(true);
+    expect(enabled.activatedFrom).toBeInstanceOf(Date);
+    expect(enabled.operationalAuthorized).toBe(false);
+    const persisted = await f.db.prisma.notificationMechanismState.findUniqueOrThrow({
+      where: { id: 1 },
+    });
+    expect(persisted.enabled).toBe(true);
+    expect(persisted.activatedFrom).not.toBeNull();
+  } finally {
+    await f.dispose();
+  }
+}, 30_000);
