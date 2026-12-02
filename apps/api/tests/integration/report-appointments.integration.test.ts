@@ -6,6 +6,77 @@ import {
 } from './appointments-fixture.js';
 import { readAppointmentOracle } from './report-appointments-oracle.js';
 
+it('includes attended and absent visits in the independently reconciled state census', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const { patient, other, admission, draft, path, clock } = await publishedAppointmentFixture(f);
+    const { items } = (await patient.get(path).expect(200)).body;
+    const visits = [];
+    for (const [index, holder] of [patient, other].entries()) {
+      visits.push(
+        (
+          await holder
+            .send(
+              'post',
+              '/appointments',
+              {
+                targetSlotId: items[index].id,
+                modality: 'SIS',
+                confirmed: true,
+              },
+              randomUUID(),
+            )
+            .expect(201)
+        ).body.appointmentId as string,
+      );
+    }
+    await f.db.pool.query(
+      "INSERT INTO appointment_outcome_scope(employee_account_id,schedule_id,fixture_ref) VALUES($1,$2,'REPORT_TEST')",
+      [admission.account.id, draft.id],
+    );
+    clock.set('2026-12-01T13:40:00.000Z');
+    await f.db.pool.query(
+      `UPDATE sessions SET idle_expires_at=clock_timestamp()+interval '30 minutes',
+        absolute_expires_at=clock_timestamp()+interval '1 hour' WHERE account_id=$1`,
+      [admission.account.id],
+    );
+    await admission.refreshCsrf();
+    for (const [index, result] of ['ATTENDED', 'NO_SHOW'].entries()) {
+      await admission
+        .send(
+          'post',
+          '/admin/appointments/' + visits[index] + '/outcome',
+          {
+            result,
+            confirmed: true,
+            expectedVersion: 1,
+            reasonCode: index === 0 ? 'ATTENDANCE_CONFIRMED' : 'ABSENCE_CONFIRMED',
+          },
+          randomUUID(),
+        )
+        .expect(200);
+    }
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    await f.db.prisma.reportScope.create({
+      data: {
+        accountId: admission.account.id,
+        establishmentId: hra.id,
+        action: 'appointments_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
+    const report = (
+      await admission.get('/admin/reports/appointments?from=2026-12-01&to=2026-12-01').expect(200)
+    ).body.report;
+    const expected = await readAppointmentOracle(f.db.pool);
+    expect(expected).toEqual({ CONFIRMED: 0, CANCELLED: 0, ATTENDED: 1, NO_SHOW: 1 });
+    expect(report.appointments.values.states).toEqual(expected);
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
 it('counts eligible occupied and free future slots, then separates a suppressed occupation', async () => {
   const f = await createAppointmentsTestDatabase();
   try {
@@ -47,6 +118,27 @@ it('counts eligible occupied and free future slots, then separates a suppressed 
       occupiedOutsideEligible: 0,
       rate: 50,
     });
+    const assignment = await f.db.prisma.appointmentAssignment.findFirstOrThrow({
+      where: { slotId: slots[0].id },
+    });
+    await f.db.prisma.appointmentImpact.create({
+      data: {
+        id: randomUUID(),
+        appointmentId: assignment.appointmentId,
+        assignmentId: assignment.id,
+        causeKind: 'AGENDA',
+        causeKey: 'REPORT_TEST',
+        effectiveAt: new Date(),
+        detectedAt: new Date(),
+      },
+    });
+    expect(
+      (await admission.get(endpoint).expect(200)).body.report.appointments.values.openImpacted,
+    ).toBe(1);
+    expect(
+      (await admission.get(endpoint + '&state=CANCELLED').expect(200)).body.report.appointments
+        .values.openImpacted,
+    ).toBe(0);
     await f.db.pool.query(
       "INSERT INTO slot_suppressions(slot_id,suppressed_at,reason_code) VALUES($1,clock_timestamp(),'REPORT_TEST')",
       [slots[0].id],
