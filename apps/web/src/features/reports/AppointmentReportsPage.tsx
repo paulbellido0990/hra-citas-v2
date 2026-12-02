@@ -272,7 +272,12 @@ function Search() {
             family="appointments"
             seal={reviewed.exportSeal}
             reportSignal={reviewed.signal}
-            onRejected={() => invalidate()}
+            onRejected={(status) => {
+              const accessLost = status === 401 || status === 403;
+              invalidate(false, accessLost);
+              if (accessLost)
+                setError('No fue posible descargar el CSV. Vuelve a consultar el reporte.');
+            }}
           />
           <p>{result.demo}</p>
           <dl className="text-sm">

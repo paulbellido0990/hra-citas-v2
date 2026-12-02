@@ -45,11 +45,13 @@ export function useReportDownloadState<T>() {
     setBusy(false);
   }
 
-  function invalidate(markStale = false) {
+  function invalidate(markStale = false, discardProjection = false) {
     request.current?.abort();
     window.clearTimeout(expiry.current);
     setBusy(false);
-    setReviewed((current) => current && { ...current, exportSeal: null });
+    setReviewed((current) =>
+      !discardProjection && current ? { ...current, exportSeal: null } : undefined,
+    );
     if (markStale && reviewed) setStale(true);
   }
 

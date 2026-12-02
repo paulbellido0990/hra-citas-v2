@@ -10,7 +10,7 @@ export function ReportDownload({
   family: 'appointments' | 'referrals';
   seal: string | null;
   reportSignal: AbortSignal;
-  onRejected: () => void;
+  onRejected: (status: number) => void;
 }) {
   const work = useRef<AbortController | null>(null);
   const url = useRef<string | null>(null);
@@ -57,7 +57,8 @@ export function ReportDownload({
     } catch (cause) {
       if (!signal.aborted) {
         setError('No fue posible descargar el CSV.');
-        if (cause instanceof ApiClientError && [401, 403, 409].includes(cause.status)) onRejected();
+        if (cause instanceof ApiClientError && [401, 403, 409].includes(cause.status))
+          onRejected(cause.status);
       }
     } finally {
       if (!controller.signal.aborted) setBusy(false);

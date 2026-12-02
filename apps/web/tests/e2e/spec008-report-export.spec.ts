@@ -198,8 +198,9 @@ test('saves only the verified CSV for the currently displayed appointment query'
       data: { revokedAt: new Date(), generation: randomUUID() },
     });
     await button.click();
-    await expect(page.getByRole('alert')).toContainText('No fue posible descargar');
-    await expect(button).toBeDisabled();
+    await expect(page.getByRole('alert')).toContainText('Vuelve a consultar el reporte');
+    await expect(button).toHaveCount(0);
+    await expect(page.locator('main time')).toHaveCount(0);
     expect(received).toBe(0);
   });
 });
