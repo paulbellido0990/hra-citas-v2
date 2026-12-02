@@ -133,11 +133,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas de selector
 
-- [ ] T030 [US2] RED — Añadir caso de selección de acción obtenida del servidor y recorrido de filtros en `apps/web/tests/e2e/us6-audit.spec.ts` usando evidencia sintética real. Depende de T029, T013.
+- [X] T030 [US2] RED — Añadir caso de selección de acción obtenida del servidor y recorrido de filtros en `apps/web/tests/e2e/us6-audit.spec.ts` usando evidencia sintética real. Depende de T029, T013.
 
 ### Integración del selector
 
-- [ ] T031 [US2] GREEN — Sustituir el selector fijo por consulta protegida y etiquetas tolerantes a nuevas acciones en `apps/web/src/features/admin-security/AuditLogsPage.tsx`. Aplicar [data-model.md](data-model.md) `AuditActionCatalog.actions`. Depende de T029, T030.
+- [X] T031 [US2] GREEN — Sustituir el selector fijo por consulta protegida y etiquetas tolerantes a nuevas acciones en `apps/web/src/features/admin-security/AuditLogsPage.tsx`. Aplicar [data-model.md](data-model.md) `AuditActionCatalog.actions`. Depende de T029, T030.
 
 ### Comprobación · T032
 

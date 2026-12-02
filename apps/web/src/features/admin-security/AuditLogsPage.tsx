@@ -1,69 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { mfaButton, mfaInput } from '../mfa/MfaVerifyPage';
 
-const actions = [
-  'ACCOUNT_REGISTERED',
-  'CONTACT_VERIFICATION_SENT',
-  'CONTACT_VERIFIED',
-  'CONTACT_VERIFICATION_FAILED',
-  'LOGIN_SUCCEEDED',
-  'LOGIN_FAILED',
-  'ABUSE_LIMIT_TRIGGERED',
-  'MFA_ENROLLMENT_STARTED',
-  'MFA_ENROLLED',
-  'MFA_VERIFICATION_SUCCEEDED',
-  'MFA_VERIFICATION_FAILED',
-  'MFA_RESET_BY_ADMIN',
-  'SESSION_LOGGED_OUT',
-  'SESSION_EXPIRED',
-  'SESSIONS_REVOKED',
-  'RECOVERY_REQUESTED',
-  'RECOVERY_COMPLETED',
-  'RECOVERY_FAILED',
-  'AUTHORIZATION_DENIED',
-  'ROLE_ASSIGNMENT_UPDATED',
-  'ACCOUNT_STATUS_UPDATED',
-  'HOSPITAL_RECORD_LINKED',
-  'AUDIT_LOG_QUERIED',
-  'BOOTSTRAP_ADMIN_CREATED',
-  'PHYSICIAN_CREATED',
-  'PHYSICIAN_UPDATED',
-  'PHYSICIAN_AVAILABILITY_UPDATED',
-  'SCHEDULING_POLICY_UPDATED',
-  'SCHEDULE_PREPARED',
-  'SCHEDULE_EDITED',
-  'SCHEDULE_CAPACITY_UPDATED',
-  'SCHEDULE_PUBLISHED',
-  'SCHEDULE_WITHDRAWN',
-  'SCHEDULE_RESUMED',
-  'SCHEDULE_EXCEPTION_CREATED',
-  'SCHEDULE_EXCEPTION_ENDED',
-  'APPOINTMENT_CONFIRMED',
-  'APPOINTMENT_CANCELLED',
-  'APPOINTMENT_RESCHEDULED',
-  'APPOINTMENT_OUTCOME_RECORDED',
-  'APPOINTMENT_GRANT_CREATED',
-  'APPOINTMENT_GRANT_REVOKED',
-  'APPOINTMENT_IMPACT_OPENED',
-  'APPOINTMENT_IMPACT_RESOLVED',
-  'ESTABLISHMENT_UPDATED',
-  'SPECIALTY_CREATED',
-  'SPECIALTY_UPDATED',
-  'SPECIALTY_DEACTIVATED',
-  'SPECIALTY_REACTIVATED',
-  'CONSULTATION_ROOM_CREATED',
-  'CONSULTATION_ROOM_UPDATED',
-  'CONSULTATION_ROOM_DEACTIVATED',
-  'CONSULTATION_ROOM_REACTIVATED',
-  'HOSPITAL_RECORD_CREATED',
-  'HOSPITAL_RECORD_LOOKUP',
-  'HOSPITAL_RECORD_CORRECTED',
-  'SIS_COVERAGE_UPDATED',
-  'NOTIFICATION_CONSENT_UPDATED',
-] as const;
 const outcomes = { SUCCESS: 'Éxito', DENIED: 'Denegado', FAILED: 'Fallido', BLOCKED: 'Bloqueado' };
 const uuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const formatter = new Intl.DateTimeFormat('es-PE', { dateStyle: 'medium', timeStyle: 'medium' });
@@ -74,7 +14,7 @@ interface AuditPageResult {
     occurredAt: string;
     correlationId: string;
     actorAccountId: string | null;
-    action: (typeof actions)[number];
+    action: string;
     targetResource: string;
     targetId: string | null;
     outcome: keyof typeof outcomes;
@@ -84,6 +24,27 @@ interface AuditPageResult {
 }
 
 function AuditSearch() {
+  const [catalog, setCatalog] = useState<{ actions: string[] } | { error: string }>();
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void httpClient
+      .get<{ actions: string[] }>('/admin/audit-logs/actions', { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setCatalog(data);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        const denied = error instanceof ApiClientError && [401, 403].includes(error.status);
+        setCatalog({
+          error: denied
+            ? 'Ya no tienes permiso para consultar las acciones de auditoría.'
+            : 'No pudimos consultar las acciones de auditoría.',
+        });
+      });
+    return () => controller.abort();
+  }, [catalogVersion]);
+
   const [result, setResult] = useState<AuditPageResult>();
   const [filters, setFilters] = useState(new URLSearchParams());
   const [error, setError] = useState('');
@@ -139,6 +100,22 @@ function AuditSearch() {
 
   return (
     <>
+      {!catalog && <p role="status">Consultando acciones de auditoría…</p>}
+      {catalog && 'error' in catalog && (
+        <div>
+          <p role="alert">{catalog.error}</p>
+          <button
+            type="button"
+            className={mfaButton}
+            onClick={() => {
+              setCatalog(undefined);
+              setCatalogVersion((value) => value + 1);
+            }}
+          >
+            Reintentar la consulta de acciones
+          </button>
+        </div>
+      )}
       <form onSubmit={submit} className="space-y-4">
         <fieldset disabled={busy} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <legend className="mb-2 font-semibold">Filtros</legend>
@@ -165,11 +142,20 @@ function AuditSearch() {
           </label>
           <label className="block">
             Acción
-            <select className={mfaInput} name="action">
+            <select
+              aria-label="Acción"
+              className={mfaInput}
+              name="action"
+              disabled={!catalog || !('actions' in catalog)}
+            >
               <option value="">Todas</option>
-              {actions.map((action) => (
-                <option key={action}>{action}</option>
-              ))}
+              {catalog &&
+                'actions' in catalog &&
+                catalog.actions.map((action) => (
+                  <option key={action} value={action}>
+                    {action}
+                  </option>
+                ))}
             </select>
           </label>
           <label className="block">
