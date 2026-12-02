@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
+import { appointmentReport } from '../../src/modules/reports/appointment-report.service.js';
+import {
+  createReportTransaction,
+  type ReportSql,
+} from '../../src/modules/reports/report-transaction.js';
 import {
   createAppointmentsTestDatabase,
   publishedAppointmentFixture,
@@ -118,6 +123,20 @@ it('counts eligible occupied and free future slots, then separates a suppressed 
       occupiedOutsideEligible: 0,
       rate: 50,
     });
+    const plans: string[] = [];
+    const transaction = createReportTransaction(f.db.pool);
+    await transaction.run('fixture-explain', new AbortController().signal, (sql) => {
+      const query: ReportSql['query'] = async (text, params) => {
+        if (text.includes('LIMIT 50001')) {
+          const plan = await sql.query<{ 'QUERY PLAN': string }>('EXPLAIN ' + text, params);
+          plans.push(plan.rows.map((row) => row['QUERY PLAN']).join('\n'));
+        }
+        return sql.query(text, params);
+      };
+      return appointmentReport({ query }, hra.id, { from: date, to: date });
+    });
+    expect(plans).toHaveLength(3);
+    expect(plans.every((plan) => plan.includes('Limit'))).toBe(true);
     const assignment = await f.db.prisma.appointmentAssignment.findFirstOrThrow({
       where: { slotId: slots[0].id },
     });
@@ -225,6 +244,29 @@ it('matches the independent appointment oracle and keeps cancellation and capaci
     expect(all.appointments.values.states.CANCELLED).toBe(1);
     expect(all.rescheduling.values.events).toBe(1);
     expect(closed.rescheduling).toEqual(all.rescheduling);
+    await createReportTransaction(f.db.pool).run(
+      'snapshot-check',
+      new AbortController().signal,
+      async (sql) => {
+        const filters = { from: '2026-12-01', to: '2026-12-01' };
+        const before = await appointmentReport(sql, hra.id, filters);
+        await f.db.pool.query(
+          `INSERT INTO appointment_events
+          (id,appointment_id,kind,from_assignment_id,to_assignment_id,actor_account_id,reason_code,recorded_at,correlation_id)
+        SELECT gen_random_uuid(),e.appointment_id,e.kind,e.from_assignment_id,e.to_assignment_id,e.actor_account_id,
+          e.reason_code,t.at,gen_random_uuid()
+        FROM appointment_events e CROSS JOIN (VALUES ('2026-12-01T04:59:59.999999Z'::timestamptz),
+          ('2026-12-01T05:00:00.000000Z'),('2026-12-02T04:59:59.999999Z'),('2026-12-02T05:00:00.000000Z')) t(at)
+        WHERE e.appointment_id=$1 AND e.kind='RESCHEDULED'`,
+          [booking.appointmentId],
+        );
+        expect((await appointmentReport(sql, hra.id, filters)).rescheduling).toEqual(
+          before.rescheduling,
+        );
+      },
+    );
+    const after = (await admission.get(url).expect(200)).body.report;
+    expect(after.rescheduling.values.events).toBe(3);
   } finally {
     await f.dispose();
   }
