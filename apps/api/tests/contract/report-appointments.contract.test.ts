@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { PoolClient } from 'pg';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -164,6 +165,18 @@ it('enforces report scope, accepted inputs, closed projections and evidence befo
       rescheduling: { effectiveFilters: {} },
     });
     expect(result.body.report.capacity.effectiveFilters).toEqual({});
+    const leased: PoolClient[] = [];
+    try {
+      while (leased.length < f.db.pool.options.max) leased.push(await f.db.pool.connect());
+      const failed = await web
+        .get(read)
+        .set('Cookie', cookie)
+        .expect(503)
+        .expect('Cache-Control', 'no-store');
+      expect(failed.body).not.toHaveProperty('report');
+    } finally {
+      for (const connection of leased) connection.release();
+    }
     for (const [correlationId, reportVariant] of [
       [catalogId, 'FILTER_OPTIONS'],
       [reportId, 'REPORT'],

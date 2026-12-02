@@ -1,7 +1,7 @@
-import { Router } from 'express';
+import { Router, type ErrorRequestHandler } from 'express';
 import { z } from 'zod';
 import type { ReportScopeAction } from '../../generated/prisma/client.js';
-import { HttpError } from '../../shared/http/errors.js';
+import { HttpError, sendApiError } from '../../shared/http/errors.js';
 import {
   minimizeAuthorizationAudit,
   requireMfa,
@@ -54,6 +54,33 @@ const catalogFilters = z.strictObject({
 });
 const familySchema = z.enum(['appointments', 'referrals']);
 const dimensionSchema = z.enum(['specialty', 'origin']);
+
+const checkoutErrors = new Set([
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout',
+  'Connection terminated unexpectedly',
+]);
+const unavailableCodes = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  '57P01',
+  '57P03',
+  'P1001',
+  'P2024',
+]);
+
+export const reportPersistenceErrors: ErrorRequestHandler = (error: unknown, _req, res, next) => {
+  const unavailable =
+    error instanceof Error &&
+    (checkoutErrors.has(error.message) ||
+      ('code' in error && typeof error.code === 'string' && unavailableCodes.has(error.code)));
+  if (!res.headersSent && unavailable) {
+    sendApiError(res, 503, 'REPORT_UNAVAILABLE', 'No fue posible consultar el reporte.');
+    return;
+  }
+  next(error);
+};
 
 export async function authorizeReportAction(
   sql: ReportSql,

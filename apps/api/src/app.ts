@@ -82,7 +82,7 @@ import { createHttpLogger, createLogger } from './shared/observability/logger.js
 import { createMetrics } from './shared/observability/metrics.js';
 import { createOperationRegistry } from './shared/observability/operation-registry.js';
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
-import { createReportsRouter } from './modules/reports/reports.routes.js';
+import { createReportsRouter, reportPersistenceErrors } from './modules/reports/reports.routes.js';
 import { createReportTransaction } from './modules/reports/report-transaction.js';
 import {
   createReportExportRouter,
@@ -275,6 +275,15 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   );
 
   app.use(cookieParser());
+  const protectedReports = [
+    '/api/v1/admin/reports',
+    '/api/v1/admin/observability',
+    '/api/v1/admin/audit-logs/actions',
+  ];
+  app.use(protectedReports, (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   const contactWork = new DeferredContactWork(logger);
   const registration = new RegistrationService(
     env,
@@ -448,6 +457,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   });
   app.use(createNotFoundHandler());
   app.use(csrf.csrfErrorHandler);
+  app.use(protectedReports, reportPersistenceErrors);
   app.use(createErrorHandler());
 
   return {
