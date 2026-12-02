@@ -1,9 +1,97 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
+import {
+  createAppointmentsTestDatabase,
+  publishedAppointmentFixture,
+} from './appointments-fixture.js';
 import { createReportHttpFixture } from './report-http-fixture.js';
 import { schedulingOrigin } from './scheduling-http-fixture.js';
+
+it('downloads the reviewed occupied visit after the underlying booking has been cancelled', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const { admission, patient, path, app } = await publishedAppointmentFixture(f);
+    const first = (await patient.get(path).expect(200)).body.items[0];
+    const booking = (
+      await patient
+        .send(
+          'post',
+          '/appointments',
+          {
+            targetSlotId: first.id,
+            modality: 'SIS',
+            confirmed: true,
+          },
+          randomUUID(),
+        )
+        .expect(201)
+    ).body;
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    await f.db.prisma.reportScope.createMany({
+      data: (['appointments_read', 'appointments_export'] as const).map((action) => ({
+        establishmentId: hra.id,
+        accountId: admission.account.id,
+        action,
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      })),
+    });
+    const real = createApp({
+      db: f.db,
+      env: { ...app.services.env, REPORT_SEAL_KEY: randomBytes(32).toString('hex') },
+      logger: app.services.logger,
+    });
+    try {
+      const session = await real.services.sessionService.createSession({
+        accountId: admission.account.id,
+        authLevel: 'MFA_VERIFIED',
+      });
+      const cookie = 'hra_sid=' + session.rawToken;
+      const root = '/api/v1/admin/reports/appointments';
+      const web = request.agent(real.app);
+      const read = () =>
+        web
+          .get(root)
+          .set('Cookie', cookie)
+          .query({ from: '2026-12-01', to: '2026-12-01' })
+          .expect(200);
+      const reviewed = (await read()).body;
+      expect(reviewed.report.appointments.values.states.CONFIRMED).toBe(1);
+      await patient
+        .send(
+          'post',
+          '/appointments/' + booking.appointmentId + '/cancel',
+          { expectedVersion: 1, confirmed: true },
+          randomUUID(),
+        )
+        .expect(200);
+      const current = (await read()).body.report;
+      expect(current.appointments.values.states.CONFIRMED).toBe(0);
+      const csrf = (await web.get('/api/v1/auth/csrf-token').set('Cookie', cookie).expect(200)).body
+        .csrfToken;
+      const csv = await web
+        .post(root + '/export')
+        .set('Cookie', cookie)
+        .set('Origin', schedulingOrigin)
+        .set('X-CSRF-Token', csrf)
+        .send({ seal: reviewed.exportSeal })
+        .expect(200);
+      const lines = csv.text.split('\r\n');
+      const confirmed = lines.find((line) => line.includes(',"CONFIRMED",'));
+      const cancelled = lines.find((line) => line.includes(',"CANCELLED",'));
+      expect(confirmed).toContain(reviewed.report.cut);
+      expect(confirmed).toMatch(/,"1","conteo"$/);
+      expect(cancelled).toMatch(/,"0","conteo"$/);
+    } finally {
+      await real.drainBackgroundWork();
+      await app.drainBackgroundWork();
+    }
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
 
 it('rejects different actors, sessions, versions, purpose, expiration and rotated keys', async () => {
   const f = await createReportHttpFixture();

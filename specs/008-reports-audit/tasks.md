@@ -199,7 +199,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T046
 
-- [ ] T046 [US3] RED — En `apps/web/tests/e2e/spec008-report-export.spec.ts`, probar descarga exacta, revocación, transferencia truncada y digest incorrecto. Alterar la transferencia de una respuesta real en el arnés, preservando autorización y generación reales. En citas, editar filtros antes de consultar, liberar dos respuestas en orden inverso, cambiar familia, navegar, fallar la consulta, expirar y revocar. Comprobar que una descarga en curso invalidada no produce archivo y que no quedan objetos URL temporales. Depende de T045.
+- [X] T046 [US3] RED — En `apps/web/tests/e2e/spec008-report-export.spec.ts`, probar descarga exacta, revocación, transferencia truncada y digest incorrecto. Alterar la transferencia de una respuesta real en el arnés, preservando autorización y generación reales. En citas, editar filtros antes de consultar, liberar dos respuestas en orden inverso, cambiar familia, navegar, fallar la consulta, expirar y revocar. Comprobar que una descarga en curso invalidada no produce archivo y que no quedan objetos URL temporales. Depende de T045.
 
 ### Implementación · T047
 
@@ -207,7 +207,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Comprobación · T048
 
-- [ ] T048 [US3] CHECK — Ejecutar `apps/api/tests/integration/report-export.integration.test.ts` y `apps/web/tests/e2e/spec008-report-export.spec.ts` con cita real revisada. Completar paridad de exportación de referencias en el CHECK de US5. Depende de T047.
+- [X] T048 [US3] CHECK — Ejecutar `apps/api/tests/integration/report-export.integration.test.ts` y `apps/web/tests/e2e/spec008-report-export.spec.ts` con cita real revisada. Completar paridad de exportación de referencias en el CHECK de US5. Depende de T047.
 
 ## Phase 7: User Story 5 - Revisar referencias sin confundir aceptación y reserva (Priority: P2)
 
@@ -216,7 +216,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 ### Pruebas primero · T049
 
 - [ ] T049 [P] [US5] RED — Cubrir `reportReferrals` y catálogo de origen en `apps/api/tests/contract/report-referrals.contract.test.ts`. En `apps/api/tests/integration/report-referrals.integration.test.ts` usar casos canónicos de SPEC-005 y SQL independiente para recepción, origen/especialidad, seis estados, intentos y vínculos, incoherencia, reemplazos, agregados pequeños y límites de volumen. Verificar que no se reconcilia ni se escribe negocio. Comprobar en los caminos de informe y catálogo auditabilidad mínima con correlación y no entrega si se revierte la bitácora. Depende de T036.
-- [ ] T050 [P] [US5] RED — Agregar en `apps/api/tests/integration/referral-report-evaluator-equivalence.test.ts` pruebas del resultado por lote esperado para las mismas evidencias reales de `apps/api/tests/integration/referrals-scheduling-fixture.ts`. Comparar correspondencia y diferencias de conteo esperadas con el inspector en una sola instantánea. Depende de T036.
+- [X] T050 [P] [US5] RED — Agregar en `apps/api/tests/integration/referral-report-evaluator-equivalence.test.ts` pruebas del resultado por lote esperado para las mismas evidencias reales de `apps/api/tests/integration/referrals-scheduling-fixture.ts`. Comparar correspondencia y diferencias de conteo esperadas con el inspector en una sola instantánea. Depende de T036.
 
 ### Implementación · T051
 
