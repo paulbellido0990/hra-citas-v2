@@ -11,7 +11,7 @@ import {
 import { createLogger } from '../../src/shared/observability/logger.js';
 import { hashPassword } from '../../src/shared/security/password.js';
 import { generateTotpCode } from '../../src/shared/security/totp.js';
-import { createAppointmentsTestDatabase, queryOne } from './appointments-fixture.js';
+import { createAppointmentsTestDatabase } from './appointments-fixture.js';
 import { schedulingOrigin } from './scheduling-http-fixture.js';
 import { assertNotificationTestUrl } from './notification-fixture.js';
 
@@ -41,21 +41,8 @@ export async function createReportHttpFixture() {
     })());
   }
   try {
-    const url = assertNotificationTestUrl(fixture.url);
-    const client = await fixture.connect();
-    const dbIdentity = await (async () => {
-      try {
-        return await queryOne<{ name: string; owns: boolean }>(
-          client,
-          `SELECT current_database() AS name, current_user = pg_get_userbyid(datdba) AS owns
-          FROM pg_database WHERE datname=current_database()`,
-        );
-      } finally {
-        await client.end();
-      }
-    })();
-    if (dbIdentity.name !== url.pathname.slice(1) || !dbIdentity.owns)
-      throw new Error('La fixture no posee la base TEST.');
+    assertNotificationTestUrl(fixture.url);
+    const name = await fixture.verifyTarget(fixture.url);
     fixture.deploy();
     await seedSyntheticData(fixture.db.prisma);
     await seedSyntheticReferralOrigins(fixture.db.prisma);
@@ -116,7 +103,11 @@ export async function createReportHttpFixture() {
       if (!session) throw new Error('Missing TEST session cookie.');
       return { id: account.id, session };
     }
-    return { name: dbIdentity.name, port: address.port, app, db: fixture.db, createActor, dispose };
+    async function serverEnv(source: NodeJS.ProcessEnv) {
+      await fixture.verifyTarget(source.DATABASE_URL);
+      return { ...source, DATABASE_URL: fixture.url };
+    }
+    return { name, port: address.port, app, db: fixture.db, createActor, dispose, serverEnv };
   } catch (error) {
     await dispose();
     throw error;

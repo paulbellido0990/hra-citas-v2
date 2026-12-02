@@ -181,6 +181,8 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 - [X] T041 [US3] GREEN — Validar y transportar REPORT_SEAL_KEY según R3 en `apps/api/src/config/env.ts`, `apps/api/src/server.ts` y `.env.example`. Generar e inyectar clave efímera en `apps/api/tests/integration/report-http-fixture.ts` y pasarla en procesos secundarios SPEC-008. Mantener arranque TEST heredado sin firma ni exportación mientras no se provea clave. Verificar comprobaciones de arranque antes del siguiente RED. Depende de T040.
 
+  - OBS-008-09 CHECK ? Arranque TEST en Node 24.23.0, 3 pruebas aprobadas. La fixture verifica el destino creado y su propietario antes de los arranques. Los destinos ausente y centinela se rechazan antes de abrir otra conexi?n. La afectaci?n hist?rica sigue sin confirmarse.
+
 ### Pruebas de emisión
 
 - [X] T042 [US3] RED — Probar en `apps/api/tests/integration/report-seal-issuance.integration.test.ts` la emisión sobre reporte real de citas y verificación independiente de firma canónica, familia, ámbito y vínculo opaco. Comprobar sello nulo sin permiso o clave TEST y formato cerrado. Usar el endpoint de consulta existente tras T036 para demostrar RED. Depende de T036, T041.

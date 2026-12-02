@@ -7,27 +7,15 @@ import dotenv from 'dotenv';
 import { Client, type QueryResultRow } from 'pg';
 import { createDatabaseContext } from '../../src/shared/db/prisma.js';
 
+import { testMaintenanceUrl, verifyCreatedTestDatabase } from '../support/test-database-target.js';
+
 const root = path.resolve(import.meta.dirname, '../../../..');
 const apiDir = path.join(root, 'apps/api');
 export const legacyMigrations = ['0001_init_auth_roles', '0002_hra_catalogs'] as const;
 
 function loopbackTestUrl(requiredPort?: string) {
   dotenv.config({ path: path.join(root, '.env') });
-  const url = new URL(process.env.DATABASE_URL ?? '');
-  const safeHost = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname);
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    !safeHost ||
-    (requiredPort !== undefined &&
-      url.port !== requiredPort &&
-      !(process.env.CI === 'true' && url.port === '5432' && url.pathname === '/hra_citas_v2_ci')) ||
-    ['host', 'hostaddr', 'service', 'port', 'options'].some((key) => url.searchParams.has(key))
-  ) {
-    throw new Error('SPEC-003 tests require the loopback PostgreSQL service.');
-  }
-  url.search = '';
-  url.pathname = '/postgres';
-  return url;
+  return testMaintenanceUrl(process.env.DATABASE_URL, requiredPort);
 }
 
 export async function createSchedulingTestDatabase(
@@ -43,6 +31,16 @@ export async function createSchedulingTestDatabase(
     await admin.query('CREATE DATABASE "' + name + '" TEMPLATE template0');
   } catch (error) {
     await admin.end();
+    throw error;
+  }
+  try {
+    await verifyCreatedTestDatabase(url, url.href);
+  } catch (error) {
+    try {
+      await admin.query('DROP DATABASE "' + name + '"');
+    } finally {
+      await admin.end();
+    }
     throw error;
   }
   const db = createDatabaseContext(url.href);
@@ -76,6 +74,7 @@ export async function createSchedulingTestDatabase(
   return {
     db,
     url: url.href,
+    verifyTarget: (target: string | undefined) => verifyCreatedTestDatabase(url, target),
     connect,
     deploy: () => prisma('migrate', 'deploy'),
     async deployLegacy(migrations: readonly string[] = legacyMigrations) {

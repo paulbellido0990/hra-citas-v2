@@ -53,7 +53,12 @@ it('requires a canonical configuration before startup except for legacy TEST', a
     `,
       ],
       {
-        env: { ...source, NODE_ENV: 'development', API_HOST: '127.0.0.1', REPORT_SEAL_KEY: valid },
+        env: await fixture.serverEnv({
+          ...source,
+          NODE_ENV: 'development',
+          API_HOST: '127.0.0.1',
+          REPORT_SEAL_KEY: valid,
+        }),
         encoding: 'utf8',
         timeout: 8_000,
       },
@@ -74,19 +79,35 @@ it('rejects malformed configuration in the server process without echoing the pr
     );
     const sentinel = 'spec008-private-invalid-test-key';
     const result = spawnSync(process.execPath, [tsx, entry], {
-      env: {
+      env: await fixture.serverEnv({
         ...process.env,
         DATABASE_URL: fixture.app.services.env.DATABASE_URL,
         NODE_ENV: 'development',
         REPORT_SEAL_KEY: sentinel,
         API_PORT: String(fixture.port),
-      },
+      }),
       encoding: 'utf8',
       timeout: 5_000,
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('REPORT_SEAL_KEY');
     expect(result.stderr).not.toContain(sentinel);
+  } finally {
+    await fixture.dispose();
+  }
+}, 60_000);
+
+it('rejects a missing or unrelated database before preparing a test subprocess', async () => {
+  const fixture = await createReportHttpFixture();
+  try {
+    const expected = fixture.app.services.env.DATABASE_URL;
+    const sentinel = new URL('/hra_test_appointments_' + randomBytes(16).toString('hex'), expected);
+    sentinel.port = '1';
+    for (const DATABASE_URL of [undefined, '', sentinel.href]) {
+      await expect(fixture.serverEnv({ ...process.env, DATABASE_URL })).rejects.toThrow(
+        'Expected the database created by this TEST fixture.',
+      );
+    }
   } finally {
     await fixture.dispose();
   }
