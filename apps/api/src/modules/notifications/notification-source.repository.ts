@@ -31,6 +31,7 @@ type Source = {
   granted: boolean | null;
   eventGranted: boolean | null;
   referralId: string | null;
+  schedulingAttemptId: string | null;
   correlationId: string;
 };
 const kinds: Record<string, NotificationType> = {
@@ -42,6 +43,13 @@ const kinds: Record<string, NotificationType> = {
 
 /** Only domain identity/time are accepted. Current eligibility is read under the outer gate. */
 export class NotificationSourceRepository implements NotificationSourceCapturePort {
+  constructor(
+    private readonly referredCoherent?: (
+      tx: SourceCaptureContext['tx'],
+      referralId: string,
+      appointmentId: string,
+    ) => Promise<boolean>,
+  ) {}
   async capture(context: SourceCaptureContext, sourceEventId: string): Promise<void> {
     try {
       await this.captureInTransaction(context, sourceEventId);
@@ -77,7 +85,7 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
         EXISTS(SELECT 1 FROM account_roles ar JOIN roles role ON role.id=ar.role_id WHERE ar.account_id=d.id AND role.code='PACIENTE') AS "patientRole",
         ce.id AS "consentId",ce.sequence AS "consentSequence",ce.consent_version AS "consentVersion",
         c.version AS "consentRevision",c.consent_version AS "currentConsentVersion",c.granted,ce.granted AS "eventGranted",
-        p.referral_id AS "referralId",e.correlation_id AS "correlationId"
+        p.referral_id AS "referralId",attempt.id AS "schedulingAttemptId",e.correlation_id AS "correlationId"
       FROM appointment_events e JOIN appointments p ON p.id=e.appointment_id
       JOIN appointment_assignments a ON a.id=COALESCE(e.to_assignment_id,e.from_assignment_id) AND a.appointment_id=p.id
       CROSS JOIN hra_establishment h
@@ -85,6 +93,7 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
       LEFT JOIN account_hospital_links l ON l.hospital_record_id=p.patient_id
       LEFT JOIN digital_accounts d ON d.id=l.account_id
       LEFT JOIN patient_notification_consents c ON c.account_id=d.id
+      LEFT JOIN referral_scheduling_attempts attempt ON attempt.appointment_id=p.id AND attempt.referral_id=p.referral_id AND attempt.status='COMMITTED'
       LEFT JOIN LATERAL(SELECT * FROM patient_notification_consent_events history WHERE history.account_id=d.id ORDER BY sequence DESC LIMIT 1) ce ON true
       WHERE e.id=${sourceEventId}::uuid AND h.singleton_key=1
         AND e.recorded_at>=(SELECT activated_from FROM notification_mechanism_states WHERE id=1)
@@ -112,6 +121,14 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
       row.currentConsentVersion !== 'optin-v1'
     )
       reason = 'CONSENT_INELIGIBLE';
+    if (
+      reason === 'NONE' &&
+      row.referralId &&
+      (!row.schedulingAttemptId ||
+        !this.referredCoherent ||
+        !(await this.referredCoherent(tx, row.referralId, row.appointmentId)))
+    )
+      reason = 'REFERRAL_UNVERIFIED';
     const eligible = reason === 'NONE',
       id = randomUUID();
     const accountId = eligible ? row.accountId : null,
@@ -124,7 +141,7 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
     const digest = createHash('sha256')
       .update(
         JSON.stringify([
-          'notification-source/v1',
+          row.referralId ? 'notification-source/v1:referred' : 'notification-source/v1',
           row.id,
           row.appointmentId,
           row.assignmentId,
@@ -141,15 +158,16 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
           revision,
           reason,
           row.referralId,
+          ...(row.referralId ? [row.schedulingAttemptId] : []),
         ]),
       )
       .digest('hex');
     await tx.$executeRaw`
       INSERT INTO notification_source_snapshots
         (id,source_event_id,establishment_id,appointment_id,assignment_id,kind,event_at,starts_at,assignment_recorded_at,
-         account_id,link_id,verified_email,consent_event_id,consent_sequence,consent_version,consent_revision,decision,reason_code,referral_id,correlation_id,payload_digest)
+         account_id,link_id,verified_email,consent_event_id,consent_sequence,consent_version,consent_revision,decision,reason_code,referral_id,scheduling_attempt_id,correlation_id,payload_digest)
       SELECT ${id}::uuid,e.id,${row.establishmentId}::uuid,e.appointment_id,a.id,${kind}::"NotificationType",e.recorded_at,a.starts_at,a.recorded_at,
-        ${accountId}::uuid,${linkId}::uuid,${email},${consentId}::uuid,${sequence},${version},${revision},${eligible ? 'ELIGIBLE' : 'INELIGIBLE'},${reason}::"NotificationReason",${row.referralId}::uuid,e.correlation_id,${digest}
+        ${accountId}::uuid,${linkId}::uuid,${email},${consentId}::uuid,${sequence},${version},${revision},${eligible ? 'ELIGIBLE' : 'INELIGIBLE'},${reason}::"NotificationReason",${row.referralId}::uuid,${row.schedulingAttemptId}::uuid,e.correlation_id,${digest}
       FROM appointment_events e JOIN appointment_assignments a ON a.id=${row.assignmentId}::uuid WHERE e.id=${sourceEventId}::uuid
       ON CONFLICT(source_event_id) DO NOTHING
     `;

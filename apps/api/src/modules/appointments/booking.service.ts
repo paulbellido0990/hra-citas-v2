@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { captureNotificationSource } from '../../shared/notifications/source-capture.port.js';
 import type { AppointmentModality, Prisma } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
@@ -146,7 +147,7 @@ export async function confirmAppointment(
     },
   });
   if (request.modality !== 'REFERRED')
-    await context.sourceCapture?.capture(context, sourceEvent.id);
+    await captureNotificationSource(context, context.sourceCapture, sourceEvent.id);
   return {
     appointmentId,
     assignmentId: assignment.id,

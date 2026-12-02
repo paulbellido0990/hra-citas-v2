@@ -21,6 +21,7 @@ export type LockedNotification = {
   correlation_id: string;
   appointment_id: string;
   referral_id: string | null;
+  scheduling_attempt_id: string | null;
   ordinal: number;
 };
 export type CheckedEligibility = {
@@ -37,7 +38,7 @@ export async function lockAndCheckNotification(
 ): Promise<CheckedEligibility> {
   const c = r.client;
   const candidate = await c.query<LockedNotification>(
-    `SELECT n.*,s.appointment_id,s.referral_id FROM administrative_notifications n
+    `SELECT n.*,s.appointment_id,s.referral_id,s.scheduling_attempt_id FROM administrative_notifications n
     JOIN notification_source_snapshots s ON s.id=n.source_snapshot_id WHERE n.id=$1`,
     [notificationId],
   );
@@ -110,6 +111,7 @@ export async function lockAndCheckNotification(
     ...n,
     appointment_id: initial.appointment_id,
     referral_id: initial.referral_id,
+    scheduling_attempt_id: initial.scheduling_attempt_id,
     ordinal: prepared.ordinal,
   };
   let reason: NotificationReason = 'NONE';

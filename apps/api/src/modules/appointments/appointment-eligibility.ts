@@ -45,17 +45,18 @@ export async function isSlotAttendable(
 
 /** Domain-owned projection injected into notification admission; evaluated with its resource clock. */
 export const notificationPertinenceSql: NotificationPertinenceSql = (input) => {
-  if (input.referralId) return Prisma.sql`false`; // Referred coherence is integrated by T027.
+  if (input.referralId && !input.referralCoherence) return Prisma.sql`false`;
+  const coherent = input.referralId ? input.referralCoherence! : Prisma.sql`true`;
   if (input.type === 'CANCELLED')
-    return Prisma.sql`EXISTS (
+    return Prisma.sql`(${coherent}) AND EXISTS (
     SELECT 1 FROM appointments p JOIN appointment_assignments a ON a.appointment_id=p.id
     WHERE p.id=${input.appointmentId}::uuid AND p.state='CANCELLED' AND a.id=${input.assignmentId}::uuid
       AND a.ordinal=(SELECT max(latest.ordinal) FROM appointment_assignments latest WHERE latest.appointment_id=p.id))`;
   const current = Prisma.sql`EXISTS(SELECT 1 FROM appointments p JOIN appointment_occupancies o ON o.appointment_id=p.id
     WHERE p.id=${input.appointmentId}::uuid AND p.state='CONFIRMED' AND o.assignment_id=${input.assignmentId}::uuid)`;
   const impacted = Prisma.sql`EXISTS(SELECT 1 FROM appointment_impacts i WHERE i.assignment_id=${input.assignmentId}::uuid AND i.resolved_at IS NULL)`;
-  if (input.type === 'IMPACT') return Prisma.sql`(${current}) AND (${impacted})`;
+  if (input.type === 'IMPACT') return Prisma.sql`(${coherent}) AND (${current}) AND (${impacted})`;
   const slot = Prisma.sql`(SELECT a.slot_id FROM appointment_assignments a WHERE a.id=${input.assignmentId}::uuid)`;
-  return Prisma.sql`(${current}) AND NOT (${impacted}) AND EXISTS (
+  return Prisma.sql`(${coherent}) AND (${current}) AND NOT (${impacted}) AND EXISTS (
     ${schedulingEligibility(input.at, 'care', slot)} SELECT 1 FROM candidates WHERE id=${slot} AND valid)`;
 };

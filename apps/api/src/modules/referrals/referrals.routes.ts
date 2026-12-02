@@ -1,4 +1,5 @@
 import { Router, type Request } from 'express';
+import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
 import { z } from 'zod';
 import { HttpError } from '../../shared/http/errors.js';
 import type { AuditAction } from '../../generated/prisma/client.js';
@@ -76,6 +77,7 @@ export function referralsRouter(
   abuse: AbuseProtectionStore,
   key: string,
   testClock?: () => Date,
+  sourceCapture?: NotificationSourceCapturePort,
 ) {
   const router = Router();
   const clock = testClock ?? (() => new Date());
@@ -192,6 +194,7 @@ export function referralsRouter(
       resolveCorrelationId(),
     );
     const result = await scheduleReferral({
+      sourceCapture,
       prisma,
       audit: auditRepository,
       actor,

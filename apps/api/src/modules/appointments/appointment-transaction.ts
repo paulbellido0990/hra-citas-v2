@@ -55,6 +55,7 @@ export async function runAppointmentTransaction<T>(options: {
     projection: Prisma.JsonValue,
   ) => Promise<void>;
   mutate: (context: AppointmentTransactionContext, authorized: T) => Promise<Mutation>;
+  afterReceipt?: (context: AppointmentTransactionContext, result: Mutation) => Promise<void>;
 }) {
   const { actor, audit, action, operation, prisma, permission, requireMfa } = options;
   const actorAccountId = actor.session.accountId;
@@ -113,6 +114,7 @@ export async function runAppointmentTransaction<T>(options: {
             recordedAt: now,
           },
         });
+        await options.afterReceipt?.(context, result);
         return { status: result.status, body: result.body, replayed: false };
       },
       { maxWait: 15_000, timeout: 20_000 },

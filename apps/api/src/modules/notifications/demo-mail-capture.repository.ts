@@ -66,6 +66,7 @@ export class DemoMailCaptureRepository {
       appointmentId: n.appointment_id,
       assignmentId: n.assignment_id,
       referralId: n.referral_id,
+      schedulingAttemptId: n.scheduling_attempt_id,
       at: Prisma.raw('resource_clock.started_at'),
     });
     const id = randomUUID();

@@ -4,6 +4,15 @@ import express, { Router, type Express } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
 import { NotificationSourceRepository } from './modules/notifications/notification-source.repository.js';
+import {
+  inspectReferralScheduling,
+  referredNotificationPertinenceSql,
+} from './modules/referrals/referral-scheduling.service.js';
+import { notificationPertinenceSql } from './modules/appointments/appointment-eligibility.js';
+import type {
+  NotificationSourceCapturePort,
+  NotificationPertinenceSql,
+} from './shared/notifications/source-capture.port.js';
 import type { AppEnv } from './config/env.js';
 import {
   createActiveSessionContextMiddleware,
@@ -69,6 +78,8 @@ import {
 } from './shared/security/csrf.js';
 
 export interface AppServices {
+  notificationSource: NotificationSourceCapturePort;
+  notificationPertinence: NotificationPertinenceSql;
   env: AppEnv;
   db: DatabaseContext;
   logger: Logger;
@@ -102,6 +113,20 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const { env, db } = options;
   const logger = options.logger ?? createLogger();
   const auditRepository = new AuditRepository(db.prisma);
+  const notificationSource = new NotificationSourceRepository(
+    async (tx, referralId, appointmentId) => {
+      const history = await inspectReferralScheduling(tx, referralId);
+      return (
+        !history.inconsistent &&
+        [...history.projections.values()].some((value) => value.appointmentId === appointmentId)
+      );
+    },
+  );
+  const notificationPertinence: NotificationPertinenceSql = (input) =>
+    notificationPertinenceSql({
+      ...input,
+      referralCoherence: referredNotificationPertinenceSql(input),
+    });
   const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
   const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
   const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
@@ -124,6 +149,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   };
 
   const services: AppServices = {
+    notificationSource,
+    notificationPertinence,
     env,
     db,
     logger,
@@ -238,8 +265,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   );
   apiRouter.use(csrf.csrfProtectionMiddleware);
   apiRouter.use(schedulingRouter(authzDeps, options.clock));
-  apiRouter.use(appointmentsRouter(authzDeps, options.clock, new NotificationSourceRepository()));
-  apiRouter.use(referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock));
+  apiRouter.use(appointmentsRouter(authzDeps, options.clock, notificationSource));
+  apiRouter.use(
+    referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock, notificationSource),
+  );
 
   apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
 

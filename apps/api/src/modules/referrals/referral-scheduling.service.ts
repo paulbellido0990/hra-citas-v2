@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import { Prisma as Sql } from '../../generated/prisma/client.js';
+import {
+  captureNotificationSource,
+  type NotificationSourceCapturePort,
+  type NotificationPertinenceSql,
+} from '../../shared/notifications/source-capture.port.js';
 import type {
   Prisma,
   PrismaClient,
@@ -66,6 +72,34 @@ export function attemptProjection(attempt: ReferralSchedulingAttempt) {
     simulationLabel: referralLabel,
   };
 }
+
+/** Same domain associations/receipt invariants as inspectReferralScheduling, inside resource SQL. */
+export const referredNotificationPertinenceSql: NotificationPertinenceSql = (input) => {
+  if (!input.referralId) return Sql.sql`true`;
+  if (!input.schedulingAttemptId) return Sql.sql`false`;
+  return Sql.sql`EXISTS(
+    SELECT 1 FROM referral_scheduling_attempts attempt
+    JOIN appointments p ON p.id=attempt.appointment_id AND p.referral_id=attempt.referral_id
+    JOIN referrals ref ON ref.id=attempt.referral_id AND ref.patient_id=p.patient_id
+    JOIN appointment_assistance_grants g ON g.id=attempt.grant_id AND g.referral_id=ref.id
+    JOIN appointment_assignments original ON original.appointment_id=p.id AND original.ordinal=1
+    JOIN appointment_tickets ticket ON ticket.assignment_id=original.id
+    JOIN appointment_receipts receipt ON receipt.actor_account_id=attempt.actor_account_id AND receipt.operation='scheduleReferredAppointment' AND receipt.key_digest=attempt.key_digest
+    WHERE attempt.id=${input.schedulingAttemptId}::uuid AND attempt.status='COMMITTED'
+      AND ref.id=${input.referralId}::uuid AND p.id=${input.appointmentId}::uuid AND p.modality='REFERRED'
+      AND original.slot_id=g.target_slot_id AND g.employee_account_id=attempt.actor_account_id
+      AND g.referral_version=attempt.requested_version AND g.patient_id=p.patient_id
+      AND g.result_appointment_id=p.id AND g.consumed_at IS NOT NULL
+      AND receipt.result_status=201 AND receipt.intent_digest=attempt.intent_digest
+      AND receipt.result_projection->>'status'='COMMITTED'
+      AND receipt.result_projection->>'attemptId'=attempt.id::text
+      AND receipt.result_projection->>'referralId'=ref.id::text
+      AND receipt.result_projection->>'appointmentId'=p.id::text
+      AND receipt.result_projection->>'ticketId'=ticket.id::text
+      AND receipt.result_projection->>'simulationLabel'=${referralLabel}
+      AND NOT EXISTS(SELECT 1 FROM appointments newer WHERE newer.referral_id=ref.id AND newer.id<>p.id AND newer.state<>'CANCELLED' AND newer.created_at>=p.created_at)
+  )`;
+};
 
 export async function inspectReferralScheduling(tx: Tx, referralId: string) {
   const [attempts, appointments] = await Promise.all([
@@ -142,6 +176,7 @@ export async function inspectReferralScheduling(tx: Tx, referralId: string) {
 }
 
 type Booking = {
+  sourceCapture?: NotificationSourceCapturePort;
   prisma: PrismaClient;
   audit: AuditRepository;
   actor: AccessActor;
@@ -262,6 +297,14 @@ export async function scheduleReferral(options: Booking) {
       suppliedKey: key,
       intent,
       clock: options.clock,
+      sourceCapture: options.sourceCapture,
+      afterReceipt: async (ctx, result) => {
+        const event = await ctx.tx.appointmentEvent.findFirstOrThrow({
+          where: { appointmentId: result.targetId, kind: 'CONFIRMED' },
+          select: { id: true },
+        });
+        await captureNotificationSource(ctx, options.sourceCapture, event.id);
+      },
       advisoryLockKey: lock,
       resolveTargetAccount: targetAccount,
       authorizeObject: async ({ tx, now, establishmentId }) => {
