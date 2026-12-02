@@ -175,11 +175,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas de arranque
 
-- [ ] T040 [US3] RED — En `apps/api/tests/integration/report-key-startup.integration.test.ts`, probar arranque mediante proceso `server.ts` con entorno aislado y mediante `createApp` con configuración inyectada. Cubrir clave canónica, ausente fuera de TEST, inválida, ausencia TEST heredada y falta de fugas. Asegurar que las suites existentes arrancan con su configuración TEST. Depende de T036, T013.
+- [X] T040 [US3] RED — En `apps/api/tests/integration/report-key-startup.integration.test.ts`, probar arranque mediante proceso `server.ts` con entorno aislado y mediante `createApp` con configuración inyectada. Cubrir clave canónica, ausente fuera de TEST, inválida, ausencia TEST heredada y falta de fugas. Asegurar que las suites existentes arrancan con su configuración TEST. Depende de T036, T013.
 
 ### Configuración e inyección
 
-- [ ] T041 [US3] GREEN — Validar y transportar REPORT_SEAL_KEY según R3 en `apps/api/src/config/env.ts`, `apps/api/src/server.ts` y `.env.example`. Generar e inyectar clave efímera en `apps/api/tests/integration/report-http-fixture.ts` y pasarla en procesos secundarios SPEC-008. Mantener arranque TEST heredado sin firma ni exportación mientras no se provea clave. Verificar comprobaciones de arranque antes del siguiente RED. Depende de T040.
+- [X] T041 [US3] GREEN — Validar y transportar REPORT_SEAL_KEY según R3 en `apps/api/src/config/env.ts`, `apps/api/src/server.ts` y `.env.example`. Generar e inyectar clave efímera en `apps/api/tests/integration/report-http-fixture.ts` y pasarla en procesos secundarios SPEC-008. Mantener arranque TEST heredado sin firma ni exportación mientras no se provea clave. Verificar comprobaciones de arranque antes del siguiente RED. Depende de T040.
 
 ### Pruebas de emisión
 

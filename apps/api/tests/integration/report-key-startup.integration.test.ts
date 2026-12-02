@@ -30,6 +30,36 @@ it('requires a canonical configuration before startup except for legacy TEST', a
       expect(() => parseEnv({ ...source, REPORT_SEAL_KEY: bad })).toThrow(/REPORT_SEAL_KEY/);
     }
     expect(fixture.app.services.env.REPORT_SEAL_KEY).toMatch(/^[0-9a-f]{64}$/);
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '--eval',
+        `
+      import { once } from 'node:events';
+      import { startServer } from './src/server.ts';
+      import { getEnv } from './src/config/env.ts';
+      import { getDatabaseContext } from './src/shared/db/prisma.ts';
+      const started = startServer({ env: { ...getEnv(), API_PORT: 0 }, db: getDatabaseContext() });
+      await once(started.server, 'listening');
+      try {
+        const reply = await fetch('http://127.0.0.1:' + started.server.address().port + '/health');
+        if (!reply.ok) process.exitCode = 1;
+      } finally {
+        await started.close();
+      }
+    `,
+      ],
+      {
+        env: { ...source, NODE_ENV: 'development', API_HOST: '127.0.0.1', REPORT_SEAL_KEY: valid },
+        encoding: 'utf8',
+        timeout: 8_000,
+      },
+    );
+    expect(child.status).toBe(0);
+    expect(child.stdout + child.stderr).not.toContain(valid);
   } finally {
     await fixture.dispose();
   }
