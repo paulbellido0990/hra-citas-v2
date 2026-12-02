@@ -1,7 +1,68 @@
 import type { Pool, PoolClient } from 'pg';
+import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import { appointmentReport } from '../../src/modules/reports/appointment-report.service.js';
+import { authorizeReportAction } from '../../src/modules/reports/reports.routes.js';
 import { createReportTransaction } from '../../src/modules/reports/report-transaction.js';
 import { createReportHttpFixture } from './report-http-fixture.js';
+
+it('executes authorization, aggregation and evidence on the same PostgreSQL backend', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const created = await f.createActor('ADMISION_HRA');
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    await f.db.prisma.reportScope.create({
+      data: {
+        accountId: created.id,
+        establishmentId: hra.id,
+        action: 'appointments_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
+    const validated = await f.app.services.sessionService.validateSession({
+      rawToken: created.session,
+      touchActivity: false,
+    });
+    if (!validated.valid) throw new Error('Expected the verified TEST session.');
+    const actor = { session: validated.session };
+    const correlationId = randomUUID();
+    const transaction = createReportTransaction(f.db.pool);
+    const paths = await transaction.run(
+      actor.session.sessionId,
+      new AbortController().signal,
+      async (sql) => {
+        const pid = async () =>
+          (await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid;
+        const initial = await pid();
+        const grant = await authorizeReportAction(sql, actor, 'appointments_read');
+        const authorized = await pid();
+        const summary = await appointmentReport(sql, grant.establishmentId, {});
+        const aggregated = await pid();
+        await f.app.services.auditRepository.recordPgSuccessInTransaction(sql, {
+          correlationId,
+          action: 'REPORT_QUERIED',
+          targetResource: 'reports',
+          actorAccountId: created.id,
+          metadata: {
+            scope: 'reports',
+            reportVariant: 'REPORT',
+            reportFamily: 'appointments',
+            reportCount: summary.appointments.values.visibleTotal,
+          },
+        });
+        return [initial, authorized, aggregated, await pid()];
+      },
+    );
+    expect(paths[0]).toBeGreaterThan(0);
+    expect(new Set(paths).size).toBe(1);
+    expect(
+      await f.db.prisma.securityAuditLog.count({ where: { correlationId, outcome: 'SUCCESS' } }),
+    ).toBe(1);
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
 
 it('returns within budget for a saturated pool and a blocked row, then reuses the business pool', async () => {
   const f = await createReportHttpFixture();
