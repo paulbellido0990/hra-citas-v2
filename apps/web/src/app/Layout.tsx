@@ -78,6 +78,9 @@ export function Layout() {
     capabilities?.actions.includes('appointments_read')
       ? [{ to: '/admin/reportes/citas', label: 'Reportes de citas' }]
       : []),
+    ...(capabilities?.account === reportAccount && capabilities?.actions.includes('referrals_read')
+      ? [{ to: '/admin/reportes/referencias', label: 'Reportes de referencias' }]
+      : []),
     { to: '/login', label: sessionLabel, end: true },
   ];
   const mainRef = useRef<HTMLElement>(null);

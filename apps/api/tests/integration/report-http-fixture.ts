@@ -4,7 +4,10 @@ import type { Server } from 'node:http';
 import request from 'supertest';
 import { createApp } from '../../src/app.js';
 import { parseEnv } from '../../src/config/env.js';
-import { seedSyntheticData } from '../../prisma/seeds/synthetic.seed.js';
+import {
+  seedSyntheticData,
+  seedSyntheticReferralOrigins,
+} from '../../prisma/seeds/synthetic.seed.js';
 import { createLogger } from '../../src/shared/observability/logger.js';
 import { hashPassword } from '../../src/shared/security/password.js';
 import { generateTotpCode } from '../../src/shared/security/totp.js';
@@ -55,6 +58,7 @@ export async function createReportHttpFixture() {
       throw new Error('La fixture no posee la base TEST.');
     fixture.deploy();
     await seedSyntheticData(fixture.db.prisma);
+    await seedSyntheticReferralOrigins(fixture.db.prisma);
     const env = parseEnv({
       ...process.env,
       DATABASE_URL: fixture.url,
