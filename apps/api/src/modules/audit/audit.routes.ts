@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AuditAction, AuditOutcome } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import {
+  minimizeAuthorizationAudit,
   requireMfa,
   requirePermission,
   requireSession,
@@ -36,6 +37,33 @@ const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 export function createAuditRouter(service: AuditQueryService, deps: AuthzMiddlewareDependencies) {
   const router = Router();
   const { resource, action } = READ_SECURITY_AUDIT;
+  router.get(
+    route + '/actions',
+    (_req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      next();
+    },
+    minimizeAuthorizationAudit,
+    requireSession(deps, { touchActivity: false }),
+    requirePermission(deps, resource, action),
+    requireMfa(deps),
+    async (req, res) => {
+      const actor = { session: (req as AuthenticatedRequest).authSession! };
+      try {
+        if (Object.keys(req.query).length)
+          throw new HttpError(400, 'VALIDATION_ERROR', 'Revisa los parámetros de auditoría.');
+        res.json(await service.actionCatalog(actor));
+      } catch (error) {
+        await rethrowWithAccessAudit(
+          deps.auditRepository,
+          actor,
+          resource,
+          error,
+          'AUDIT_LOG_QUERIED',
+        );
+      }
+    },
+  );
   router.get(
     route,
     requireSession(deps),

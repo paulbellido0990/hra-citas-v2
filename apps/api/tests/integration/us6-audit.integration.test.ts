@@ -209,6 +209,38 @@ it('pages precisely across tied and sub-millisecond timestamps while new events 
     .expect(400);
 });
 
+it('filters and pages SPEC-008 audit evidence without projecting report metadata', async () => {
+  const auditor = await browser('spec008-audit-admin');
+  const correlationId = randomUUID();
+  await prisma.securityAuditLog.createMany({
+    data: [
+      { action: 'OBSERVABILITY_QUERIED', occurredAt: new Date('2026-12-02T12:00:02Z') },
+      { action: 'REPORT_QUERIED', occurredAt: new Date('2026-12-02T12:00:01Z') },
+      { action: 'REPORT_QUERIED', occurredAt: new Date('2026-12-02T12:00:00Z') },
+    ].map(({ action, occurredAt }) => ({
+      action: action as 'OBSERVABILITY_QUERIED' | 'REPORT_QUERIED',
+      occurredAt,
+      targetResource: 'reports',
+      outcome: 'SUCCESS',
+      actorAccountId: auditor.account.id,
+      correlationId,
+      metadata: { scope: 'reports', reportCount: 3 },
+    })),
+  });
+  const params = { action: 'REPORT_QUERIED', correlationId, limit: 1 };
+  const first = (await auditor.get(params).expect(200)).body;
+  const second = (await auditor.get({ ...params, cursor: first.nextCursor }).expect(200)).body;
+  expect(first.items).toHaveLength(1);
+  expect(second.items).toHaveLength(1);
+  expect(second.nextCursor).toBeNull();
+  expect(first.items[0].id).not.toBe(second.items[0].id);
+  for (const result of [first, second]) {
+    expect(result.items[0]).toMatchObject({ correlationId, action: 'REPORT_QUERIED' });
+    expect(result.items[0]).not.toHaveProperty('metadata');
+    expect(result.items[0]).not.toHaveProperty('ipAddress');
+  }
+});
+
 it('defaults to 50, supports empty results and rejects invalid filters or limits', async () => {
   const auditor = await browser('limits-admin');
   const key = randomUUID();

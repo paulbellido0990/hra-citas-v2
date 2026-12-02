@@ -125,11 +125,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T028
 
-- [ ] T028 [P] [US2] RED — Probar `auditActionCatalog` en `apps/api/tests/contract/report-audit-catalog.contract.test.ts`, con denegación MFA y catálogo completo. Comprobar evento ACTION_CATALOG, actor, correlación, rechazo, variante mínima y ausencia de entrega si falla la escritura. Extender `apps/api/tests/integration/us6-audit.integration.test.ts` con acciones vigentes, correlación, rollback, proyección, escritura denegada y continuidad de filtros y cursor. Depende de T016.
+- [X] T028 [P] [US2] RED — Probar `auditActionCatalog` en `apps/api/tests/contract/report-audit-catalog.contract.test.ts`, con denegación MFA y catálogo completo. Comprobar evento ACTION_CATALOG, actor, correlación, rechazo, variante mínima y ausencia de entrega si falla la escritura. Extender `apps/api/tests/integration/us6-audit.integration.test.ts` con acciones vigentes, correlación, rollback, proyección, escritura denegada y continuidad de filtros y cursor. Depende de T016.
 
 ### Implementación · T029
 
-- [ ] T029 [US2] GREEN — Servir el catálogo generado bajo `security_audit:read` y MFA con auditoría previa en `apps/api/src/modules/audit/audit.routes.ts` y `apps/api/src/modules/audit/audit-query.service.ts`. Respetar [data-model.md](data-model.md) `AuditActionCatalog.actions`. Mantener la ruta, filtros y proyección heredados. Depende de T028.
+- [X] T029 [US2] GREEN — Servir el catálogo generado bajo `security_audit:read` y MFA con auditoría previa en `apps/api/src/modules/audit/audit.routes.ts` y `apps/api/src/modules/audit/audit-query.service.ts`. Respetar [data-model.md](data-model.md) `AuditActionCatalog.actions`. Mantener la ruta, filtros y proyección heredados. Depende de T028.
 
 ### Pruebas de selector
 

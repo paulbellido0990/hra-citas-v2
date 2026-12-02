@@ -114,7 +114,7 @@ it('observes the assembled app on finish, aliases HEAD, and confines unmatched t
         return count + (route?.methods?._all ? 0 : Object.keys(route?.methods ?? {}).length);
       }, 0);
     expect(initial.series).toHaveLength(countEndpoints(app.app.router.stack) + 2);
-    expect(initial.series).toHaveLength(108);
+    expect(initial.series).toHaveLength(109);
     await web.get('/health').expect(200);
     await web.head('/health').expect(200);
     await web.get('/api/v1/admin/observability/metrics').expect(401);
