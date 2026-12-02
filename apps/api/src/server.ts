@@ -42,6 +42,7 @@ export function startServer(options?: CreateAppOptions): StartedServer {
   }
   reconcile();
   const sweepTimer = setInterval(reconcile, 30_000).unref();
+  services.notificationWorker.start();
 
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {

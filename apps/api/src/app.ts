@@ -7,6 +7,13 @@ import { NotificationSourceRepository } from './modules/notifications/notificati
 import { NotificationEvidenceRepository } from './modules/notifications/notification-evidence.repository.js';
 import { NotificationOperationsService } from './modules/notifications/notification-operations.service.js';
 import { createNotificationsRouter } from './modules/notifications/notifications.routes.js';
+import { NotificationMechanismService } from './modules/notifications/notification-mechanism.service.js';
+import { NotificationIntentService } from './modules/notifications/notification-intent.service.js';
+import { NotificationAttemptService } from './modules/notifications/notification-attempt.service.js';
+import { DemoMailCaptureRepository } from './modules/notifications/demo-mail-capture.repository.js';
+import { NotificationRecoveryService } from './modules/notifications/notification-recovery.service.js';
+import { NotificationDispatchService } from './modules/notifications/notification-dispatch.service.js';
+import { NotificationWorker } from './modules/notifications/notification-worker.js';
 import {
   inspectReferralScheduling,
   referredNotificationPertinenceSql,
@@ -83,6 +90,8 @@ import {
 export interface AppServices {
   notificationSource: NotificationSourceCapturePort;
   notificationPertinence: NotificationPertinenceSql;
+  notificationMechanism: NotificationMechanismService;
+  notificationWorker: NotificationWorker;
   env: AppEnv;
   db: DatabaseContext;
   logger: Logger;
@@ -130,6 +139,42 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       ...input,
       referralCoherence: referredNotificationPertinenceSql(input),
     });
+  const notificationEvidence = new NotificationEvidenceRepository(auditRepository);
+  const notificationMechanism = new NotificationMechanismService(db.prisma);
+  const notificationIntents = new NotificationIntentService(db.prisma, notificationEvidence);
+  const notificationAttempts = new NotificationAttemptService(
+    env.DATABASE_URL,
+    notificationEvidence,
+  );
+  const notificationCaptures = new DemoMailCaptureRepository(
+    env.CSRF_SECRET,
+    notificationEvidence,
+    notificationPertinence,
+  );
+  const notificationRecovery = new NotificationRecoveryService(
+    env.DATABASE_URL,
+    notificationEvidence,
+  );
+  const notificationDispatch = new NotificationDispatchService(
+    db.prisma,
+    notificationAttempts,
+    notificationCaptures,
+    notificationRecovery,
+    env.WEB_BASE_URL,
+    undefined,
+    notificationEvidence,
+  );
+  const notificationWorker = new NotificationWorker(
+    db.prisma,
+    notificationMechanism,
+    notificationIntents,
+    notificationDispatch,
+    undefined,
+    25,
+    () => {
+      logger.error('No fue posible procesar el ciclo de notificaciones administrativas.');
+    },
+  );
   const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
   const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
   const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
@@ -154,6 +199,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const services: AppServices = {
     notificationSource,
     notificationPertinence,
+    notificationMechanism,
+    notificationWorker,
     env,
     db,
     logger,
@@ -300,7 +347,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const accounts = new AccountAdminService(auditRepository, sessionService);
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
   apiRouter.use(createHospitalRecordAdminRouter(hospitalRecordAdmin, authzDeps));
-  const notificationEvidence = new NotificationEvidenceRepository(auditRepository);
   const notificationOperations = new NotificationOperationsService(
     db.prisma,
     auditRepository,
@@ -346,5 +392,12 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(csrf.csrfErrorHandler);
   app.use(createErrorHandler(logger));
 
-  return { app, services, drainBackgroundWork: () => contactWork.drain() };
+  return {
+    app,
+    services,
+    drainBackgroundWork: async () => {
+      await notificationWorker.stop();
+      await contactWork.drain();
+    },
+  };
 }
