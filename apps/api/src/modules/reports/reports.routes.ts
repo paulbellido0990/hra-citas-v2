@@ -2,24 +2,18 @@ import { Router, type ErrorRequestHandler } from 'express';
 import { z } from 'zod';
 import type { ReportScopeAction } from '../../generated/prisma/client.js';
 import { HttpError, sendApiError } from '../../shared/http/errors.js';
-import {
-  minimizeAuthorizationAudit,
-  requireMfa,
-  requireSession,
-  type AuthenticatedRequest,
-  type AuthzMiddlewareDependencies,
-} from '../access-control/authz.middleware.js';
+import type { AuthzMiddlewareDependencies } from '../access-control/authz.middleware.js';
 import { forbiddenAccess } from '../access-control/rbac-policy.js';
 import { eligibleReportScope } from '../access-control/report-scopes.service.js';
 import {
   authorizePgReportSession,
   revalidateReportSession,
-  rethrowWithAccessAudit,
-  type AccessActor,
+  type ReportActor,
 } from '../access-control/transactional-authz.js';
 import { appointmentReport } from './appointment-report.service.js';
 import { referralReport } from './referral-report.service.js';
 import { createReportSeal } from './report-seal.js';
+import { withReportRequest } from './report-request.js';
 import type { createReportTransaction, ReportContext, ReportSql } from './report-transaction.js';
 
 const appointmentFilters = z
@@ -84,7 +78,7 @@ export const reportPersistenceErrors: ErrorRequestHandler = (error: unknown, _re
 
 export async function authorizeReportAction(
   sql: ReportSql,
-  actor: AccessActor,
+  actor: ReportActor,
   action: ReportScopeAction,
 ) {
   const roles = await authorizePgReportSession(sql, actor);
@@ -93,7 +87,7 @@ export async function authorizeReportAction(
   return grant;
 }
 
-async function findReportGrant(sql: ReportSql, actor: AccessActor, action: ReportScopeAction) {
+async function findReportGrant(sql: ReportSql, actor: ReportActor, action: ReportScopeAction) {
   const grant = await sql.query<{ establishmentId: string; generation: string }>(
     `SELECT h.id AS "establishmentId", s.generation
      FROM report_scopes s JOIN hra_establishment h ON h.id=s.establishment_id
@@ -126,26 +120,19 @@ export function createReportsRouter(
 ) {
   const router = Router();
   const seal = key ? createReportSeal(key) : undefined;
-  const access = [
-    ((_req, res, next) => {
-      res.set('Cache-Control', 'no-store');
-      next();
-    }) satisfies import('express').RequestHandler,
-    minimizeAuthorizationAudit,
-    requireSession(deps, { touchActivity: false }),
-    requireMfa(deps),
-  ];
   async function query<T>(
-    actor: AccessActor,
-    signal: AbortSignal,
+    actor: ReportActor,
+    { signal, deadline }: { signal: AbortSignal; deadline: number },
     action: ReportScopeAction,
     load: (
       sql: ReportContext,
       grant: { establishmentId: string; generation: string },
     ) => Promise<{ data: T; evidence: ReportEvidence }>,
   ) {
-    try {
-      return await transactions.run(actor.session.sessionId, signal, async (sql) => {
+    return transactions.run(
+      actor.session.sessionId,
+      signal,
+      async (sql) => {
         const grant = await authorizeReportAction(sql, actor, action);
         const { data, evidence } = await load(sql, grant);
         await revalidateReportSession(sql, actor);
@@ -156,42 +143,24 @@ export function createReportsRouter(
           metadata: { scope: 'reports', ...evidence },
         });
         return data;
-      });
-    } catch (error) {
-      if (signal.aborted || (error instanceof HttpError && [429, 503].includes(error.statusCode)))
-        throw error;
-      return rethrowWithAccessAudit(
-        deps.auditRepository,
-        actor,
-        'reports',
-        error,
-        'REPORT_QUERIED',
-      );
-    }
+      },
+      deadline,
+    );
   }
-  router.get('/admin/reports/:family/filters/:dimension', ...access, async (req, res) => {
-    const actor = { session: (req as AuthenticatedRequest).authSession! };
-    const family = familySchema.safeParse(req.params.family);
-    const dimension = dimensionSchema.safeParse(req.params.dimension);
-    if (
-      !family.success ||
-      !dimension.success ||
-      (family.data === 'appointments' && dimension.data === 'origin')
-    )
-      return rethrowWithAccessAudit(
-        deps.auditRepository,
-        actor,
-        'reports',
-        badQuery(),
-        'REPORT_QUERIED',
-      );
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    res.once('close', abort);
-    try {
+  router.get(
+    '/admin/reports/:family/filters/:dimension',
+    withReportRequest(deps, transactions, async (req, res, actor, context) => {
+      const family = familySchema.safeParse(req.params.family);
+      const dimension = dimensionSchema.safeParse(req.params.dimension);
+      if (
+        !family.success ||
+        !dimension.success ||
+        (family.data === 'appointments' && dimension.data === 'origin')
+      )
+        throw badQuery();
       const data = await query(
         actor,
-        controller.signal,
+        context,
         (family.data + '_read') as ReportScopeAction,
         async (sql, { establishmentId }) => {
           const parsed = catalogFilters.safeParse(req.query);
@@ -222,21 +191,16 @@ export function createReportsRouter(
           };
         },
       );
-      if (!controller.signal.aborted) res.json(data);
-    } finally {
-      res.removeListener('close', abort);
-    }
-  });
+      if (!context.signal.aborted) res.json(data);
+    }),
+  );
   for (const family of ['appointments', 'referrals'] as const) {
-    router.get('/admin/reports/' + family, ...access, async (req, res) => {
-      const actor = { session: (req as AuthenticatedRequest).authSession! };
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      res.once('close', abort);
-      try {
+    router.get(
+      '/admin/reports/' + family,
+      withReportRequest(deps, transactions, async (req, res, actor, context) => {
         const data = await query(
           actor,
-          controller.signal,
+          context,
           `${family}_read`,
           async (sql, { establishmentId, generation }) => {
             const report =
@@ -280,11 +244,9 @@ export function createReportsRouter(
             };
           },
         );
-        if (!controller.signal.aborted) res.json(data);
-      } finally {
-        res.removeListener('close', abort);
-      }
-    });
+        if (!context.signal.aborted) res.json(data);
+      }),
+    );
   }
   return router;
 }

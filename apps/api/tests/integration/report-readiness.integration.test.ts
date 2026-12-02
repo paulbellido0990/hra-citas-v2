@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Client, type Pool, type PoolClient } from 'pg';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
@@ -10,6 +11,8 @@ it('reports a saturated business pool as not ready and recovers on the next prob
   const leases: PoolClient[] = [];
   try {
     const web = request(fixture.app.app);
+    const actor = await fixture.createActor('ADMISION_HRA');
+    const correlationId = randomUUID();
     const pool = fixture.db.pool;
     await web.get('/ready').expect(200, { status: 'ready' });
     for (let i = 0; i < pool.options.max; i += 1) leases.push(await pool.connect());
@@ -20,9 +23,18 @@ it('reports a saturated business pool as not ready and recovers on the next prob
       .expect('Cache-Control', 'no-store');
     expect(performance.now() - start).toBeLessThan(5_000);
     expect(pool.waitingCount).toBe(0);
+    const response = await web
+      .get('/api/v1/admin/reports/appointments')
+      .set('X-Correlation-Id', correlationId)
+      .set('Cookie', 'hra_sid=' + actor.session)
+      .expect(503);
+    expect(response.body).toMatchObject({ code: 'REPORT_UNAVAILABLE', correlationId });
+    expect(response.body.report).toBeUndefined();
+    expect(pool.waitingCount).toBe(0);
     await web.get('/health').expect(200, { status: 'ok', service: 'hra-citas-v2-api' });
     for (const lease of leases.splice(0)) lease.release();
     await web.get('/ready').expect(200, { status: 'ready' });
+    expect(await fixture.db.prisma.securityAuditLog.count({ where: { correlationId } })).toBe(0);
     expect(pool.totalCount - pool.idleCount).toBe(0);
   } finally {
     for (const lease of leases) lease.release();
@@ -42,6 +54,8 @@ it('keeps liveness during a scoped PostgreSQL outage and then reconnects', async
     await maintenance.connect();
     expect(name).toBe(fixture.name);
     const web = request(fixture.app.app);
+    const actor = await fixture.createActor('ADMISION_HRA');
+    const correlationId = randomUUID();
     await web.get('/ready').expect(200);
     await maintenance.query(`ALTER DATABASE "${name}" ALLOW_CONNECTIONS false`);
     try {
@@ -52,6 +66,13 @@ it('keeps liveness during a scoped PostgreSQL outage and then reconnects', async
       await web.get('/health').expect(200);
       const started = performance.now();
       await web.get('/ready').expect(503, { status: 'not_ready' });
+      const response = await web
+        .get('/api/v1/admin/reports/appointments')
+        .set('X-Correlation-Id', correlationId)
+        .set('Cookie', 'hra_sid=' + actor.session)
+        .expect(503);
+      expect(response.body).toMatchObject({ code: 'REPORT_UNAVAILABLE', correlationId });
+      expect(response.body.report).toBeUndefined();
       expect(performance.now() - started).toBeLessThan(5_000);
     } finally {
       await maintenance.query(`ALTER DATABASE "${name}" ALLOW_CONNECTIONS true`);

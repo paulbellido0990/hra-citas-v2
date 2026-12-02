@@ -19,8 +19,38 @@ const cleanupMs = 1_000;
 const acquisitionMs = 1_000;
 const retryable = new Set(['40001', '40P01']);
 const sqlTimeout = new Set(['55P03', '57014']);
-const unavailable = () =>
+export const reportUnavailable = () =>
   new HttpError(503, 'REPORT_UNAVAILABLE', 'No fue posible consultar el reporte.');
+
+type TerminalState =
+  | 'admission'
+  | 'authorization'
+  | 'rolled_back'
+  | 'transport'
+  | 'disconnected'
+  | 'acquisition'
+  | 'persistence_unavailable'
+  | 'deadline'
+  | 'rollback_unconfirmed'
+  | 'commit_uncertain';
+
+export class ReportFailure extends HttpError {
+  constructor(
+    error: HttpError,
+    readonly state: TerminalState,
+    readonly disposition: 'no_lease' | 'released' | 'discarding',
+    readonly cleanup: Promise<void> = Promise.resolve(),
+  ) {
+    super(error.statusCode, error.code, error.message, error.retryAfterSeconds);
+  }
+}
+
+export function reportDeadline() {
+  return performance.now() + requestMs;
+}
+
+const internalError = () =>
+  new HttpError(500, 'INTERNAL_SERVER_ERROR', 'No fue posible completar la operación.');
 
 function code(error: unknown) {
   return typeof error === 'object' &&
@@ -36,32 +66,41 @@ function runAttempt<T>(
   signal: AbortSignal,
   deadline: number,
   operation: (sql: ReportContext) => Promise<T>,
+  reserve = cleanupMs,
 ) {
   let lease: PoolClient | undefined;
   let cleanup = Promise.resolve();
   let checkout: Promise<PoolClient> | undefined;
   let terminal = false;
   let retry = false;
+  const execution: { phase: 'checkout' | 'work' | 'rollback' | 'commit' } = { phase: 'checkout' };
+  const workDeadline = deadline - reserve;
   const result = new Promise<T>((resolve, reject) => {
     function destroy(client: PoolClient) {
       return new Promise<void>((done) => {
-        client.on('error', abort);
+        client.on('error', transport);
         client.once('end', () => {
-          client.removeListener('error', abort);
+          client.removeListener('error', transport);
           done();
         });
         client.release(true);
       });
     }
-    function settle(error: unknown, discard: boolean, value?: T) {
+    function settle(
+      state: TerminalState | undefined,
+      discard: boolean,
+      error?: HttpError,
+      value?: T,
+    ) {
       if (terminal) return;
       terminal = true;
       clearTimeout(deadlineTimer);
+      clearTimeout(workTimer);
       clearTimeout(checkoutTimer);
-      signal.removeEventListener('abort', abort);
+      signal.removeEventListener('abort', disconnect);
       if (lease) {
         const client = lease;
-        client.removeListener('error', abort);
+        client.removeListener('error', transport);
         if (discard) {
           cleanup = destroy(client);
         } else {
@@ -70,20 +109,47 @@ function runAttempt<T>(
       } else if (checkout) {
         cleanup = checkout.then(destroy, () => undefined);
       }
-      if (error === undefined) resolve(value!);
-      else reject(error);
+      if (state === undefined) resolve(value!);
+      else {
+        const disposition = discard && checkout ? 'discarding' : lease ? 'released' : 'no_lease';
+        reject(new ReportFailure(error ?? reportUnavailable(), state, disposition, cleanup));
+      }
     }
-    function abort() {
-      settle(unavailable(), true);
+    function fail(state: TerminalState) {
+      settle(
+        execution.phase === 'commit'
+          ? 'commit_uncertain'
+          : execution.phase === 'rollback'
+            ? 'rollback_unconfirmed'
+            : state,
+        true,
+      );
     }
-    const deadlineTimer = setTimeout(abort, Math.max(0, deadline - performance.now()));
+    const disconnect = () => fail('disconnected');
+    const transport = () => fail('transport');
+    const deadlineTimer = setTimeout(
+      () => fail('deadline'),
+      Math.max(0, deadline - performance.now()),
+    );
+    const workTimer = reserve
+      ? setTimeout(
+          () => {
+            if (execution.phase === 'work') fail('deadline');
+          },
+          Math.max(0, workDeadline - performance.now()),
+        )
+      : undefined;
     const checkoutTimer = setTimeout(
-      abort,
+      () => fail('acquisition'),
       Math.min(acquisitionMs, Math.max(0, deadline - performance.now())),
     );
-    signal.addEventListener('abort', abort, { once: true });
+    signal.addEventListener('abort', disconnect, { once: true });
     if (signal.aborted) {
-      abort();
+      disconnect();
+      return;
+    }
+    if (performance.now() >= workDeadline) {
+      fail('deadline');
       return;
     }
 
@@ -92,24 +158,24 @@ function runAttempt<T>(
       try {
         checkout = pool.connect();
         client = await checkout;
-      } catch {
-        abort();
+      } catch (error) {
+        settle(code(error) ? 'persistence_unavailable' : 'acquisition', false);
         return;
       }
       if (terminal) return;
       clearTimeout(checkoutTimer);
       lease = client;
-      client.on('error', abort);
+      client.on('error', transport);
       let opened = false;
-      let committing = false;
+      execution.phase = 'work';
       const timeoutParams = () => {
-        const remaining = Math.floor(deadline - cleanupMs - performance.now());
-        if (terminal || remaining <= 0) throw unavailable();
+        const remaining = Math.floor(workDeadline - performance.now());
+        if (terminal || remaining <= 0) throw reportUnavailable();
         return [Math.min(2_000, remaining).toString(), Math.min(500, remaining).toString()];
       };
       const query: ReportSql['query'] = async (text, params) => {
         await client.query('SELECT ' + configureTimeouts, timeoutParams());
-        if (terminal || performance.now() >= deadline - cleanupMs) throw unavailable();
+        if (terminal || performance.now() >= workDeadline) throw reportUnavailable();
         return client.query(text, params);
       };
       try {
@@ -121,33 +187,53 @@ function runAttempt<T>(
             ${configureTimeouts}`,
           timeoutParams(),
         );
+        if (terminal) return;
         const value = await operation({ cut: initial.rows[0]!.cut, query });
-        if (terminal || performance.now() >= deadline - cleanupMs) throw unavailable();
-        committing = true;
+        if (terminal || performance.now() >= workDeadline) throw reportUnavailable();
+        execution.phase = 'commit';
         const committed = await client.query('COMMIT');
-        if (committed.command !== 'COMMIT') throw unavailable();
-        settle(undefined, false, value);
+        if (committed.command === 'ROLLBACK') {
+          settle('rolled_back', false, reportUnavailable());
+          return;
+        }
+        if (committed.command !== 'COMMIT' || performance.now() >= deadline)
+          throw reportUnavailable();
+        settle(undefined, false, undefined, value);
       } catch (error) {
         if (terminal) return;
         const state = error instanceof HttpError ? undefined : code(error);
-        if (!opened || committing || (state && !/^[0-9A-Z]{5}$/.test(state))) {
-          settle(unavailable(), true);
+        if (
+          !opened ||
+          execution.phase === 'commit' ||
+          (state && (!/^[0-9A-Z]{5}$/.test(state) || state.startsWith('08') || state === '57P01'))
+        ) {
+          fail('transport');
           return;
         }
         try {
+          execution.phase = 'rollback';
           const rolledBack = await client.query('ROLLBACK');
-          if (rolledBack.command !== 'ROLLBACK') throw unavailable();
+          if (rolledBack.command !== 'ROLLBACK') throw reportUnavailable();
           if (terminal) return;
           retry = Boolean(state && retryable.has(state));
+          const response =
+            retry || (state && sqlTimeout.has(state))
+              ? reportUnavailable()
+              : error instanceof HttpError
+                ? error
+                : internalError();
           settle(
-            retry || (state && sqlTimeout.has(state)) ? unavailable() : (error ?? unavailable()),
+            response.statusCode === 401 || response.statusCode === 403
+              ? 'authorization'
+              : 'rolled_back',
             false,
+            response,
           );
         } catch {
-          settle(unavailable(), true);
+          fail('rollback_unconfirmed');
         }
       }
-    })().catch(abort);
+    })().catch(transport);
   });
   return {
     result,
@@ -167,16 +253,15 @@ export function createReportTransaction(pool: Pool) {
       sessionId: string,
       signal: AbortSignal,
       operation: (sql: ReportContext) => Promise<T>,
+      deadline = reportDeadline(),
     ) {
       if (active.has(sessionId) || active.size >= 4)
-        throw new HttpError(
-          429,
-          'REPORT_BUSY',
-          'Hay demasiadas consultas de reportes en curso.',
-          1,
+        throw new ReportFailure(
+          new HttpError(429, 'REPORT_BUSY', 'Hay demasiadas consultas de reportes en curso.', 1),
+          'admission',
+          'no_lease',
         );
       active.add(sessionId);
-      const deadline = performance.now() + requestMs;
       let attempt = runAttempt(pool, signal, deadline, operation);
       try {
         try {
@@ -192,6 +277,51 @@ export function createReportTransaction(pool: Pool) {
           active.delete(sessionId);
         });
       }
+    },
+    prefilter<T>(signal: AbortSignal, deadline: number, operation: (sql: ReportSql) => Promise<T>) {
+      return runAttempt(pool, signal, deadline - cleanupMs, operation, 0).result;
+    },
+    async recordFailure(
+      error: unknown,
+      deadline: number,
+      record: (
+        sql: ReportSql,
+        outcome: 'BLOCKED' | 'DENIED' | 'FAILED',
+        reason: string,
+      ) => Promise<void>,
+    ) {
+      const failure = error instanceof ReportFailure ? error : undefined;
+      if (failure?.state === 'commit_uncertain') return;
+      // Waiting is bounded; the preceding attempt still owns its cleanup after a timeout.
+      if (failure) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const cleaned = await Promise.race([
+          failure.cleanup.then(() => true),
+          new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), remaining);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        if (!cleaned) return;
+      }
+      const end = Math.min(deadline, performance.now() + cleanupMs);
+      if (end - performance.now() < 1) return;
+      const response = error instanceof HttpError ? error : internalError();
+      const outcome =
+        failure?.state === 'admission'
+          ? 'BLOCKED'
+          : response.statusCode < 500
+            ? 'DENIED'
+            : 'FAILED';
+      // The request can be disconnected. The independent lease still has the original deadline.
+      await runAttempt(
+        pool,
+        new AbortController().signal,
+        end,
+        (sql) => record(sql, outcome, response.code),
+        0,
+      ).result.catch(() => undefined);
     },
   };
 }

@@ -10,6 +10,8 @@ export interface AccessActor {
   ipAddress?: string;
 }
 
+export type ReportActor = { session: Pick<ValidatedSessionContext, 'accountId' | 'sessionId'> };
+
 export async function authorizeInTransaction(
   tx: Prisma.TransactionClient,
   actor: AccessActor,
@@ -32,7 +34,7 @@ type ReadRows = <T extends object>(statement: Prisma.Sql) => Promise<T[]>;
 
 async function lockActor(
   read: ReadRows,
-  actor: AccessActor,
+  actor: ReportActor,
   targetId: string,
   permission: PermissionPair | null,
 ) {
@@ -62,24 +64,42 @@ export function reportSqlReader(sql: ReportSql): ReadRows {
     (await sql.query<T>(statement.text, statement.values)).rows;
 }
 
-async function requireLiveReportSession(read: ReadRows, actor: AccessActor) {
-  const { sessionId, accountId } = actor.session;
-  const [session] = await read<{ live: boolean; mfa: boolean }>(Prisma.sql`
-    SELECT s.status='ACTIVE' AND a.status='ACTIVE' AND a.contact_verified_at IS NOT NULL
+async function readReportSession(read: ReadRows, where: Prisma.Sql) {
+  const [session] = await read<{
+    sessionId: string;
+    accountId: string;
+    live: boolean;
+    mfa: boolean;
+  }>(Prisma.sql`
+    SELECT s.id AS "sessionId", a.id AS "accountId",
+       s.status='ACTIVE' AND a.status='ACTIVE' AND a.contact_verified_at IS NOT NULL
        AND s.idle_expires_at>clock_timestamp() AND s.absolute_expires_at>clock_timestamp() AS live,
        s.auth_level='MFA_VERIFIED' AND a.mfa_status='ENABLED' AS mfa
     FROM sessions s JOIN digital_accounts a ON a.id=s.account_id
-    WHERE s.id=${sessionId}::uuid AND a.id=${accountId}::uuid`);
+    WHERE ${where}`);
+  return session;
+}
+
+export function prefilterReportSession(sql: ReportSql, tokenHash: string) {
+  return readReportSession(reportSqlReader(sql), Prisma.sql`s.token_hash=${tokenHash}`);
+}
+
+async function requireLiveReportSession(read: ReadRows, actor: ReportActor) {
+  const { sessionId, accountId } = actor.session;
+  const session = await readReportSession(
+    read,
+    Prisma.sql`s.id=${sessionId}::uuid AND a.id=${accountId}::uuid`,
+  );
   if (!session?.live) throw new HttpError(401, 'UNAUTHENTICATED', 'La sesión ya no está vigente.');
   if (!session.mfa)
     throw new HttpError(401, 'MFA_REQUIRED', 'Se requiere una sesión con MFA vigente.');
 }
 
-export function revalidateReportSession(sql: ReportSql, actor: AccessActor) {
+export function revalidateReportSession(sql: ReportSql, actor: ReportActor) {
   return requireLiveReportSession(reportSqlReader(sql), actor);
 }
 
-export async function authorizePgReportSession(sql: ReportSql, actor: AccessActor) {
+export async function authorizePgReportSession(sql: ReportSql, actor: ReportActor) {
   const read = reportSqlReader(sql);
   const { roles } = await lockActor(read, actor, actor.session.accountId, null);
   await requireLiveReportSession(read, actor);

@@ -1,21 +1,13 @@
 import express, { Router, type ErrorRequestHandler, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { HttpError, sendApiError } from '../../shared/http/errors.js';
-import {
-  minimizeAuthorizationAudit,
-  requireMfa,
-  requireSession,
-  type AuthenticatedRequest,
-  type AuthzMiddlewareDependencies,
-} from '../access-control/authz.middleware.js';
+import type { AuthzMiddlewareDependencies } from '../access-control/authz.middleware.js';
 import { forbiddenAccess } from '../access-control/rbac-policy.js';
-import {
-  rethrowWithAccessAudit,
-  revalidateReportSession,
-} from '../access-control/transactional-authz.js';
+import { revalidateReportSession } from '../access-control/transactional-authz.js';
 import { authorizeReportAction } from './reports.routes.js';
 import { buildReportCsv } from './report-csv.js';
 import { createReportSeal } from './report-seal.js';
+import { withReportRequest } from './report-request.js';
 import type { createReportTransaction } from './report-transaction.js';
 
 const payload = z.strictObject({
@@ -58,86 +50,63 @@ export function createReportExportRouter(
   const seal = key ? createReportSeal(key) : undefined;
   router.post(
     '/admin/reports/:family/export',
-    minimizeAuthorizationAudit,
-    requireSession(deps, { touchActivity: false }),
-    requireMfa(deps),
-    async (req, res) => {
-      const actor = { session: (req as AuthenticatedRequest).authSession! };
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      res.once('close', abort);
-      try {
-        const family = familyCode.safeParse(req.params.family);
-        const request = payload.safeParse(req.body);
-        if (!family.success || !request.success || Object.keys(req.query).length)
-          throw new HttpError(400, 'VALIDATION_ERROR', 'Revisa la solicitud de descarga.');
-        if (!seal) throw forbiddenAccess();
-        const csv = await transactions.run(
-          actor.session.sessionId,
-          controller.signal,
-          async (sql) => {
-            const read = await authorizeReportAction(
-              sql,
-              actor,
-              family.data === 'appointments' ? 'appointments_read' : 'referrals_read',
-            );
-            const write = await authorizeReportAction(
-              sql,
-              actor,
-              family.data === 'appointments' ? 'appointments_export' : 'referrals_export',
-            );
-            const verified = seal.verify(
-              request.data.seal,
-              family.data,
-              {
-                accountId: actor.session.accountId,
-                sessionId: actor.session.sessionId,
-                establishmentId: read.establishmentId,
-                readGeneration: read.generation,
-                exportGeneration: write.generation,
-              },
-              Date.now(),
-            );
-            if (!verified) throw invalidSeal();
-            const file = buildReportCsv(verified.projection);
-            await revalidateReportSession(sql, actor);
-            if (verified.expiresAt <= Date.now()) throw invalidSeal();
-            await deps.auditRepository.recordPgSuccessInTransaction(sql, {
-              action: 'REPORT_EXPORTED',
-              targetResource: 'reports',
-              actorAccountId: actor.session.accountId,
-              metadata: { scope: 'reports', reportFamily: family.data, reportCount: file.count },
-            });
-            return file;
-          },
-        );
-        if (!controller.signal.aborted) {
-          res.set({
-            'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Length': String(csv.body.length),
-            'Content-Digest': csv.digest,
-            'Content-Disposition': csv.disposition,
-            'Cache-Control': 'no-store, no-transform',
+    withReportRequest(deps, transactions, async (req, res, actor, context) => {
+      const family = familyCode.safeParse(req.params.family);
+      const request = payload.safeParse(req.body);
+      if (!family.success || !request.success || Object.keys(req.query).length)
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Revisa la solicitud de descarga.');
+      if (!seal) throw forbiddenAccess();
+      const csv = await transactions.run(
+        actor.session.sessionId,
+        context.signal,
+        async (sql) => {
+          const read = await authorizeReportAction(
+            sql,
+            actor,
+            family.data === 'appointments' ? 'appointments_read' : 'referrals_read',
+          );
+          const write = await authorizeReportAction(
+            sql,
+            actor,
+            family.data === 'appointments' ? 'appointments_export' : 'referrals_export',
+          );
+          const verified = seal.verify(
+            request.data.seal,
+            family.data,
+            {
+              accountId: actor.session.accountId,
+              sessionId: actor.session.sessionId,
+              establishmentId: read.establishmentId,
+              readGeneration: read.generation,
+              exportGeneration: write.generation,
+            },
+            Date.now(),
+          );
+          if (!verified) throw invalidSeal();
+          const file = buildReportCsv(verified.projection);
+          await revalidateReportSession(sql, actor);
+          if (verified.expiresAt <= Date.now()) throw invalidSeal();
+          await deps.auditRepository.recordPgSuccessInTransaction(sql, {
+            action: 'REPORT_EXPORTED',
+            targetResource: 'reports',
+            actorAccountId: actor.session.accountId,
+            metadata: { scope: 'reports', reportFamily: family.data, reportCount: file.count },
           });
-          res.end(csv.body);
-        }
-      } catch (error) {
-        if (
-          controller.signal.aborted ||
-          (error instanceof HttpError && [429, 503].includes(error.statusCode))
-        )
-          throw error;
-        await rethrowWithAccessAudit(
-          deps.auditRepository,
-          actor,
-          'reports',
-          error,
-          'REPORT_EXPORTED',
-        );
-      } finally {
-        res.removeListener('close', abort);
+          return file;
+        },
+        context.deadline,
+      );
+      if (!context.signal.aborted) {
+        res.set({
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Length': String(csv.body.length),
+          'Content-Digest': csv.digest,
+          'Content-Disposition': csv.disposition,
+          'Cache-Control': 'no-store, no-transform',
+        });
+        res.end(csv.body);
       }
-    },
+    }),
   );
   return router;
 }

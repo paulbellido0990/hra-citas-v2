@@ -101,14 +101,13 @@ it('downloads the reviewed occupied visit after the underlying booking has been 
           .expect(500);
         expect(failed.headers['content-digest']).toBeUndefined();
         expect(
-          await f.db.prisma.securityAuditLog.count({
-            where: {
-              correlationId: failedId,
-              action: 'REPORT_EXPORTED',
-              outcome: 'SUCCESS',
-            },
+          await f.db.prisma.securityAuditLog.findMany({
+            where: { correlationId: failedId },
+            select: { action: true, outcome: true, actorAccountId: true },
           }),
-        ).toBe(0);
+        ).toEqual([
+          { action: 'REPORT_EXPORTED', outcome: 'FAILED', actorAccountId: admission.account.id },
+        ]);
       } finally {
         fault.mockRestore();
       }
@@ -154,14 +153,11 @@ it('downloads the reviewed occupied visit after the underlying booking has been 
         for (const [client, query] of patched) client.query = query;
       }
       expect(
-        await f.db.prisma.securityAuditLog.count({
-          where: {
-            correlationId: uncertainId,
-            action: 'REPORT_EXPORTED',
-            outcome: 'SUCCESS',
-          },
+        await f.db.prisma.securityAuditLog.findMany({
+          where: { correlationId: uncertainId },
+          select: { action: true, outcome: true },
         }),
-      ).toBe(1);
+      ).toEqual([{ action: 'REPORT_EXPORTED', outcome: 'SUCCESS' }]);
     } finally {
       await real.drainBackgroundWork();
       await app.drainBackgroundWork();

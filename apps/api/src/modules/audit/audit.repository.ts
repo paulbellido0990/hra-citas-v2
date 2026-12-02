@@ -165,17 +165,31 @@ function resolveRequiredCorrelationId(explicit?: string): string {
 export class AuditRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  /** Dedicated pg transactions used by notification P/R; caller owns commit/rollback. */
+  /** The caller owns the pg transaction and its commit or rollback. */
   async recordPgSuccessInTransaction(
     tx: { query: (text: string, params: unknown[]) => Promise<unknown> },
     input: AuditSuccessInput,
+  ): Promise<void> {
+    await this.recordPgEvent(tx, { ...input, outcome: AuditOutcome.SUCCESS });
+  }
+
+  async recordPgNonSuccessInTransaction(
+    tx: { query: (text: string, params: unknown[]) => Promise<unknown> },
+    input: AuditNonSuccessInput,
+  ): Promise<void> {
+    await this.recordPgEvent(tx, input);
+  }
+
+  private async recordPgEvent(
+    tx: { query: (text: string, params: unknown[]) => Promise<unknown> },
+    input: AuditEventInput,
   ): Promise<void> {
     const correlationId = resolveRequiredCorrelationId(input.correlationId);
     const metadata = sanitizeAuditMetadata(input.metadata);
     await tx.query(
       `INSERT INTO security_audit_logs
       (id,occurred_at,correlation_id,actor_account_id,action,target_resource,target_id,outcome,reason_code,ip_address,metadata)
-      VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,'SUCCESS',$7,$8,$9::jsonb)`,
+      VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$10,$7,$8,$9::jsonb)`,
       [
         randomUUID(),
         correlationId,
@@ -186,6 +200,7 @@ export class AuditRepository {
         input.reasonCode ?? null,
         input.ipAddress ?? null,
         JSON.stringify(metadata),
+        input.outcome,
       ],
     );
   }

@@ -1,9 +1,14 @@
 import type { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
+import request from 'supertest';
 import { expect, it, vi } from 'vitest';
 import { appointmentReport } from '../../src/modules/reports/appointment-report.service.js';
 import { authorizeReportAction } from '../../src/modules/reports/reports.routes.js';
-import { createReportTransaction } from '../../src/modules/reports/report-transaction.js';
+import {
+  createReportTransaction,
+  reportDeadline,
+  ReportFailure,
+} from '../../src/modules/reports/report-transaction.js';
 import { createReportHttpFixture } from './report-http-fixture.js';
 
 it('executes authorization, aggregation and evidence on the same PostgreSQL backend', async () => {
@@ -142,7 +147,7 @@ it.each(['40001', '40P01'] as const)(
     const fixture = await createReportHttpFixture();
     try {
       const transaction = createReportTransaction(fixture.db.pool);
-      const attempts: number[] = [];
+      const attempts: { pid: number; cut: string; snapshot: string }[] = [];
       const value = await transaction.run(
         'test-session',
         new AbortController().signal,
@@ -151,8 +156,12 @@ it.each(['40001', '40P01'] as const)(
           const second = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
           const pid = first.rows[0]!.pid;
           expect(second.rows[0]!.pid).toBe(pid);
-          attempts.push(pid);
+          const snapshot = await sql.query<{ snapshot: string }>(
+            'SELECT pg_current_snapshot()::text AS snapshot',
+          );
+          attempts.push({ pid, cut: sql.cut, snapshot: snapshot.rows[0]!.snapshot });
           if (attempts.length === 1) {
+            await fixture.db.pool.query('SELECT pg_current_xact_id()');
             await sql.query(
               `DO $$ BEGIN RAISE EXCEPTION 'synthetic retry' USING ERRCODE='${state}'; END $$`,
             );
@@ -161,7 +170,9 @@ it.each(['40001', '40P01'] as const)(
         },
       );
       expect(attempts).toHaveLength(2);
-      expect(value).toBe(attempts[1]);
+      expect(value).toBe(attempts[1]?.pid);
+      expect(attempts[1]!.cut > attempts[0]!.cut).toBe(true);
+      expect(attempts[1]!.snapshot).not.toBe(attempts[0]!.snapshot);
       expect(fixture.db.pool.totalCount - fixture.db.pool.idleCount).toBe(0);
     } finally {
       await fixture.dispose();
@@ -330,6 +341,267 @@ it('destroys an unconfirmed rollback at the absolute deadline and observes physi
     } finally {
       if (!release.mock.calls.length) lease.release(true);
     }
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
+it('records one correlated event for a blocked admission and a confirmed SQL timeout', async () => {
+  const f = await createReportHttpFixture();
+  const blocker = await f.db.pool.connect();
+  try {
+    const actor = await f.createActor('ADMISION_HRA');
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    await f.db.prisma.reportScope.create({
+      data: {
+        accountId: actor.id,
+        establishmentId: hra.id,
+        action: 'appointments_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
+    const { rows } = await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    await blocker.query('BEGIN');
+    await blocker.query('SELECT id FROM digital_accounts WHERE id=$1 FOR NO KEY UPDATE', [
+      actor.id,
+    ]);
+    const web = request(f.app.app);
+    const query = (id: string) =>
+      web
+        .get('/api/v1/admin/reports/appointments')
+        .set('Cookie', 'hra_sid=' + actor.session)
+        .set('X-Correlation-Id', id);
+    const blockedId = randomUUID();
+    const timeoutId = randomUUID();
+    const started = performance.now();
+    const first = query(timeoutId).then((response) => response);
+    await vi.waitFor(
+      async () => {
+        const waiting = await f.db.pool.query(
+          `SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+         AND $1::int=ANY(pg_blocking_pids(pid))`,
+          [rows[0]!.pid],
+        );
+        expect(waiting.rowCount).toBe(1);
+      },
+      { interval: 10, timeout: 1_000 },
+    );
+    const blocked = await query(blockedId).expect(429);
+    expect(blocked.body.correlationId).toBe(blockedId);
+    const timeout = await first;
+    expect(timeout.status).toBe(503);
+    expect(timeout.body.correlationId).toBe(timeoutId);
+    expect(timeout.body.report).toBeUndefined();
+    const responseMs = Math.round(performance.now() - started);
+    expect(responseMs).toBeLessThan(8_000);
+    console.info('Correlated admission and timeout responses (ms)', responseMs);
+    for (const [correlationId, outcome] of [
+      [blockedId, 'BLOCKED'],
+      [timeoutId, 'FAILED'],
+    ]) {
+      const events = await f.db.prisma.securityAuditLog.findMany({
+        where: { correlationId },
+        select: { actorAccountId: true, action: true, outcome: true },
+      });
+      expect
+        .soft(events)
+        .toEqual([{ actorAccountId: actor.id, action: 'REPORT_QUERIED', outcome }]);
+    }
+  } finally {
+    await blocker.query('ROLLBACK');
+    blocker.release();
+    await f.dispose();
+  }
+}, 60_000);
+
+it('audits authorization denial, SQL failure and recovered transport without delivering a result', async () => {
+  const f = await createReportHttpFixture();
+  const patched = new Map<PoolClient, PoolClient['query']>();
+  let fault: 'sql' | 'transport' | undefined;
+  let released = 0;
+  let closed!: () => void;
+  const transportClosed = new Promise<void>((resolve) => {
+    closed = resolve;
+  });
+  function intercept(client: PoolClient) {
+    if (patched.has(client)) return;
+    const query = client.query;
+    patched.set(client, query);
+    client.query = ((...args: unknown[]) => {
+      if (typeof args[0] !== 'string' || !args[0].includes('WITH cohort AS MATERIALIZED') || !fault)
+        return Reflect.apply(query, client, args);
+      const kind = fault;
+      fault = undefined;
+      if (kind === 'sql') return client.query('SELECT 1/0');
+      const spy = vi.spyOn(client, 'release');
+      client.once('end', () => {
+        released = spy.mock.calls.filter(([discard]) => discard === true).length;
+        closed();
+      });
+      // Inject a transport error before sending the statement; PostgreSQL remains available.
+      return Promise.reject(
+        Object.assign(new Error('induced transport failure'), { code: 'ECONNRESET' }),
+      );
+    }) as PoolClient['query'];
+  }
+  f.db.pool.on('acquire', intercept);
+  try {
+    const actor = await f.createActor('ADMISION_HRA');
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    const query = (id: string) =>
+      request(f.app.app)
+        .get('/api/v1/admin/reports/appointments')
+        .set('Cookie', 'hra_sid=' + actor.session)
+        .set('X-Correlation-Id', id);
+    const check = async (expected: number, action: string, outcome: string) => {
+      const correlationId = randomUUID();
+      const response = await query(correlationId).expect(expected);
+      expect(response.body.correlationId).toBe(correlationId);
+      expect(response.body.report).toBeUndefined();
+      expect(response.body.exportSeal).toBeUndefined();
+      const events = await f.db.prisma.securityAuditLog.findMany({
+        where: { correlationId },
+        select: { actorAccountId: true, action: true, outcome: true },
+      });
+      expect(events).toEqual([{ actorAccountId: actor.id, action, outcome }]);
+    };
+    await check(403, 'AUTHORIZATION_DENIED', 'DENIED');
+    await f.db.prisma.reportScope.create({
+      data: {
+        accountId: actor.id,
+        establishmentId: hra.id,
+        action: 'appointments_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
+    fault = 'sql';
+    await check(500, 'REPORT_QUERIED', 'FAILED');
+    fault = 'transport';
+    await check(503, 'REPORT_QUERIED', 'FAILED');
+    await transportClosed;
+    expect(released).toBe(1);
+
+    const blocker = await f.db.pool.connect();
+    const correlationId = randomUUID();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE security_audit_logs IN ACCESS EXCLUSIVE MODE');
+      const started = performance.now();
+      const response = await query(correlationId).expect(503);
+      expect(response.body.correlationId).toBe(correlationId);
+      expect(response.body.report).toBeUndefined();
+      const responseMs = Math.round(performance.now() - started);
+      expect(responseMs).toBeLessThan(3_000);
+      console.info('Response with both audit writes blocked (ms)', responseMs);
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
+    expect(await f.db.prisma.securityAuditLog.count({ where: { correlationId } })).toBe(0);
+    await query(randomUUID()).expect(200);
+    expect(f.db.pool.totalCount - f.db.pool.idleCount).toBe(0);
+  } finally {
+    f.db.pool.removeListener('acquire', intercept);
+    for (const [client, query] of patched) client.query = query;
+    await f.dispose();
+  }
+}, 60_000);
+
+it('uses the original remaining budget for evidence after a disconnected lease closes', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const tx = createReportTransaction(f.db.pool);
+    const controller = new AbortController();
+    const running = tx.run('late-disconnect', controller.signal, async (sql) => {
+      await sql.query('SELECT pg_sleep(10)');
+    });
+    const failed = running.catch((error: unknown) => error);
+    await vi.waitFor(async () => {
+      const result = await f.db.pool.query(
+        `SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+         AND query='SELECT pg_sleep(10)' AND state='active'`,
+      );
+      expect(result.rowCount).toBe(1);
+    });
+    const started = performance.now();
+    controller.abort();
+    const failure = await failed;
+    const decisionMs = Math.round(performance.now() - started);
+    expect(failure).toMatchObject({ state: 'disconnected', disposition: 'discarding' });
+    if (!(failure instanceof ReportFailure)) throw failure;
+    await failure.cleanup;
+    const closedMs = Math.round(performance.now() - started);
+    await vi.waitFor(
+      async () => {
+        const result = await f.db.pool.query(
+          `SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+         AND query='SELECT pg_sleep(10)' AND state='active'`,
+        );
+        expect(result.rowCount).toBe(0);
+      },
+      { timeout: 3_000 },
+    );
+    const backendMs = Math.round(performance.now() - started);
+    const record = vi.fn(async () => undefined);
+    await tx.recordFailure(failure, performance.now() - 1, record);
+    expect(record).not.toHaveBeenCalled();
+    await tx.recordFailure(failure, performance.now() + 500, record);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'FAILED',
+      'REPORT_UNAVAILABLE',
+    );
+    expect(f.db.pool.waitingCount).toBe(0);
+    expect(f.db.pool.totalCount - f.db.pool.idleCount).toBe(0);
+    console.info(
+      'Disconnect decision, local close and backend completion (ms)',
+      decisionMs,
+      closedMs,
+      backendMs,
+    );
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
+it('charges prefilter time against the same protected request deadline', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const tx = createReportTransaction(f.db.pool);
+    const signal = new AbortController().signal;
+    const started = performance.now();
+    const deadline = reportDeadline();
+    await tx.prefilter(signal, deadline, async (sql) => {
+      await sql.query('SELECT pg_sleep(1.5)');
+    });
+    const failure = await tx
+      .run(
+        'uses-prefilter-deadline',
+        signal,
+        async (sql) => {
+          for (let statement = 0; statement < 6; statement++)
+            await sql.query('SELECT pg_sleep(1.2)');
+          return 'protected result';
+        },
+        deadline,
+      )
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ statusCode: 503 });
+    const record = vi.fn(async () => undefined);
+    await tx.recordFailure(failure, deadline, record);
+    const elapsed = Math.round(performance.now() - started);
+    expect(elapsed).toBeLessThan(8_000);
+    expect(elapsed).toBeGreaterThan(6_500);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'FAILED',
+      'REPORT_UNAVAILABLE',
+    );
+    expect(f.db.pool.waitingCount).toBe(0);
+    expect(f.db.pool.totalCount - f.db.pool.idleCount).toBe(0);
+    console.info('Prefilter, main attempt and failure evidence (ms)', elapsed);
   } finally {
     await f.dispose();
   }

@@ -84,6 +84,7 @@ import { createOperationRegistry } from './shared/observability/operation-regist
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
 import { createReportsRouter, reportPersistenceErrors } from './modules/reports/reports.routes.js';
 import { createReportTransaction } from './modules/reports/report-transaction.js';
+import { withReportSessionPrefilter } from './modules/reports/report-request.js';
 import {
   createReportExportRouter,
   installReportExportBodyParser,
@@ -333,13 +334,18 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     }
   });
 
+  const reportTransactions = createReportTransaction(db.pool);
   // Resuelve contexto de sesión vigente en PostgreSQL antes de emitir/validar CSRF en /api/v1.
   app.use(
     '/api/v1',
-    createActiveSessionContextMiddleware({
-      sessionService,
-      sessionCookieName: csrf.cookieNames.sessionCookieName,
-    }),
+    withReportSessionPrefilter(
+      authzDeps,
+      reportTransactions,
+      createActiveSessionContextMiddleware({
+        sessionService,
+        sessionCookieName: csrf.cookieNames.sessionCookieName,
+      }),
+    ),
   );
 
   const apiRouter = Router();
@@ -422,7 +428,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
   apiRouter.use(createDiagnosticsRouter(authzDeps, clock, () => metrics.snapshot()));
-  const reportTransactions = createReportTransaction(db.pool);
   apiRouter.use(createReportsRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   apiRouter.use(createReportExportRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
