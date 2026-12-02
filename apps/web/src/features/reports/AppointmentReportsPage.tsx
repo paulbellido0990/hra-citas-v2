@@ -1,0 +1,312 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useAuth } from '../../app/AuthContext';
+import { ApiClientError, httpClient } from '../../shared/api/httpClient';
+
+type Group = {
+  dateBasis: string;
+  effectiveFilters: Record<string, string>;
+  values: Record<string, number | null>;
+};
+interface AppointmentResult {
+  cut: string;
+  zone: string;
+  demo: string;
+  period: { from: string; to: string };
+  appointments: Omit<Group, 'values'> & {
+    values: {
+      states: Record<string, number>;
+      visibleTotal: number;
+      openImpacted: number;
+    };
+  };
+  cancellations: Group;
+  capacity: Group;
+  rescheduling: Group;
+}
+
+interface CatalogPage {
+  items: { code: string; label: string }[];
+  nextOffset: number | null;
+}
+
+const periodBasis: Record<string, string> = {
+  LAST_ASSIGNMENT_DATE: 'Fecha de la última asignación',
+  SLOT_START_DATE: 'Fecha de inicio del cupo',
+  EVENT_RECORDED_AT: 'Fecha de registro del evento',
+};
+const filterLabel: Record<string, string> = {
+  specialty: 'Especialidad',
+  state: 'Estado',
+  modality: 'Modalidad',
+};
+const labels: Record<string, string> = {
+  visibleTotal: 'Citas visibles',
+  openImpacted: 'Citas con afectación abierta',
+  CONFIRMED: 'Confirmadas',
+  CANCELLED: 'Canceladas',
+  ATTENDED: 'Atendidas',
+  NO_SHOW: 'Inasistencias',
+  cancelled: 'Citas canceladas',
+  baseTotal: 'Total antes del filtro de estado',
+  eligible: 'Cupos elegibles',
+  occupied: 'Cupos ocupados',
+  free: 'Cupos libres',
+  occupiedOutsideEligible: 'Ocupaciones fuera de los cupos elegibles',
+  events: 'Eventos de reprogramación',
+};
+const control = 'min-h-11 w-full rounded border border-slate-500 bg-white p-2';
+const button = 'min-h-11 rounded bg-sky-900 px-4 text-white disabled:opacity-60';
+
+function Indicator({
+  title,
+  group,
+  rateLabel,
+}: {
+  title: string;
+  group: Group;
+  rateLabel?: string;
+}) {
+  return (
+    <section
+      aria-label={title}
+      className="space-y-2 rounded-lg border border-slate-200 bg-white p-4"
+    >
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <p>{periodBasis[group.dateBasis]}</p>
+      <p>Filtros aplicados</p>
+      {Object.keys(group.effectiveFilters).length ? (
+        <ul className="list-disc pl-5">
+          {Object.entries(group.effectiveFilters).map(([key, value]) => (
+            <li key={key}>
+              {filterLabel[key]} · {value}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>Sin filtros adicionales</p>
+      )}
+      <dl className="grid grid-cols-[1fr_auto] gap-2 text-sm">
+        {Object.entries(group.values).map(([key, value]) => (
+          <div key={key} className="contents">
+            <dt>{key === 'rate' ? rateLabel : labels[key]}</dt>
+            <dd>{value === null ? 'No aplica' : key === 'rate' ? value + ' %' : value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function Search() {
+  const [catalog, setCatalog] = useState<CatalogPage>();
+  const [catalogError, setCatalogError] = useState(false);
+  const [pendingCatalog, setPendingCatalog] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<AppointmentResult>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const request = useRef<AbortController | null>(null);
+  const laterCatalog = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void httpClient
+      .get<CatalogPage>('/admin/reports/appointments/filters/specialty', { signal: abort.signal })
+      .then(({ data }) => {
+        if (!abort.signal.aborted) setCatalog(data);
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setCatalogError(true);
+      });
+    return () => {
+      abort.abort();
+      laterCatalog.current?.abort();
+      request.current?.abort();
+    };
+  }, [revision]);
+
+  async function loadMore() {
+    if (!catalog || catalog.nextOffset === null || pendingCatalog) return;
+    const abort = new AbortController();
+    laterCatalog.current = abort;
+    setPendingCatalog(true);
+    try {
+      const { data } = await httpClient.get<CatalogPage>(
+        '/admin/reports/appointments/filters/specialty?offset=' + catalog.nextOffset,
+        { signal: abort.signal },
+      );
+      if (!abort.signal.aborted)
+        setCatalog({ items: [...catalog.items, ...data.items], nextOffset: data.nextOffset });
+    } catch {
+      if (!abort.signal.aborted) setCatalogError(true);
+    } finally {
+      if (!abort.signal.aborted) setPendingCatalog(false);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = new URLSearchParams();
+    for (const [key, value] of new FormData(event.currentTarget))
+      if (typeof value === 'string' && value) query.set(key, value);
+    request.current?.abort();
+    const abort = new AbortController();
+    request.current = abort;
+    setResult(undefined);
+    setError('');
+    setBusy(true);
+    try {
+      const { data } = await httpClient.get<{ report: AppointmentResult }>(
+        '/admin/reports/appointments?' + query,
+        { signal: abort.signal },
+      );
+      if (!abort.signal.aborted) setResult(data.report);
+    } catch (cause) {
+      if (!abort.signal.aborted)
+        setError(
+          cause instanceof ApiClientError
+            ? 'No fue posible consultar el reporte. ' + cause.message
+            : 'No fue posible consultar el reporte. Inténtalo de nuevo.',
+        );
+    } finally {
+      if (!abort.signal.aborted) setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <form className="space-y-4" onSubmit={submit}>
+        <fieldset className="grid gap-3 sm:grid-cols-2">
+          <legend className="mb-2 font-semibold">Filtros del reporte</legend>
+          <label>
+            Desde
+            <input name="from" type="date" className={control} />
+          </label>
+          <label>
+            Hasta
+            <input name="to" type="date" className={control} />
+          </label>
+          <label>
+            Especialidad
+            <select name="specialty" className={control} disabled={!catalog}>
+              <option value="">Todas</option>
+              {catalog?.items.map(({ code, label }) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Estado
+            <select name="state" className={control}>
+              <option value="">Todos</option>
+              {['CONFIRMED', 'CANCELLED', 'ATTENDED', 'NO_SHOW'].map((state) => (
+                <option key={state} value={state}>
+                  {labels[state]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Modalidad
+            <select name="modality" className={control}>
+              <option value="">Todas</option>
+              <option value="SIS">SIS</option>
+              <option value="PARTICULAR">Particular</option>
+              <option value="REFERRED">Referencia</option>
+            </select>
+          </label>
+        </fieldset>
+        {catalog?.nextOffset != null && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => void loadMore()}
+            disabled={pendingCatalog}
+          >
+            Cargar más especialidades
+          </button>
+        )}
+        {catalogError && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => {
+              setCatalogError(false);
+              setPendingCatalog(false);
+              setRevision((value) => value + 1);
+            }}
+          >
+            Reintentar catálogo
+          </button>
+        )}
+        <button type="submit" className={button} disabled={busy}>
+          Consultar reporte
+        </button>
+      </form>
+      {busy && <p role="status">Consultando reporte…</p>}
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <div className="space-y-4">
+          <p>{result.demo}</p>
+          <dl className="text-sm">
+            <dt>Período</dt>
+            <dd>
+              {result.period.from} a {result.period.to} ({result.zone})
+            </dd>
+            <dt>Corte del reporte</dt>
+            <dd>
+              <time dateTime={result.cut}>{result.cut}</time>
+            </dd>
+          </dl>
+          {result.appointments.values.visibleTotal === 0 && (
+            <p role="status">No hay citas para los filtros seleccionados.</p>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Indicator
+              title="Citas"
+              group={{
+                ...result.appointments,
+                values: {
+                  ...result.appointments.values.states,
+                  visibleTotal: result.appointments.values.visibleTotal,
+                  openImpacted: result.appointments.values.openImpacted,
+                },
+              }}
+            />
+            <Indicator
+              title="Cancelaciones"
+              group={result.cancellations}
+              rateLabel="Tasa de cancelación"
+            />
+            <Indicator title="Capacidad" group={result.capacity} rateLabel="Tasa de ocupación" />
+            <Indicator title="Reprogramaciones" group={result.rescheduling} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function AppointmentReportsPage() {
+  const { state } = useAuth();
+  const account =
+    state.status === 'authenticated' && state.identity.authLevel === 'MFA_VERIFIED'
+      ? state.identity.account
+      : undefined;
+  return (
+    <section aria-labelledby="appointments-report-title" className="space-y-4">
+      <h1 id="appointments-report-title" className="text-2xl font-bold">
+        Reportes de citas
+      </h1>
+      {account ? (
+        <Search key={account.id} />
+      ) : state.status === 'checking' ? (
+        <p role="status">Comprobando sesión…</p>
+      ) : (
+        <p role="alert">Se requiere una sesión con MFA y permiso de lectura de reportes.</p>
+      )}
+    </section>
+  );
+}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 
 import { useAuth } from './AuthContext';
-import { readReportCapabilities } from '../features/reports/report-capabilities';
+import { readReportCapabilities, type ReportAction } from '../features/reports/report-capabilities';
 
 interface NavigationItem {
   to: string;
@@ -34,16 +34,17 @@ export function Layout() {
     (canManageCatalogs || canSchedule) && state.status === 'authenticated'
       ? state.identity.account.id
       : undefined;
-  const [diagnosticsAccount, setDiagnosticsAccount] = useState<string>();
+  const [capabilities, setCapabilities] = useState<{ account: string; actions: ReportAction[] }>();
   useEffect(() => {
     if (!reportAccount) return;
     const abort = new AbortController();
-    function store(allowed: boolean) {
-      if (!abort.signal.aborted) setDiagnosticsAccount(allowed ? reportAccount : undefined);
+    function store(actions: ReportAction[]) {
+      if (!abort.signal.aborted && reportAccount)
+        setCapabilities({ account: reportAccount, actions });
     }
     void readReportCapabilities(abort.signal)
-      .then((actions) => store(actions.includes('diagnostics_read')))
-      .catch(() => store(false));
+      .then(store)
+      .catch(() => store([]));
     return () => abort.abort();
   }, [reportAccount, location.key]);
   const canBook =
@@ -69,8 +70,13 @@ export function Layout() {
     ...(canManageCatalogs
       ? [{ to: '/admin/programacion/politica', label: 'Política de programación' }]
       : []),
-    ...(reportAccount && diagnosticsAccount === reportAccount
+    ...(capabilities?.account === reportAccount &&
+    capabilities?.actions.includes('diagnostics_read')
       ? [{ to: '/admin/diagnostico', label: 'Diagnóstico técnico' }]
+      : []),
+    ...(capabilities?.account === reportAccount &&
+    capabilities?.actions.includes('appointments_read')
+      ? [{ to: '/admin/reportes/citas', label: 'Reportes de citas' }]
       : []),
     { to: '/login', label: sessionLabel, end: true },
   ];

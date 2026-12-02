@@ -10,6 +10,7 @@ import { MfaEnrollPage } from '../features/mfa/MfaEnrollPage';
 import { MfaVerifyPage } from '../features/mfa/MfaVerifyPage';
 import { AuditLogsPage } from '../features/admin-security/AuditLogsPage';
 import { DiagnosticsPage } from '../features/reports/DiagnosticsPage';
+import { AppointmentReportsPage } from '../features/reports/AppointmentReportsPage';
 import { MfaResetPanel } from '../features/admin-security/MfaResetPanel';
 import { AccountAccessPage } from '../features/admin-security/AccountAccessPage';
 import { MyHospitalRecordPage } from '../features/auth/MyHospitalRecordPage';
@@ -159,6 +160,7 @@ export function App() {
           <Route path="/recovery/confirm" element={<RecoveryConfirmPage />} />
           <Route path="/admin/audit-logs" element={<AuditLogsPage />} />
           <Route path="/admin/diagnostico" element={<DiagnosticsPage />} />
+          <Route path="/admin/reportes/citas" element={<AppointmentReportsPage />} />
           <Route path="/admin/account-access" element={<AccountAccessPage />} />
           <Route path="/admin/pacientes" element={<AdminPatientsPage />} />
           <Route path="/admin/notificaciones" element={<AdministrativeNotificationsPage />} />
