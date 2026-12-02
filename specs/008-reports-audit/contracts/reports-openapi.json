@@ -747,9 +747,14 @@
                           },
                           "enabled": {
                             "type": "boolean"
+                          },
+                          "revision": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{43}$",
+                            "description": "Opaque revision of the current scope view."
                           }
                         },
-                        "required": ["action", "enabled"]
+                        "required": ["action", "enabled", "revision"]
                       },
                       "maxItems": 5
                     }
@@ -832,16 +837,21 @@
                 "properties": {
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "Opaque revision of the current scope view."
                   }
                 },
-                "required": ["enabled"]
+                "required": ["enabled", "revision"]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Resultado autorizado.",
+            "description": "Historical confirmation of the requested command. Read current permissions with GET.",
             "headers": {
               "Cache-Control": {
                 "required": true,
