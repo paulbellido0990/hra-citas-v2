@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '../../generated/prisma/client.js';
+import type { EligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
+import {
+  captureNotificationSource,
+  type NotificationSourceCapturePort,
+} from '../../shared/notifications/source-capture.port.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import { schedulingEligibility } from '../medical-schedules/availability.service.js';
@@ -25,6 +30,8 @@ export async function registerAppointmentImpacts(
     actorAccountId: string;
     cause: 'AGENDA' | 'CATALOGO' | 'CAPACIDAD' | 'POLITICA';
     key: string;
+    barrier: EligibilityBarrier;
+    sourceCapture?: NotificationSourceCapturePort;
   },
 ) {
   if (!before.length) return;
@@ -40,9 +47,10 @@ export async function registerAppointmentImpacts(
       ON CONFLICT DO NOTHING
     `;
     if (!inserted) continue;
+    const eventId = randomUUID();
     await tx.appointmentEvent.create({
       data: {
-        id: randomUUID(),
+        id: eventId,
         appointmentId: row.appointmentId,
         kind: 'IMPACT_OPENED',
         fromAssignmentId: row.assignmentId,
@@ -52,6 +60,11 @@ export async function registerAppointmentImpacts(
         correlationId,
       },
     });
+    await captureNotificationSource(
+      { tx, barrier: options.barrier },
+      options.sourceCapture,
+      eventId,
+    );
     await audit.recordSuccessInTransaction(tx, {
       action: 'APPOINTMENT_IMPACT_OPENED',
       targetResource: 'appointment',

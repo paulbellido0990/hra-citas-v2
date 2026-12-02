@@ -16,6 +16,8 @@ type Source = {
   eventAt: string;
   startsAt: string;
   assignmentRecordedAt: string;
+  impactEffectiveAt: string | null;
+  impactResolved: boolean;
   accountId: string | null;
   linkId: string | null;
   email: string | null;
@@ -80,6 +82,8 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
         e.kind::text AS kind,to_char(e.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "eventAt",
         to_char(a.starts_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "startsAt",
         to_char(a.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "assignmentRecordedAt",
+        CASE WHEN imp.effective_at IS NOT NULL THEN to_char(imp.effective_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') ELSE NULL END AS "impactEffectiveAt",
+        (imp.resolved_at IS NOT NULL) AS "impactResolved",
         d.id AS "accountId",l.id AS "linkId",d.email,d.status='ACTIVE' AS active,
         d.contact_verified_at IS NOT NULL AS verified,r.is_synthetic AS synthetic,
         EXISTS(SELECT 1 FROM account_roles ar JOIN roles role ON role.id=ar.role_id WHERE ar.account_id=d.id AND role.code='PACIENTE') AS "patientRole",
@@ -94,6 +98,7 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
       LEFT JOIN digital_accounts d ON d.id=l.account_id
       LEFT JOIN patient_notification_consents c ON c.account_id=d.id
       LEFT JOIN referral_scheduling_attempts attempt ON attempt.appointment_id=p.id AND attempt.referral_id=p.referral_id AND attempt.status='COMMITTED'
+      LEFT JOIN LATERAL(SELECT effective_at,resolved_at FROM appointment_impacts WHERE appointment_id=p.id AND assignment_id=a.id ORDER BY detected_at DESC,id DESC LIMIT 1) imp ON e.kind='IMPACT_OPENED'
       LEFT JOIN LATERAL(SELECT * FROM patient_notification_consent_events history WHERE history.account_id=d.id ORDER BY sequence DESC LIMIT 1) ce ON true
       WHERE e.id=${sourceEventId}::uuid AND h.singleton_key=1
         AND e.recorded_at>=(SELECT activated_from FROM notification_mechanism_states WHERE id=1)
@@ -109,7 +114,8 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
     const kind = kinds[row.kind];
     if (!kind) return;
     let reason: NotificationReason = 'NONE';
-    if (!row.linkId || !row.accountId) reason = 'LINK_CHANGED';
+    if (kind === 'IMPACT' && row.impactResolved) reason = 'EVENT_OBSOLETE';
+    else if (!row.linkId || !row.accountId) reason = 'LINK_CHANGED';
     else if (!row.active || !row.patientRole || !row.synthetic) reason = 'ACCOUNT_INELIGIBLE';
     else if (!row.verified || !row.email || !/^[^\s@<>]+@synthetic\.hra\.local$/.test(row.email))
       reason = 'CONTACT_CHANGED';
@@ -159,16 +165,20 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
           reason,
           row.referralId,
           ...(row.referralId ? [row.schedulingAttemptId] : []),
+          ...(kind === 'IMPACT' ? [row.impactEffectiveAt] : []),
         ]),
       )
       .digest('hex');
     await tx.$executeRaw`
       INSERT INTO notification_source_snapshots
-        (id,source_event_id,establishment_id,appointment_id,assignment_id,kind,event_at,starts_at,assignment_recorded_at,
+        (id,source_event_id,establishment_id,appointment_id,assignment_id,kind,event_at,starts_at,assignment_recorded_at,impact_effective_at,
          account_id,link_id,verified_email,consent_event_id,consent_sequence,consent_version,consent_revision,decision,reason_code,referral_id,scheduling_attempt_id,correlation_id,payload_digest)
-      SELECT ${id}::uuid,e.id,${row.establishmentId}::uuid,e.appointment_id,a.id,${kind}::"NotificationType",e.recorded_at,a.starts_at,a.recorded_at,
+      SELECT ${id}::uuid,e.id,${row.establishmentId}::uuid,e.appointment_id,a.id,${kind}::"NotificationType",e.recorded_at,a.starts_at,a.recorded_at,imp.effective_at,
         ${accountId}::uuid,${linkId}::uuid,${email},${consentId}::uuid,${sequence},${version},${revision},${eligible ? 'ELIGIBLE' : 'INELIGIBLE'},${reason}::"NotificationReason",${row.referralId}::uuid,${row.schedulingAttemptId}::uuid,e.correlation_id,${digest}
-      FROM appointment_events e JOIN appointment_assignments a ON a.id=${row.assignmentId}::uuid WHERE e.id=${sourceEventId}::uuid
+      FROM appointment_events e
+      JOIN appointment_assignments a ON a.id=${row.assignmentId}::uuid
+      LEFT JOIN LATERAL(SELECT effective_at FROM appointment_impacts WHERE appointment_id=e.appointment_id AND assignment_id=a.id ORDER BY detected_at DESC,id DESC LIMIT 1) imp ON e.kind='IMPACT_OPENED'
+      WHERE e.id=${sourceEventId}::uuid
       ON CONFLICT(source_event_id) DO NOTHING
     `;
   }

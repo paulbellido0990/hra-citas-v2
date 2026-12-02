@@ -32,7 +32,12 @@ export function startServer(options?: CreateAppOptions): StartedServer {
   let sweeping: Promise<void> | undefined;
   function reconcile() {
     if (sweeping) return;
-    sweeping = sweepAppointmentImpacts(db.prisma, services.auditRepository, options?.clock)
+    sweeping = sweepAppointmentImpacts(
+      db.prisma,
+      services.auditRepository,
+      options?.clock,
+      services.notificationSource,
+    )
       .catch(() => {
         logger.error('No fue posible conciliar afectaciones de citas.');
       })

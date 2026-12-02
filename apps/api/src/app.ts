@@ -315,7 +315,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     },
   );
   apiRouter.use(csrf.csrfProtectionMiddleware);
-  apiRouter.use(schedulingRouter(authzDeps, options.clock));
+  apiRouter.use(schedulingRouter(authzDeps, options.clock, notificationSource));
   apiRouter.use(appointmentsRouter(authzDeps, options.clock, notificationSource));
   apiRouter.use(
     referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock, notificationSource),
@@ -380,6 +380,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       specialtyService,
       consultationRoomService,
       clock,
+      notificationSource,
     }),
   );
   if (options.mountApiRoutes) {
