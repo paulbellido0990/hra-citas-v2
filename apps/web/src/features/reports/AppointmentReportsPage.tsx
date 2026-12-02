@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
+import { ReportDownload } from './ReportDownload';
+import { useReportDownloadState, type ReviewedReport } from './report-download-state';
 
 type Group = {
   dateBasis: string;
@@ -102,10 +104,10 @@ function Search() {
   const [catalogError, setCatalogError] = useState(false);
   const [pendingCatalog, setPendingCatalog] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<AppointmentResult>();
-  const [busy, setBusy] = useState(false);
+  const { reviewed, busy, stale, begin, finish, invalidate } =
+    useReportDownloadState<AppointmentResult>();
+  const result = reviewed?.report;
   const [error, setError] = useState('');
-  const request = useRef<AbortController | null>(null);
   const laterCatalog = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -121,7 +123,6 @@ function Search() {
     return () => {
       abort.abort();
       laterCatalog.current?.abort();
-      request.current?.abort();
     };
   }, [revision]);
 
@@ -149,33 +150,29 @@ function Search() {
     const query = new URLSearchParams();
     for (const [key, value] of new FormData(event.currentTarget))
       if (typeof value === 'string' && value) query.set(key, value);
-    request.current?.abort();
-    const abort = new AbortController();
-    request.current = abort;
-    setResult(undefined);
+    const signal = begin();
     setError('');
-    setBusy(true);
     try {
-      const { data } = await httpClient.get<{ report: AppointmentResult }>(
+      const { data } = await httpClient.get<Omit<ReviewedReport<AppointmentResult>, 'signal'>>(
         '/admin/reports/appointments?' + query,
-        { signal: abort.signal },
+        { signal },
       );
-      if (!abort.signal.aborted) setResult(data.report);
+      finish(signal, data);
     } catch (cause) {
-      if (!abort.signal.aborted)
+      if (!signal.aborted)
         setError(
           cause instanceof ApiClientError
             ? 'No fue posible consultar el reporte. ' + cause.message
             : 'No fue posible consultar el reporte. Inténtalo de nuevo.',
         );
     } finally {
-      if (!abort.signal.aborted) setBusy(false);
+      finish(signal);
     }
   }
 
   return (
     <>
-      <form className="space-y-4" onSubmit={submit}>
+      <form className="space-y-4" onSubmit={submit} onChange={() => invalidate(true)}>
         <fieldset className="grid gap-3 sm:grid-cols-2">
           <legend className="mb-2 font-semibold">Filtros del reporte</legend>
           <label>
@@ -251,8 +248,15 @@ function Search() {
       </form>
       {busy && <p role="status">Consultando reporte…</p>}
       {error && <p role="alert">{error}</p>}
-      {result && (
+      {result && reviewed && (
         <div className="space-y-4">
+          {stale && <p role="status">Filtros modificados. Consulta de nuevo para descargar.</p>}
+          <ReportDownload
+            family="appointments"
+            seal={reviewed.exportSeal}
+            reportSignal={reviewed.signal}
+            onRejected={() => invalidate()}
+          />
           <p>{result.demo}</p>
           <dl className="text-sm">
             <dt>Período</dt>

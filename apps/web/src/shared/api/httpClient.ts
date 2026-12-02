@@ -54,6 +54,11 @@ export interface HttpClientConfig {
 }
 
 export interface HttpClient {
+  postCsv: (
+    family: 'appointments' | 'referrals',
+    seal: string,
+    signal: AbortSignal,
+  ) => Promise<{ bytes: ArrayBuffer; filename: string }>;
   getBaseUrl: () => string;
   fetchCsrfToken: (options?: { forceRefresh?: boolean }) => Promise<string>;
   invalidateCsrfToken: () => void;
@@ -190,10 +195,7 @@ export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
     return fetchCsrfToken({ forceRefresh: true });
   };
 
-  const request = async <TResponse, TBody = unknown>(
-    path: string,
-    options: HttpRequestOptions<TBody> = {},
-  ): Promise<HttpResponseEnvelope<TResponse>> => {
+  const send = async <TBody>(path: string, options: HttpRequestOptions<TBody> = {}) => {
     const method = (options.method ?? 'GET').toUpperCase();
     const correlationId = options.correlationId ?? generateUuidV4();
 
@@ -228,9 +230,8 @@ export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
     });
 
     const responseCorrelationId = response.headers.get(CORRELATION_ID_HEADER) ?? correlationId;
-    const payload = await parseJsonSafely(response);
-
     if (!response.ok) {
+      const payload = await parseJsonSafely(response);
       const errBody = (payload ?? {}) as ApiErrorPayload;
       const retryAfterRaw = response.headers.get('Retry-After');
       const retryAfterSeconds =
@@ -249,15 +250,79 @@ export function createHttpClient(config: HttpClientConfig = {}): HttpClient {
       });
     }
 
+    return { response, responseCorrelationId };
+  };
+
+  const request = async <TResponse, TBody = unknown>(
+    path: string,
+    options: HttpRequestOptions<TBody> = {},
+  ): Promise<HttpResponseEnvelope<TResponse>> => {
+    const { response, responseCorrelationId } = await send(path, options);
     return {
       status: response.status,
-      data: payload as TResponse,
+      data: (await parseJsonSafely(response)) as TResponse,
       correlationId: responseCorrelationId,
       idempotencyReplayed: response.headers.get('Idempotency-Replayed') === 'true',
     };
   };
 
   return {
+    postCsv: async (family, seal, signal) => {
+      const { response, responseCorrelationId } = await send(
+        '/admin/reports/' + family + '/export',
+        {
+          method: 'POST',
+          body: { seal },
+          headers: { Accept: 'text/csv' },
+          signal,
+        },
+      );
+      const filename = 'hra-demo-' + family + '.csv';
+      const lengthHeader = response.headers.get('Content-Length');
+      const length = Number(lengthHeader);
+      const digest = response.headers.get('Content-Digest');
+      const invalid = () =>
+        new ApiClientError({
+          status: response.status,
+          code: 'INVALID_CSV_TRANSFER',
+          message: 'No fue posible verificar el archivo completo.',
+          correlationId: responseCorrelationId,
+        });
+      if (
+        response.status !== 200 ||
+        !lengthHeader ||
+        !/^[1-9]\d{0,4}$/.test(lengthHeader) ||
+        length > 65_536 ||
+        !digest ||
+        !/^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest) ||
+        response.headers.get('Content-Disposition') !== 'attachment; filename="' + filename + '"' ||
+        response.headers.get('Content-Type')?.toLowerCase() !== 'text/csv; charset=utf-8' ||
+        !response.body
+      ) {
+        await response.body?.cancel();
+        throw invalid();
+      }
+      const reader = response.body.getReader();
+      const bytes = new Uint8Array(length);
+      let used = 0;
+      try {
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+          if (used + chunk.value.byteLength > length) throw invalid();
+          bytes.set(chunk.value, used);
+          used += chunk.value.byteLength;
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+      signal.throwIfAborted();
+      if (used !== length) throw invalid();
+      const sha = await crypto.subtle.digest('SHA-256', bytes);
+      if ('sha-256=:' + btoa(String.fromCharCode(...new Uint8Array(sha))) + ':' !== digest)
+        throw invalid();
+      signal.throwIfAborted();
+      return { bytes: bytes.buffer, filename };
+    },
     getBaseUrl: () => baseUrl,
     fetchCsrfToken,
     invalidateCsrfToken,
