@@ -117,7 +117,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Comprobación · T027
 
-- [ ] T027 [US1] CHECK — Comprobar readiness bajo cinco segundos y regresar después de cada fallo. Ejecutar las suites del pool compartido según `specs/008-reports-audit/quickstart.md`, `apps/api/tests/unit/health.test.ts` y los tests SPEC-008 de señales, métricas, logs y diagnóstico. Depende de T026, T024.
+- [X] T027 [US1] CHECK — Comprobar readiness bajo cinco segundos y regresar después de cada fallo. Ejecutar las suites del pool compartido según `specs/008-reports-audit/quickstart.md`, `apps/api/tests/unit/health.test.ts` y los tests SPEC-008 de señales, métricas, logs y diagnóstico. Depende de T026, T024.
 
 ## Phase 4: User Story 2 - Investigar evidencia de auditoría autorizada (Priority: P1)
 
@@ -141,7 +141,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Comprobación · T032
 
-- [ ] T032 [US2] CHECK — Ejecutar contrato, integración y recorrido `apps/web/tests/e2e/us6-audit.spec.ts`, incluida la bitácora inmutable de SPEC-001 y evidencia de SPEC-005/007. Depende de T031.
+- [X] T032 [US2] CHECK — Ejecutar contrato, integración y recorrido `apps/web/tests/e2e/us6-audit.spec.ts`, incluida la bitácora inmutable de SPEC-001 y evidencia de SPEC-005/007. Depende de T031.
 
 ## Phase 5: User Story 4 - Consultar citas, cancelaciones y capacidad conciliables (Priority: P2)
 
