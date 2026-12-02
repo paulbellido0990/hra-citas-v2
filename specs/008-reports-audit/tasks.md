@@ -101,11 +101,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas de privacidad de logs
 
-- [ ] T023 [US1] RED — Extender `apps/api/tests/unit/observability.unit.test.ts` con sentinelas de destino privado, credencial y PII en rutas, errores y respuesta parcial. Acreditar que solo salen operación, duración, resultado y correlación segura. Depende de T022.
+- [X] T023 [US1] RED — Extender `apps/api/tests/unit/observability.unit.test.ts` con sentinelas de destino privado, credencial y PII en rutas, errores y respuesta parcial. Acreditar que solo salen operación, duración, resultado y correlación segura. Depende de T022.
 
 ### Implementación de logs
 
-- [ ] T024 [US1] GREEN — Proyectar logs de petición con el catálogo y correlación, incluidos errores tras cabeceras, en `apps/api/src/shared/observability/logger.ts` y `apps/api/src/shared/http/errors.ts`. Aplicar lista cerrada de R5 y conservar registros internos protegidos de auditoría. Depende de T023, T022.
+- [X] T024 [US1] GREEN — Proyectar logs de petición con el catálogo y correlación, incluidos errores tras cabeceras, en `apps/api/src/shared/observability/logger.ts` y `apps/api/src/shared/http/errors.ts`. Aplicar lista cerrada de R5 y conservar registros internos protegidos de auditoría. Depende de T023, T022.
 
 ### Pruebas primero · T025
 

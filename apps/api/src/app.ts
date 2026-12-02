@@ -220,6 +220,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   const app = express();
   app.use((req, res, next) => metrics.middleware(req, res, next));
+  app.use(correlationMiddleware);
+  app.use((req, res, next) => httpLogger(req, res, next));
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY);
 
@@ -257,8 +259,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     }),
   );
 
-  app.use(correlationMiddleware);
-  app.use(createHttpLogger(logger));
   app.use(cookieParser());
   const contactWork = new DeferredContactWork(logger);
   const registration = new RegistrationService(
@@ -421,6 +421,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     { router: apiRouter, prefix },
   ]);
   const metrics = createMetrics(registry);
+  const httpLogger = createHttpLogger(logger, registry.resolve);
 
   app.use((_req, res, next) => {
     registry.markUnmatched(res);
@@ -428,7 +429,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   });
   app.use(createNotFoundHandler());
   app.use(csrf.csrfErrorHandler);
-  app.use(createErrorHandler(logger));
+  app.use(createErrorHandler());
 
   return {
     app,

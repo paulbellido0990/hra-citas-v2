@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
-import type { Logger } from 'pino';
 import { ZodError } from 'zod';
 import { resolveCorrelationId } from '../observability/correlation.js';
+import { markHttpError } from '../observability/logger.js';
 
 export interface ApiErrorBody {
   code: string;
@@ -57,10 +57,13 @@ function isMalformedJsonError(err: unknown): boolean {
   return candidate.status === 400 || candidate.type === 'entity.parse.failed';
 }
 
-export function createErrorHandler(logger: Logger) {
-  return (err: unknown, _req: Request, res: Response, next: NextFunction): void => {
+export function createErrorHandler() {
+  return (err: unknown, _req: Request, res: Response, _next: NextFunction): void => {
+    // Express identifies error middleware by its four parameters.
+    void _next;
     if (res.headersSent) {
-      next(err);
+      markHttpError(res, 'RESPONSE_INTERRUPTED');
+      res.destroy();
       return;
     }
 
@@ -79,7 +82,7 @@ export function createErrorHandler(logger: Logger) {
       return;
     }
 
-    logger.error({ err }, 'Error no controlado en la solicitud HTTP');
+    markHttpError(res, 'INTERNAL_SERVER_ERROR');
     sendApiError(
       res,
       500,

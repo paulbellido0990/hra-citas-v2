@@ -1,6 +1,7 @@
 import pino, { type DestinationStream, type Logger } from 'pino';
-import { pinoHttp, type HttpLogger } from 'pino-http';
+import type { RequestHandler, Response } from 'express';
 import { getCorrelationId, resolveCorrelationId } from './correlation.js';
+import type { createOperationRegistry } from './operation-registry.js';
 
 const REDACTED_MARKER = '[REDACTED]';
 const MAX_SANITIZE_DEPTH = 10;
@@ -72,14 +73,6 @@ export const LOG_REDACT_PATHS: string[] = [
   'req.query',
   'res.headers',
 ];
-
-export function stripUrlQuery(rawUrl: string | undefined): string {
-  if (!rawUrl) {
-    return '/';
-  }
-  const cutIndex = rawUrl.search(/[?#]/);
-  return cutIndex === -1 ? rawUrl : rawUrl.slice(0, cutIndex);
-}
 
 export function sanitizeLogString(input: string): string {
   let sanitized = input.replace(
@@ -198,37 +191,51 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
   return options.destination ? pino(config, options.destination) : pino(config);
 }
 
-export function createHttpLogger(logger: Logger): HttpLogger {
-  return pinoHttp({
-    logger,
-    genReqId(req) {
-      const headerValue = req.headers['x-correlation-id'];
-      const candidate = Array.isArray(headerValue) ? headerValue[0] : headerValue;
-      return resolveCorrelationId(candidate);
-    },
-    customProps() {
-      const correlationId = getCorrelationId();
-      return correlationId ? { correlationId } : {};
-    },
-    serializers: {
-      req(req) {
-        const path = stripUrlQuery(req.url);
-        const sensitivePath =
-          /^\/api\/v1\/(?:admin\/)?(?:referrals|hospital-records)(?=\/|$)/i.exec(path);
-        return {
-          method: req.method,
-          path: sensitivePath?.[0] ?? path,
-          remoteAddress: req.socket?.remoteAddress,
-        };
-      },
-      res(res) {
-        return {
-          statusCode: res.statusCode,
-        };
-      },
-      err(err) {
-        return sanitizeLogValue(err);
-      },
-    },
-  });
+type RequestErrorCode = 'INTERNAL_SERVER_ERROR' | 'RESPONSE_INTERRUPTED';
+const requestErrors = new WeakMap<Response, RequestErrorCode>();
+
+export function markHttpError(response: Response, errorCode: RequestErrorCode) {
+  requestErrors.set(response, errorCode);
+}
+
+export function createHttpLogger(
+  logger: Logger,
+  resolveOperation: ReturnType<typeof createOperationRegistry>['resolve'],
+): RequestHandler {
+  return (req, res, next) => {
+    const correlationId = resolveCorrelationId();
+    const start = performance.now();
+    function log(completed: boolean) {
+      res.removeListener('finish', finish);
+      res.removeListener('close', close);
+      const errorCode = requestErrors.get(res);
+      const result =
+        errorCode || res.statusCode >= 500
+          ? 'TECHNICAL_FAILURE'
+          : !completed
+            ? 'INTERRUPTED'
+            : res.statusCode >= 400
+              ? 'EXPECTED'
+              : 'SUCCESS';
+      const event = {
+        ...resolveOperation(req, res),
+        correlationId,
+        durationMs: Math.floor(performance.now() - start),
+        status: completed || res.headersSent ? res.statusCode : null,
+        result,
+        ...(errorCode ? { errorCode } : {}),
+      };
+      if (result === 'TECHNICAL_FAILURE') logger.error(event);
+      else logger.info(event);
+    }
+    function finish() {
+      log(true);
+    }
+    function close() {
+      log(false);
+    }
+    res.once('finish', finish);
+    res.once('close', close);
+    next();
+  };
 }
