@@ -24,7 +24,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Comprobación
 
-- [ ] T001 CHECK — Comprobar el entorno aislado descrito en `specs/008-reports-audit/quickstart.md` y el runner de `apps/web/playwright.config.ts`. Registrar versión del lockfile, aislamiento de PostgreSQL y baseline de migraciones/fixtures en evidencia del laboratorio. Confirmar que dos conexiones de prueba pueden sincronizarse mediante barreras. Trazabilidad: R1–R5. La comprobación observa un punto de partida válido y la configuración del runner, no presupone la fixture SPEC-008.
+- [X] T001 CHECK — Comprobar el entorno aislado descrito en `specs/008-reports-audit/quickstart.md` y el runner de `apps/web/playwright.config.ts`. Registrar versión del lockfile, aislamiento de PostgreSQL y baseline de migraciones/fixtures en evidencia del laboratorio. Confirmar que dos conexiones de prueba pueden sincronizarse mediante barreras. Trazabilidad: R1–R5. La comprobación observa un punto de partida válido y la configuración del runner, no presupone la fixture SPEC-008.
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
@@ -32,11 +32,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero
 
-- [ ] T002 [P] RED — En `apps/api/tests/integration/report-scope-migrations.test.ts`, probar creación limpia y upgrade desde 0019 con datos sintéticos poblados, catálogo y claves/FK, conservación de historia y ausencia de concesiones automáticas. Trazabilidad: FR-001/011; AC-007/008; SC-005/007; R4. Depende de T001.
+- [X] T002 [P] RED — En `apps/api/tests/integration/report-scope-migrations.test.ts`, probar creación limpia y upgrade desde 0019 con datos sintéticos poblados, catálogo y claves/FK, conservación de historia y ausencia de concesiones automáticas. Trazabilidad: FR-001/011; AC-007/008; SC-005/007; R4. Depende de T001.
 
 ### Implementación
 
-- [ ] T003 GREEN — Añadir esquema en `apps/api/prisma/schema.prisma`, `apps/api/prisma/migrations/0020_report_scopes_and_audit_actions/migration.sql` y semilla en `apps/api/prisma/seeds/synthetic.seed.ts`. Separar en `apps/api/prisma/migrations/0021_report_audit_consumers/migration.sql` solo si un consumidor SQL necesita enum ya confirmado. Implementar [data-model.md](data-model.md) para `ReportScope.accountId`, `ReportScope.establishmentId`, `ReportScope.action`, `ReportScope.generation`, `ReportScope.updatedAt` y `ReportScope.revokedAt`. Trazabilidad: FR-001/011; AC-007/008; SC-005/007; R4. Depende de T002.
+- [X] T003 GREEN — Añadir esquema en `apps/api/prisma/schema.prisma`, `apps/api/prisma/migrations/0020_report_scopes_and_audit_actions/migration.sql` y semilla en `apps/api/prisma/seeds/synthetic.seed.ts`. Separar en `apps/api/prisma/migrations/0021_report_audit_consumers/migration.sql` solo si un consumidor SQL necesita enum ya confirmado. Implementar [data-model.md](data-model.md) para `ReportScope.accountId`, `ReportScope.establishmentId`, `ReportScope.action`, `ReportScope.generation`, `ReportScope.updatedAt` y `ReportScope.revokedAt`. Trazabilidad: FR-001/011; AC-007/008; SC-005/007; R4. Depende de T002.
 
 ### Pruebas de evidencia
 
