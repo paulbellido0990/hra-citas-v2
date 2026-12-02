@@ -14,7 +14,7 @@ El módulo de reportes agrega resultados de citas, capacidad y referencias del H
 
 **Primary Dependencies**: Prisma/pg, Zod, Pino, crypto de Node y el cliente HTTP del frontend. Sin paquetes de ejecución nuevos previstos.
 
-**Storage**: PostgreSQL 16, registros de dominio existentes y una relación aditiva de concesiones. Agregados y sellos sin almacenamiento auxiliar. Métricas acotadas en memoria local.
+**Storage**: PostgreSQL 16. Reportes y exportación son dueños de un lease pg del pool existente. Mantener un ejecutor ligado a la transacción para autorización, lectura y evidencia. Persistencia en registros de dominio existentes y una relación aditiva de concesiones. Agregados y sellos sin almacenamiento auxiliar. Métricas acotadas en memoria local.
 
 **Testing**: Vitest, Supertest, Ajv, PostgreSQL real, Playwright y axe. [Quickstart de validación](quickstart.md).
 
@@ -30,15 +30,15 @@ El módulo de reportes agrega resultados de citas, capacidad y referencias del H
 
 ## Constitution Check
 
-| Principio | Puerta inicial                                                            | Revisión posterior al diseño                                                                                                                        |
-| --------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| I         | Cumple. Lecturas administrativas HRA y datos sintéticos.                  | Cumple. El ámbito se aplica a fuentes y proyecciones. Exportación sin detalle individual.                                                           |
-| II        | Cumple. Express y PostgreSQL conservan autoridad.                         | Cumple. Módulo dentro de la aplicación existente, dependencias de dominio en lectura y ningún almacenamiento adicional externo.                     |
-| III       | Cumple. Spec ratificada y Plan nativo.                                    | Cumple. Diseño y contratos trazados, sin código ni tareas ejecutables.                                                                              |
-| IV        | Cumple bajo el diseño de autorización, auditoría y corte.                 | Cumple a nivel documental. R1, R3 y R4 fijan locks, validación, revocación y commit de auditoría. La evidencia funcional se producirá en Implement. |
-| V         | Cumple si se reutilizan las reglas de dominio.                            | Cumple. Validadores compartidos, un catálogo, una bitácora y un sello sin tabla auxiliar.                                                           |
-| VI        | Cumple con validación documental proporcional.                            | Cumple a nivel de diseño. Quickstart define oráculos independientes, TDD, WCAG y evidencia trazable para evaluación.                                |
-| VII       | Cumple. OBS-008-04 corrige estructura y restaura una obligación heredada. | Cumple. FR, AC y SC preservados. Los controles de autorización, corte, descarga y readiness reciben la revisión más estricta.                       |
+| Principio | Puerta inicial                                                            | Revisión posterior al diseño                                                                                                                                            |
+| --------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I         | Cumple. Lecturas administrativas HRA y datos sintéticos.                  | Cumple. El ámbito se aplica a fuentes y proyecciones. Exportación sin detalle individual.                                                                               |
+| II        | Cumple. Express y PostgreSQL conservan autoridad.                         | Cumple. Módulo dentro de la aplicación existente, dependencias de dominio en lectura y ningún almacenamiento adicional externo.                                         |
+| III       | Cumple. Spec ratificada y Plan nativo.                                    | Cumple. Diseño y contratos trazados, sin código ni tareas ejecutables.                                                                                                  |
+| IV        | Cumple bajo el diseño de autorización, auditoría y corte.                 | Cumple a nivel documental. R1, R3 y R4 fijan posesión del lease, locks, validación, revocación y commit de auditoría. La evidencia funcional se producirá en Implement. |
+| V         | Cumple si se reutilizan las reglas de dominio.                            | Cumple. Validadores compartidos, un catálogo, una bitácora y un sello sin tabla auxiliar.                                                                               |
+| VI        | Cumple con validación documental proporcional.                            | Cumple a nivel de diseño. Quickstart define fixture E2E con API real en local y CI, oráculos independientes, TDD, WCAG y evidencia trazable para evaluación.            |
+| VII       | Cumple. OBS-008-04 corrige estructura y restaura una obligación heredada. | Cumple. FR, AC y SC preservados. Los controles de autorización, corte, descarga y readiness reciben la revisión más estricta.                                           |
 
 No se identificaron excepciones constitucionales que requieran justificación. Los límites técnicos quedan sujetos a pruebas futuras sin alterar los criterios ratificados.
 
