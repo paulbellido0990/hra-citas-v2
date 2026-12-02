@@ -265,6 +265,11 @@ it('rejects premature readiness/enablement, rejects local boolean flags, preserv
     expect(fullCheck.ready).toBe(true);
     expect(fullCheck.blockers).toEqual([]);
     expect(fullCheck.schemaReady).toBe(true);
+    expect(fullCheck).toMatchObject({
+      attestationMode: 'EXTERNAL_ATTESTATION_ONLY',
+      autonomousProcessDiscovery: false,
+      operationalAuthorized: false,
+    });
     const unchanged = await f.db.prisma.notificationMechanismState.findUniqueOrThrow({
       where: { id: 1 },
     });

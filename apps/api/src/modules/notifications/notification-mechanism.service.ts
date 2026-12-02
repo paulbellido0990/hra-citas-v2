@@ -67,6 +67,10 @@ export interface NotificationReadinessReport {
   schemaReady: boolean;
   blockers: string[];
   state: NotificationMechanismSnapshot | null;
+  /** Explicitly documents that cutover verification inspects external attestation structure only; never discovers running processes or grants operational enablement. */
+  attestationMode: 'EXTERNAL_ATTESTATION_ONLY';
+  autonomousProcessDiscovery: false;
+  operationalAuthorized: false;
 }
 
 export interface NotificationMechanismSnapshot {
@@ -150,7 +154,11 @@ export class NotificationMechanismService {
     });
   }
 
-  /** Read-only readiness gate: checks schema, all sources/writers/validations, and external cutover attestation without mutating enabled/activated_from. */
+  /**
+   * Read-only readiness gate: checks schema, all sources/writers/validations, and the structure of an
+   * external coordinated-cutover attestation without mutating enabled/activated_from.
+   * Does NOT perform autonomous discovery of legacy writer processes and does NOT authorize operational enablement.
+   */
   async checkReadiness(input: NotificationReadinessInput): Promise<NotificationReadinessReport> {
     const blockers: string[] = [];
     const state = await this.readState();
@@ -236,6 +244,9 @@ export class NotificationMechanismService {
       schemaReady,
       blockers,
       state,
+      attestationMode: 'EXTERNAL_ATTESTATION_ONLY',
+      autonomousProcessDiscovery: false,
+      operationalAuthorized: false,
     };
   }
 
