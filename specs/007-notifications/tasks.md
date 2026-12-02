@@ -170,8 +170,8 @@ La separación captura fuente/intención/preparación/inicio/aceptación/visuali
 
 ### Tests e implementación incremental
 
-- [ ] T058 [US5] [RED] Crear `apps/web/tests/e2e/spec007-no-waitlist.spec.ts` y `apps/api/tests/integration/notification-scope.test.ts`: opt-in, liberación o aviso no inscriben/retienen/adjudican cupo; falta explicación clara del diferimiento en el portal constituye el caso RED. Las aserciones de ausencia ya satisfechas se conservan como regresión sin fabricar RED. (FR-011/013; AC-017/018/020; SC-007/008) **Depende de**: T048.
-- [ ] T059 [US5] [GREEN] Mostrar límites de avisos/cupo en `apps/web/src/features/patient-portal/NotificationConsentPanel.tsx` y pasar RED/regresión de ausencia; preservar RF-031 como pendiente global sin etapa futura asignada en `specs/007-notifications/tasks.md`. No crear endpoints/modelos de espera ni declarar RF-031 satisfecho. **Depende de**: T058.
+- [x] T058 [US5] [RED] Crear `apps/web/tests/e2e/spec007-no-waitlist.spec.ts` y `apps/api/tests/integration/notification-scope.test.ts`: opt-in, liberación o aviso no inscriben/retienen/adjudican cupo; falta explicación clara del diferimiento en el portal constituye el caso RED. Las aserciones de ausencia ya satisfechas se conservan como regresión sin fabricar RED. (FR-011/013; AC-017/018/020; SC-007/008) **Depende de**: T048.
+- [x] T059 [US5] [GREEN] Mostrar límites de avisos/cupo en `apps/web/src/features/patient-portal/NotificationConsentPanel.tsx` y pasar RED/regresión de ausencia; preservar RF-031 como pendiente global sin etapa futura asignada en `specs/007-notifications/tasks.md`. No crear endpoints/modelos de espera ni declarar RF-031 satisfecho. **Depende de**: T058.
 
 ---
 
@@ -319,6 +319,8 @@ Entregar por unidades RED→GREEN con regresión y commit individual. Completar 
 ## Notes y validación documental de Tasks
 
 ### Ejecución Implement — evidencia por incremento
+
+- T058–T059: RED 1 failed en `spec007-no-waitlist.spec.ts` por ausencia de explicación explícita de no lista de espera/diferimiento `RF-031` en el portal; regresión de ausencia en `notification-scope.test.ts` aprobada (1 passed, 4.38 s: cero endpoints `/waitlist`, cero tablas de lista de espera, liberación de cupo no genera aviso ni retención para terceros con opt-in). GREEN en `NotificationConsentPanel.tsx` + regresión conjunta (`spec007-no-waitlist`, `spec007-accessibility`, `spec006-notification-consent`): 4 passed (17.9 s, cero saltos, `0` violaciones Axe). **RF-031 permanece expresamente como requisito pendiente global diferido fuera de SPEC-007, sin etapa futura asignada y sin declararse satisfecho.** ESLint, Prettier y `typecheck` (API + Web) aprobados. Phase 8 (`US5`) completada.
 
 - T057: E2E `spec007-appointment-notices.spec.ts` (1 passed, 8.9 s, cero saltos) + `notification-reminders.test.ts` (3 passed, 12.84 s, cero saltos). Recorrido integrado de los 5 avisos (`CONFIRMATION`, `RESCHEDULED` COM-086 con obsolescencia del recordatorio previo, `REMINDER` en `T-24 h`, `IMPACT` por retiro de agenda y `CANCELLED` con reintento acotado COM-092 `budgetUsed=2` tras recuperación autoritativa), inspeccionando los 5 artefactos MIME (`<= 16 KiB`, `SHA-256`, sin `appointmentId`/PII) únicamente en fixture TEST aislada sin buzón ni exposición de cuerpo en `/mi-portal` o `/admin/notificaciones`. Guard TEST de `NotificationDispatchService` alineado para workers Playwright (`TEST_WORKER_INDEX`) preservando validación estricta de base local aleatoria. ESLint, Prettier y `typecheck` (API + Web) aprobados. Phase 7 (`US2`) completada.
 

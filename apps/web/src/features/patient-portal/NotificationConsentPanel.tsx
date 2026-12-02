@@ -224,6 +224,12 @@ export function NotificationConsentPanel({
             Las conformidades puntuales temporales para trámites asistidos en Admisión HRA
             (SPEC-004/005) son independientes y se gestionan en su propia sección.
           </li>
+          <li>
+            Los avisos administrativos no inscriben en una lista de espera ni retienen, ofertan o
+            reservan cupos; cualquier reserva o reprogramación exige disponibilidad vigente y
+            confirmación explícita. El alcance de avisos de cupos liberados o lista de espera
+            (RF-031) permanece diferido fuera de SPEC-007 sin etapa futura asignada.
+          </li>
         </ul>
       </div>
 
