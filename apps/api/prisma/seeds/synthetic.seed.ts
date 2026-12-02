@@ -58,6 +58,8 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     NOTIFICATION_CONSENT_MANAGE_OWN,
   ],
   [RoleCode.ADMISION_HRA]: [
+    { resource: 'administrative_notification', action: 'read_work' },
+    { resource: 'administrative_notification', action: 'recover' },
     ...schedulingGrants.ADMISION_HRA,
     ...appointmentGrants.ADMISION_HRA,
     ...referralRoleGrants.ADMISION_HRA,
@@ -229,6 +231,18 @@ export async function seedSyntheticData(
         .flat()
         .map(({ resource, action }) => resource + ':' + action),
     );
+    const [{ has_notification_schema }] = await tx.$queryRaw<
+      [{ has_notification_schema: boolean }]
+    >`
+      SELECT to_regclass('public.notification_mechanism_states') IS NOT NULL AS has_notification_schema
+    `;
+    if (has_notification_schema) {
+      await tx.notificationMechanismState.upsert({
+        where: { id: 1 },
+        create: { id: 1, enabled: false, activatedFrom: null, codeContractVersion: 'spec007/v1' },
+        update: {},
+      });
+    }
     const portalPermissions = new Set<string>([
       `${NOTIFICATION_CONSENT_READ_OWN.resource}:${NOTIFICATION_CONSENT_READ_OWN.action}`,
       `${NOTIFICATION_CONSENT_MANAGE_OWN.resource}:${NOTIFICATION_CONSENT_MANAGE_OWN.action}`,
@@ -237,6 +251,11 @@ export async function seedSyntheticData(
       `${HOSPITAL_CORRECT.resource}:${HOSPITAL_CORRECT.action}`,
     ]);
     function includePermission(permission: { resource: string; action: string }) {
+      if (
+        permission.resource === 'administrative_notification' &&
+        (!has_notification_schema || options.historicalCatalogsOnly)
+      )
+        return false;
       const pair = permission.resource + ':' + permission.action;
       if (!has_portal_schema && portalPermissions.has(pair)) {
         return false;

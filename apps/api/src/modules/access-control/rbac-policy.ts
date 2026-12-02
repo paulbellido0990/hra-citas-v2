@@ -33,6 +33,8 @@ export const HRA_PERMISSIONS = [
   { resource: 'hospital_record', action: 'create_manual' },
   { resource: 'hospital_record', action: 'lookup' },
   { resource: 'hospital_record', action: 'correct' },
+  { resource: 'administrative_notification', action: 'read_work' },
+  { resource: 'administrative_notification', action: 'recover' },
 ] as const;
 
 export type PermissionPair = { resource: string; action: string };
