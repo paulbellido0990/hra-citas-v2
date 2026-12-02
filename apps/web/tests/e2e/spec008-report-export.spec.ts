@@ -2,6 +2,117 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { signInReportBrowser, withReportBrowser } from './report-browser-fixture';
 
+function barrier() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+for (const [family, path] of [
+  ['appointments', 'citas'],
+  ['referrals', 'referencias'],
+] as const) {
+  test(
+    'ignores superseded ' + family + ' responses and cancels downloads after changing route',
+    async ({ page }) => {
+      await withReportBrowser(page, async (f) => {
+        const actor = await f.createActor('ADMISION_HRA');
+        const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+        await f.db.prisma.reportScope.createMany({
+          data: ([`${family}_read`, `${family}_export`] as const).map((action) => ({
+            accountId: actor.id,
+            establishmentId: hra.id,
+            action,
+            generation: randomUUID(),
+            updatedAt: new Date(),
+          })),
+        });
+        await signInReportBrowser(page, actor.session);
+        await page.clock.install();
+        await page.goto('/admin/reportes/' + path);
+        const root = '/api/v1/admin/reports/' + family;
+        const search = page.getByRole('button', { name: 'Consultar reporte' });
+        const old = barrier();
+        const arrived = barrier();
+        const delivered = barrier();
+        await page.route(
+          (url) => url.pathname === root && url.searchParams.get('from') === '2026-12-01',
+          async (route) => {
+            try {
+              const real = await route.fetch({
+                url: 'http://127.0.0.1:' + f.port + root + new URL(route.request().url()).search,
+              });
+              expect(real.ok()).toBe(true);
+              arrived.resolve();
+              await old.promise;
+              await route.fulfill({ response: real }).catch(() => undefined);
+            } finally {
+              delivered.resolve();
+            }
+          },
+          { times: 1 },
+        );
+        await page.getByLabel('Desde').fill('2026-12-01');
+        await page.getByLabel('Hasta').fill('2026-12-01');
+        await search.click();
+        try {
+          await arrived.promise;
+          await page.getByLabel('Desde').fill('2026-12-02');
+          await page.getByLabel('Hasta').fill('2026-12-02');
+          await search.click();
+          await expect(page.getByRole('main')).toContainText('2026-12-02 a 2026-12-02');
+        } finally {
+          old.resolve();
+        }
+        await delivered.promise;
+        await expect(page.getByRole('main')).not.toContainText('2026-12-01 a 2026-12-01');
+        const downloadButton = page.getByRole('button', { name: 'Descargar CSV' });
+        await expect(downloadButton).toBeEnabled();
+        await page.clock.fastForward(300_001);
+        await expect(downloadButton).toBeDisabled();
+        await search.click();
+        await expect(downloadButton).toBeEnabled();
+        const staged = barrier();
+        const release = barrier();
+        const complete = barrier();
+        await page.route(
+          (url) => url.pathname === root + '/export',
+          async (route) => {
+            if (route.request().method() !== 'POST') return route.fallback();
+            try {
+              const real = await route.fetch({
+                url: 'http://127.0.0.1:' + f.port + root + '/export',
+              });
+              expect(real.ok()).toBe(true);
+              staged.resolve();
+              await release.promise;
+              await route.fulfill({ response: real }).catch(() => undefined);
+            } finally {
+              complete.resolve();
+            }
+          },
+        );
+        let downloads = 0;
+        page.on('download', () => {
+          downloads++;
+        });
+        await downloadButton.click();
+        try {
+          await staged.promise;
+          await page.getByRole('link', { name: 'Inicio', exact: true }).click();
+        } finally {
+          release.resolve();
+        }
+        await complete.promise;
+        expect(downloads).toBe(0);
+        await expect(page.getByRole('button', { name: 'Descargar CSV' })).toHaveCount(0);
+      });
+    },
+  );
+}
+
 test('saves only the verified CSV for the currently displayed appointment query', async ({
   page,
 }) => {
