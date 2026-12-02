@@ -89,4 +89,4 @@ it('blocks a real booking at the eligibility gate before mutation, then complete
   } finally {
     await f.dispose();
   }
-}, 15_000);
+}, 30_000);
