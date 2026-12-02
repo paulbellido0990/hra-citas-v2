@@ -10,6 +10,7 @@ import {
   publishedAppointmentFixture,
 } from './appointments-fixture.js';
 import { seedSyntheticData } from '../../prisma/seeds/synthetic.seed.js';
+import { deployNotificationLegacyCut } from './notification-fixture.js';
 
 describe('SPEC-007 persistence foundations', () => {
   it('compiles nine contract schemas and enforces certainty and recovery boundaries (T003)', () => {
@@ -78,7 +79,7 @@ describe('SPEC-007 persistence foundations', () => {
         const migrations = readdirSync(new URL('../../prisma/migrations/', import.meta.url))
           .filter((name) => /^00(?:0\d|1[0-7])_/.test(name))
           .sort();
-        await legacy.deployLegacy(migrations);
+        deployNotificationLegacyCut(legacy, migrations);
         await seedSyntheticData(legacy.db.prisma);
         const before = await legacy.db.prisma.hospitalRecord.findMany({ orderBy: { id: 'asc' } });
         expect(before.length).toBeGreaterThanOrEqual(2);

@@ -1,6 +1,9 @@
-import { fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { createPatientPortalHttpFixture } from './patient-portal-fixture.js';
 import { acquireEligibilityBarrier } from '../../src/shared/notifications/eligibility-barrier.js';
 import {
@@ -89,6 +92,62 @@ export async function createNotificationSourceFixture() {
   } catch (error) {
     await f.dispose();
     throw error;
+  }
+}
+
+/** Real Prisma deployment of an exact historical cut, without one CLI process per migration. */
+function removeOwnedMigrationCut(cut: string, temporaryRoot: string) {
+  const resolved = realpathSync(cut);
+  if (
+    path.dirname(resolved) !== temporaryRoot ||
+    !path.basename(resolved).startsWith('hra-spec007-cut-')
+  )
+    throw new Error('Unsafe temporary fixture cleanup target.');
+  rmSync(resolved, { recursive: true, force: true });
+}
+
+export function deployNotificationLegacyCut(f: { url: string }, migrations: readonly string[]) {
+  assertNotificationTestUrl(f.url);
+  const root = fileURLToPath(new URL('../../../../', import.meta.url));
+  const temporaryRoot = realpathSync(tmpdir());
+  const cut = mkdtempSync(path.join(temporaryRoot, 'hra-spec007-cut-'));
+  try {
+    const migrationRoot = path.join(cut, 'migrations');
+    mkdirSync(migrationRoot);
+    for (const name of migrations) {
+      if (!/^00(?:0\d|1[0-7])_[a-z_]+$/.test(name))
+        throw new Error('Invalid historical migration cut.');
+      const target = path.join(migrationRoot, name);
+      mkdirSync(target);
+      copyFileSync(
+        path.join(root, 'apps/api/prisma/migrations', name, 'migration.sql'),
+        path.join(target, 'migration.sql'),
+      );
+    }
+    writeFileSync(path.join(migrationRoot, 'migration_lock.toml'), 'provider = "postgresql"\n');
+    const config = path.join(cut, 'prisma.config.ts');
+    const configModule = path.join(root, 'node_modules/prisma/config.js').replaceAll('\\', '/');
+    writeFileSync(
+      config,
+      `import {defineConfig} from ${JSON.stringify(configModule)};\nexport default defineConfig({schema:${JSON.stringify(path.join(root, 'apps/api/prisma/schema.prisma'))},migrations:{path:${JSON.stringify(migrationRoot)}},datasource:{url:process.env.DATABASE_URL!}});\n`,
+    );
+    execFileSync(
+      process.execPath,
+      [
+        path.join(root, 'node_modules/prisma/build/index.js'),
+        'migrate',
+        'deploy',
+        '--config',
+        config,
+      ],
+      {
+        cwd: path.join(root, 'apps/api'),
+        env: { ...process.env, DATABASE_URL: f.url },
+        stdio: 'pipe',
+      },
+    );
+  } finally {
+    removeOwnedMigrationCut(cut, temporaryRoot);
   }
 }
 
