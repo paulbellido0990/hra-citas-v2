@@ -34,6 +34,7 @@ import {
 } from './referral-consent.service.js';
 import { referralLabel, referralUuid } from './referral-identity.js';
 import { referralPermission } from './referral-permissions.js';
+import type { ReportSql } from '../reports/report-transaction.js';
 
 type Tx = Prisma.TransactionClient;
 export const schedulingOperation = 'scheduleReferredAppointment';
@@ -110,8 +111,7 @@ export async function inspectReferralScheduling(tx: Tx, referralId: string) {
       include: { assignments: { orderBy: { ordinal: 'desc' }, include: { ticket: true } } },
     }),
   ]);
-  const projections = new Map<string, z.infer<typeof receiptShape>>();
-  let inconsistent = false;
+  const receipts = new Map<string, SchedulingReceipt>();
   for (const attempt of attempts) {
     const receipt = await tx.appointmentReceipt.findUnique({
       where: {
@@ -122,21 +122,68 @@ export async function inspectReferralScheduling(tx: Tx, referralId: string) {
         },
       },
     });
+    if (receipt) receipts.set(attempt.id, receipt);
+  }
+  return evaluateReferralScheduling(referralId, attempts, appointments, receipts);
+}
+
+type SchedulingReceipt = { resultStatus: number; resultProjection: unknown; intentDigest: string };
+type SchedulingAttempt = Pick<
+  ReferralSchedulingAttempt,
+  | 'id'
+  | 'referralId'
+  | 'status'
+  | 'appointmentId'
+  | 'actorAccountId'
+  | 'grantId'
+  | 'requestedVersion'
+  | 'intentDigest'
+> & {
+  grant: {
+    resultAppointmentId: string | null;
+    employeeAccountId: string;
+    referralVersion: number | null;
+    patientId: string;
+    targetSlotId: string | null;
+    consumedAt: Date | string | null;
+  };
+};
+type SchedulingAppointment = {
+  id: string;
+  referralId: string | null;
+  state: string;
+  modality: string;
+  patientId: string;
+  assignments: Array<{ ordinal: number; slotId: string; ticket: { id: string } | null }>;
+};
+
+function evaluateReferralScheduling<A extends SchedulingAttempt, P extends SchedulingAppointment>(
+  referralId: string,
+  attempts: A[],
+  appointments: P[],
+  receipts: Map<string, SchedulingReceipt>,
+) {
+  const byAppointment = new Map(appointments.map((record) => [record.id, record]));
+  const committedByGrant = new Set(
+    attempts
+      .filter((entry) => entry.status === 'COMMITTED')
+      .map((entry) => entry.grantId + '/' + entry.appointmentId),
+  );
+  const reconciledAppointments = new Set<string>();
+  const projections = new Map<string, z.infer<typeof receiptShape>>();
+  let inconsistent = false;
+  for (const attempt of attempts) {
+    const receipt = receipts.get(attempt.id);
     if (attempt.status !== 'COMMITTED') {
       inconsistent ||= Boolean(
         receipt ||
         attempt.appointmentId ||
         (attempt.grant.resultAppointmentId &&
-          !attempts.some(
-            (other) =>
-              other.grantId === attempt.grantId &&
-              other.status === 'COMMITTED' &&
-              other.appointmentId === attempt.grant.resultAppointmentId,
-          )),
+          !committedByGrant.has(attempt.grantId + '/' + attempt.grant.resultAppointmentId)),
       );
       continue;
     }
-    const record = appointments.find(({ id }) => id === attempt.appointmentId);
+    const record = attempt.appointmentId ? byAppointment.get(attempt.appointmentId) : undefined;
     const original = record?.assignments.at(-1);
     const parsed = receiptShape.safeParse(receipt?.resultProjection);
     if (
@@ -161,12 +208,10 @@ export async function inspectReferralScheduling(tx: Tx, referralId: string) {
       inconsistent = true;
     } else {
       projections.set(attempt.id, parsed.data);
+      reconciledAppointments.add(record.id);
     }
   }
-  inconsistent ||= appointments.some(
-    (a) =>
-      !attempts.some((attempt) => attempt.appointmentId === a.id && projections.has(attempt.id)),
-  );
+  inconsistent ||= appointments.some((entry) => !reconciledAppointments.has(entry.id));
   return {
     inconsistent,
     projections,
@@ -430,4 +475,87 @@ export async function reconcileAttempt(tx: Tx, referralId: string, attemptId: st
         })
       : attempt;
   return { status: 200 as const, body: attemptProjection(resolved), targetId: referralId };
+}
+
+export async function loadReportSchedulingFacts(
+  sql: ReportSql,
+  ids: readonly string[],
+  budget: number,
+) {
+  const attempts = await sql.query<SchedulingAttempt & { receipt: SchedulingReceipt | null }>(
+    `SELECT a.id,a.referral_id AS "referralId",a.status,a.appointment_id AS "appointmentId",
+       a.actor_account_id AS "actorAccountId",a.grant_id AS "grantId",a.requested_version AS "requestedVersion",
+       a.intent_digest AS "intentDigest", jsonb_build_object(
+         'resultAppointmentId',g.result_appointment_id,'employeeAccountId',g.employee_account_id,
+         'referralVersion',g.referral_version,'patientId',g.patient_id,'targetSlotId',g.target_slot_id,
+         'consumedAt',g.consumed_at) AS grant,
+       CASE WHEN r.actor_account_id IS NULL THEN NULL ELSE jsonb_build_object('resultStatus',r.result_status,
+         'resultProjection',r.result_projection,'intentDigest',r.intent_digest) END AS receipt
+     FROM referral_scheduling_attempts a
+     JOIN appointment_assistance_grants g ON g.id=a.grant_id
+     LEFT JOIN appointment_receipts r ON r.actor_account_id=a.actor_account_id
+       AND r.key_digest=a.key_digest AND r.operation=$2
+     WHERE a.referral_id=ANY($1::uuid[]) LIMIT $3`,
+    [ids, schedulingOperation, budget + 1],
+  );
+  if (attempts.rows.length > budget) throw reportSchedulingLimit();
+  const appointments = await sql.query<Omit<SchedulingAppointment, 'assignments'>>(
+    `SELECT a.id,a.referral_id AS "referralId",a.state,a.modality,a.patient_id AS "patientId"
+      FROM appointments a WHERE a.referral_id=ANY($1::uuid[]) ORDER BY a.created_at DESC,a.id DESC LIMIT $2`,
+    [ids, budget - attempts.rows.length + 1],
+  );
+  if (attempts.rows.length + appointments.rows.length > budget) throw reportSchedulingLimit();
+  const assignments = await sql.query<
+    SchedulingAppointment['assignments'][number] & { appointmentId: string }
+  >(
+    `SELECT x.appointment_id AS "appointmentId",x.ordinal,x.slot_id AS "slotId",
+       CASE WHEN t.id IS NULL THEN NULL ELSE jsonb_build_object('id',t.id) END AS ticket
+      FROM appointment_assignments x LEFT JOIN appointment_tickets t ON t.assignment_id=x.id
+      WHERE x.appointment_id=ANY($1::uuid[]) ORDER BY x.appointment_id,x.ordinal DESC LIMIT $2`,
+    [
+      appointments.rows.map(({ id }) => id),
+      budget - attempts.rows.length - appointments.rows.length + 1,
+    ],
+  );
+  const factCount = attempts.rows.length + appointments.rows.length + assignments.rows.length;
+  if (factCount > budget) throw reportSchedulingLimit();
+  const byAssignmentOwner = groupRows(assignments.rows, (row) => row.appointmentId);
+  const byAppointmentReferral = groupRows(appointments.rows, (row) => row.referralId);
+  const byAttemptReferral = groupRows(attempts.rows, (row) => row.referralId);
+  const receipts = new Map(
+    attempts.rows.flatMap(({ id, receipt }) => (receipt ? [[id, receipt] as const] : [])),
+  );
+  const histories = new Map(
+    ids.map((id) => {
+      const relevantAttempts = byAttemptReferral.get(id) ?? [];
+      const relevantAppointments = (byAppointmentReferral.get(id) ?? []).map((row) => ({
+        ...row,
+        assignments: byAssignmentOwner.get(row.id) ?? [],
+      }));
+      return [
+        id,
+        {
+          ...evaluateReferralScheduling(id, relevantAttempts, relevantAppointments, receipts),
+          attempts: relevantAttempts,
+        },
+      ];
+    }),
+  );
+  return { histories, factCount };
+}
+
+function reportSchedulingLimit() {
+  return new HttpError(422, 'REPORT_LIMIT_EXCEEDED', 'Reduce el periodo o los filtros.');
+}
+
+function groupRows<Row>(rows: Row[], key: (row: Row) => string | null) {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const value = key(row);
+    if (value === null) continue;
+    const items = groups.get(value);
+    if (items) items.push(row);
+    else groups.set(value, [row]);
+  }
+  return groups;
 }

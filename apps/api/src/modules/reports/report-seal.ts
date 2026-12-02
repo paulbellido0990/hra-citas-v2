@@ -56,14 +56,55 @@ const appointmentProjection = z.strictObject({
   }),
 });
 
+const referralState = z.enum([
+  'RECEIVED',
+  'IN_REVIEW',
+  'OBSERVED',
+  'ACCEPTED',
+  'REJECTED',
+  'CLOSED',
+]);
+const referralFilter = z.strictObject({
+  specialty,
+  origin: z.string().min(1).max(40).optional(),
+  state: referralState.optional(),
+});
+const referralProjection = z.strictObject({
+  family: z.literal('referrals'),
+  cut: z.iso.datetime(),
+  zone: z.literal('America/Lima'),
+  period: z.strictObject({ from: z.iso.date(), to: z.iso.date() }),
+  demo: z.literal('DEMO — datos sintéticos HRA'),
+  referralNotice: z.literal('Referencias simuladas — sin conexión a REFCON'),
+  requestedFilters: referralFilter,
+  referrals: z.strictObject({
+    dateBasis: z.literal('REFERRAL_RECEIVED_AT'),
+    effectiveFilters: referralFilter,
+    values: z.strictObject({
+      total: count,
+      states: z.record(referralState, count),
+      historicallyScheduledReferrals: count,
+      historicallyCommittedAppointments: count,
+      activeConfirmedReferrals: count,
+      pendingReferrals: count,
+      inconsistentReferrals: count,
+      attempts: z.record(z.enum(['PENDING', 'COMMITTED', 'NOT_COMMITTED']), count),
+    }),
+  }),
+});
+const projectionSchema = z.discriminatedUnion('family', [
+  appointmentProjection,
+  referralProjection,
+]);
+
 const envelope = z.strictObject({
   version: z.literal(1),
   purpose: z.literal(purpose),
-  family: z.literal('appointments'),
+  family: z.enum(['appointments', 'referrals']),
   issuedAt: z.int().nonnegative(),
   expiresAt: z.int().nonnegative(),
   binding: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-  projection: appointmentProjection,
+  projection: projectionSchema,
 });
 
 type Envelope = z.infer<typeof envelope>;
@@ -104,7 +145,7 @@ export function createReportSeal(hexKey: string) {
   }
   return {
     issue(projection: unknown, binding: Binding, issuedAt: number): string {
-      const parsed = appointmentProjection.parse(projection);
+      const parsed = projectionSchema.parse(projection);
       const data: Envelope = {
         family: parsed.family,
         projection: parsed,

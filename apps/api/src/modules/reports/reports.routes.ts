@@ -18,6 +18,7 @@ import {
   type AccessActor,
 } from '../access-control/transactional-authz.js';
 import { appointmentReport } from './appointment-report.service.js';
+import { referralReport } from './referral-report.service.js';
 import { createReportSeal } from './report-seal.js';
 import type { createReportTransaction, ReportSql } from './report-transaction.js';
 
@@ -28,6 +29,18 @@ const appointmentFilters = z
     specialty: z.string().min(1).max(40).optional(),
     state: z.enum(['CONFIRMED', 'CANCELLED', 'ATTENDED', 'NO_SHOW']).optional(),
     modality: z.enum(['SIS', 'PARTICULAR', 'REFERRED']).optional(),
+  })
+  .refine(({ from, to }) => (from === undefined) === (to === undefined));
+
+const referralFilters = z
+  .strictObject({
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    specialty: z.string().min(1).max(40).optional(),
+    origin: z.string().min(1).max(40).optional(),
+    state: z
+      .enum(['RECEIVED', 'IN_REVIEW', 'OBSERVED', 'ACCEPTED', 'REJECTED', 'CLOSED'])
+      .optional(),
   })
   .refine(({ from, to }) => (from === undefined) === (to === undefined));
 
@@ -65,6 +78,12 @@ async function findReportGrant(sql: ReportSql, actor: AccessActor, action: Repor
 }
 
 const badQuery = () => new HttpError(400, 'VALIDATION_ERROR', 'Revisa los filtros del reporte.');
+function parseFilters<T>(schema: z.ZodType<T>, input: unknown) {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) throw badQuery();
+  return parsed.data;
+}
+
 type ReportEvidence = {
   reportVariant: 'REPORT' | 'FILTER_OPTIONS';
   reportFamily: 'appointments' | 'referrals';
@@ -181,52 +200,64 @@ export function createReportsRouter(
       res.removeListener('close', abort);
     }
   });
-  router.get('/admin/reports/appointments', ...access, async (req, res) => {
-    const actor = { session: (req as AuthenticatedRequest).authSession! };
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    res.once('close', abort);
-    try {
-      const data = await query(
-        actor,
-        controller.signal,
-        'appointments_read',
-        async (sql, { establishmentId, generation }) => {
-          const parsed = appointmentFilters.safeParse(req.query);
-          if (!parsed.success) throw badQuery();
-          const report = await appointmentReport(sql, establishmentId, parsed.data);
-          const exportGrant = seal && (await findReportGrant(sql, actor, 'appointments_export'));
-          return {
-            data: {
-              report,
-              exportSeal:
-                exportGrant && seal
-                  ? seal.issue(
-                      report,
-                      {
-                        accountId: actor.session.accountId,
-                        sessionId: actor.session.sessionId,
-                        establishmentId,
-                        readGeneration: generation,
-                        exportGeneration: exportGrant.generation,
-                      },
-                      Date.now(),
-                    )
-                  : null,
-            },
-            evidence: {
-              reportVariant: 'REPORT',
-              reportFamily: 'appointments',
-              reportCount: report.appointments.values.visibleTotal,
-              reportFilterFields: Object.keys(parsed.data),
-            },
-          };
-        },
-      );
-      if (!controller.signal.aborted) res.json(data);
-    } finally {
-      res.removeListener('close', abort);
-    }
-  });
+  for (const family of ['appointments', 'referrals'] as const) {
+    router.get('/admin/reports/' + family, ...access, async (req, res) => {
+      const actor = { session: (req as AuthenticatedRequest).authSession! };
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      res.once('close', abort);
+      try {
+        const data = await query(
+          actor,
+          controller.signal,
+          `${family}_read`,
+          async (sql, { establishmentId, generation }) => {
+            const report =
+              family === 'appointments'
+                ? await appointmentReport(
+                    sql,
+                    establishmentId,
+                    parseFilters(appointmentFilters, req.query),
+                  )
+                : await referralReport(
+                    sql,
+                    establishmentId,
+                    parseFilters(referralFilters, req.query),
+                  );
+            const exportGrant = seal && (await findReportGrant(sql, actor, `${family}_export`));
+            const exportSeal =
+              exportGrant && seal
+                ? seal.issue(
+                    report,
+                    {
+                      accountId: actor.session.accountId,
+                      sessionId: actor.session.sessionId,
+                      establishmentId,
+                      readGeneration: generation,
+                      exportGeneration: exportGrant.generation,
+                    },
+                    Date.now(),
+                  )
+                : null;
+            return {
+              data: { report, exportSeal },
+              evidence: {
+                reportVariant: 'REPORT',
+                reportFamily: family,
+                reportCount:
+                  report.family === 'appointments'
+                    ? report.appointments.values.visibleTotal
+                    : report.referrals.values.total,
+                reportFilterFields: Object.keys(report.requestedFilters),
+              },
+            };
+          },
+        );
+        if (!controller.signal.aborted) res.json(data);
+      } finally {
+        res.removeListener('close', abort);
+      }
+    });
+  }
   return router;
 }
