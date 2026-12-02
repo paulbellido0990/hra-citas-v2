@@ -223,7 +223,7 @@ function Search() {
             type="button"
             className={button}
             onClick={() => void loadMore()}
-            disabled={pendingCatalog}
+            disabled={pendingCatalog || busy}
           >
             Cargar más especialidades
           </button>
@@ -241,7 +241,11 @@ function Search() {
             Reintentar catálogo
           </button>
         )}
-        <button type="submit" className={button} disabled={busy}>
+        <button
+          type="submit"
+          className={button}
+          disabled={busy || pendingCatalog || (!catalog && !catalogError)}
+        >
           Consultar reporte
         </button>
       </form>

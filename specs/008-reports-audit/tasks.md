@@ -159,11 +159,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T037
 
-- [ ] T037 [US4] RED — Probar tablero, filtros efectivos, corte y estados de carga, error, vacío y no aplicable en `apps/web/tests/e2e/spec008-appointment-reports.spec.ts` con API real y referencias al oráculo del fixture. Depende de T036.
+- [X] T037 [US4] RED — Probar tablero, filtros efectivos, corte y estados de carga, error, vacío y no aplicable en `apps/web/tests/e2e/spec008-appointment-reports.spec.ts` con API real y referencias al oráculo del fixture. Depende de T036.
 
 ### Implementación · T038
 
-- [ ] T038 [US4] GREEN — Montar tablero de citas/capacidad en `apps/web/src/features/reports/AppointmentReportsPage.tsx` y `apps/web/src/app/App.tsx`. Mostrar definición y universo de los indicadores de [data-model.md](data-model.md) `IndicatorGroup.dateBasis` y `IndicatorGroup.effectiveFilters`. Depende de T037.
+- [X] T038 [US4] GREEN — Montar tablero de citas/capacidad en `apps/web/src/features/reports/AppointmentReportsPage.tsx` y `apps/web/src/app/App.tsx`. Mostrar definición y universo de los indicadores de [data-model.md](data-model.md) `IndicatorGroup.dateBasis` y `IndicatorGroup.effectiveFilters`. Depende de T037.
 
 ### Comprobación · T039
 

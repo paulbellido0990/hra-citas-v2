@@ -23,17 +23,38 @@ test('shows appointment and capacity filters with the audited report cut and emp
     await page.getByLabel('Desde').fill('2026-12-01');
     await page.getByLabel('Hasta').fill('2026-12-01');
     await page.getByLabel('Estado').selectOption('CANCELLED');
+    const match = (url: URL) => url.pathname.endsWith('/admin/reports/appointments');
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      match,
+      async (route) => {
+        await barrier;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
     const api = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname.endsWith('/admin/reports/appointments') && response.ok(),
+      (response) => match(new URL(response.url())) && response.request().method() === 'GET',
     );
     await page.getByRole('button', { name: 'Consultar reporte' }).click();
+    try {
+      await expect(page.getByText('Consultando reporte…')).toBeVisible();
+    } finally {
+      release();
+    }
     const response = await api;
+    expect(response.status()).toBe(200);
     const { report } = await response.json();
     expect(report.appointments.values.visibleTotal).toBe(0);
     expect(report.capacity.values.rate).toBeNull();
     await expect(page.getByText('Corte del reporte')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Citas', exact: true })).toContainText('CANCELLED');
+    await expect(page.getByText('No hay citas para los filtros seleccionados.')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Citas', exact: true })).toContainText(
+      'CANCELLED',
+    );
     await expect(page.getByRole('region', { name: 'Capacidad' })).not.toContainText('CANCELLED');
     await expect(page.getByRole('region', { name: 'Capacidad' })).toContainText('No aplica');
     await page.getByLabel('Hasta').fill('2026-11-30');
