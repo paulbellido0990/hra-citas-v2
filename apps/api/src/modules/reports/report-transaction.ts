@@ -8,6 +8,12 @@ export interface ReportSql {
   ): Promise<QueryResult<Row>>;
 }
 
+export interface ReportContext extends ReportSql {
+  readonly cut: string;
+}
+
+const configureTimeouts =
+  "set_config('statement_timeout', $1, true), set_config('lock_timeout', $2, true)";
 const requestMs = 8_000;
 const cleanupMs = 1_000;
 const acquisitionMs = 1_000;
@@ -29,7 +35,7 @@ function runAttempt<T>(
   pool: Pool,
   signal: AbortSignal,
   deadline: number,
-  operation: (sql: ReportSql) => Promise<T>,
+  operation: (sql: ReportContext) => Promise<T>,
 ) {
   let lease: PoolClient | undefined;
   let cleanup = Promise.resolve();
@@ -96,20 +102,26 @@ function runAttempt<T>(
       client.on('error', abort);
       let opened = false;
       let committing = false;
-      const query: ReportSql['query'] = async (text, params) => {
+      const timeoutParams = () => {
         const remaining = Math.floor(deadline - cleanupMs - performance.now());
         if (terminal || remaining <= 0) throw unavailable();
-        await client.query(
-          "SELECT set_config('statement_timeout', $1, true), set_config('lock_timeout', $2, true)",
-          [Math.min(2_000, remaining).toString(), Math.min(500, remaining).toString()],
-        );
+        return [Math.min(2_000, remaining).toString(), Math.min(500, remaining).toString()];
+      };
+      const query: ReportSql['query'] = async (text, params) => {
+        await client.query('SELECT ' + configureTimeouts, timeoutParams());
         if (terminal || performance.now() >= deadline - cleanupMs) throw unavailable();
         return client.query(text, params);
       };
       try {
         await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
         opened = true;
-        const value = await operation({ query });
+        const initial = await client.query<{ cut: string }>(
+          `SELECT pg_current_snapshot(),
+            to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cut,
+            ${configureTimeouts}`,
+          timeoutParams(),
+        );
+        const value = await operation({ cut: initial.rows[0]!.cut, query });
         if (terminal || performance.now() >= deadline - cleanupMs) throw unavailable();
         committing = true;
         const committed = await client.query('COMMIT');
@@ -154,7 +166,7 @@ export function createReportTransaction(pool: Pool) {
     async run<T>(
       sessionId: string,
       signal: AbortSignal,
-      operation: (sql: ReportSql) => Promise<T>,
+      operation: (sql: ReportContext) => Promise<T>,
     ) {
       if (active.has(sessionId) || active.size >= 4)
         throw new HttpError(

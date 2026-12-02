@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { appointmentReport } from '../../src/modules/reports/appointment-report.service.js';
+import { authorizeReportAction } from '../../src/modules/reports/reports.routes.js';
 import {
   createReportTransaction,
   type ReportSql,
@@ -8,8 +9,128 @@ import {
 import {
   createAppointmentsTestDatabase,
   publishedAppointmentFixture,
+  queryOne,
+  waitForBlock,
 } from './appointments-fixture.js';
 import { readAppointmentOracle } from './report-appointments-oracle.js';
+
+it.each([false, true])(
+  'classifies the slot at the initial snapshot with session expiry during authorization = %s',
+  async (expire) => {
+    const f = await createAppointmentsTestDatabase();
+    try {
+      const future = new Date(Date.now() + 2 * 86_400_000);
+      while ([0, 6].includes(future.getUTCDay())) future.setUTCDate(future.getUTCDate() + 1);
+      const date = future.toISOString().slice(0, 10);
+      const { admission, draft } = await publishedAppointmentFixture(
+        f,
+        1,
+        date,
+        new Date(Date.now() - 86_400_000),
+      );
+      const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+      await f.db.prisma.reportScope.create({
+        data: {
+          accountId: admission.account.id,
+          establishmentId: hra.id,
+          action: 'appointments_read',
+          generation: randomUUID(),
+          updatedAt: new Date(),
+        },
+      });
+      const now = await f.connect();
+      const blocker = await f.connect();
+      const { pid: blockerPid } = await queryOne<{ pid: number }>(
+        blocker,
+        'SELECT pg_backend_pid() AS pid',
+      );
+      const session = await f.db.prisma.session.findFirstOrThrow({
+        where: { accountId: admission.account.id, status: 'ACTIVE' },
+      });
+      const actor = {
+        session: { sessionId: session.id, accountId: admission.account.id },
+      } as Parameters<typeof authorizeReportAction>[1];
+      await now.query(
+        `UPDATE sessions SET idle_expires_at=clock_timestamp()+interval '2 minutes',
+        absolute_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1`,
+        [session.id],
+      );
+      await now.query(
+        `UPDATE physician_availability
+       SET starts_at=clock_timestamp()-interval '1 minute', ends_at=clock_timestamp()+interval '3 hours'
+       WHERE physician_id=$1`,
+        [draft.physicianId],
+      );
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT id FROM digital_accounts WHERE id=$1 FOR UPDATE', [
+        actor.session.accountId,
+      ]);
+      let observe!: (pid: number) => void;
+      const observed = new Promise<number>((resolve) => {
+        observe = resolve;
+      });
+      const { starts, civil } = await queryOne<{ starts: string; civil: string }>(
+        now,
+        `WITH boundary AS (SELECT clock_timestamp()+interval '300 milliseconds' AS at)
+       UPDATE availability_slots SET ends_at=at+(ends_at-starts_at), starts_at=at
+       FROM boundary WHERE schedule_id=$1 RETURNING starts_at::text AS starts,
+         (starts_at AT TIME ZONE 'America/Lima')::date::text AS civil`,
+        [draft.id],
+      );
+      if (expire) {
+        await now.query('UPDATE sessions SET idle_expires_at=$2::timestamptz WHERE id=$1', [
+          session.id,
+          starts,
+        ]);
+      }
+      const report = createReportTransaction(f.db.pool).run(
+        session.id,
+        new AbortController().signal,
+        async (sql) => {
+          const { rows } = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+          observe(rows[0]!.pid);
+          await authorizeReportAction(sql, actor, 'appointments_read');
+          return appointmentReport(sql, hra.id, { from: civil, to: civil });
+        },
+      );
+      void report.catch(() => undefined);
+      try {
+        const waiting = await observed;
+        await waitForBlock(now, waiting, blockerPid);
+        const timing = await queryOne<{ queryBeforeStart: boolean; backendXmin: boolean }>(
+          now,
+          `SELECT query_start < $2::timestamptz AS "queryBeforeStart",
+         backend_xmin IS NOT NULL AS "backendXmin" FROM pg_stat_activity WHERE pid=$1`,
+          [waiting, starts],
+        );
+        expect(timing).toEqual({ queryBeforeStart: true, backendXmin: true });
+        await now.query("SELECT pg_sleep_until($1::timestamptz + interval '1 microsecond')", [
+          starts,
+        ]);
+      } finally {
+        await blocker.query('ROLLBACK');
+        await report.catch(() => undefined);
+      }
+      if (expire) {
+        await expect(report).rejects.toMatchObject({ statusCode: 401, code: 'UNAUTHENTICATED' });
+        return;
+      }
+      const result = await report;
+      expect(result.capacity.values.eligible).toBe(1);
+      expect(result.cut).toMatch(/\.\d{6}Z$/);
+      expect(
+        await queryOne<{ included: boolean }>(
+          now,
+          'SELECT $1::timestamptz < $2::timestamptz AS included',
+          [result.cut, starts],
+        ),
+      ).toEqual({ included: true });
+    } finally {
+      await f.dispose();
+    }
+  },
+  60_000,
+);
 
 it('uses the last assignment for the census and preserves each reschedule destination', async () => {
   const f = await createAppointmentsTestDatabase();
@@ -249,7 +370,7 @@ it('counts eligible occupied and free future slots, then separates a suppressed 
         }
         return sql.query(text, params);
       };
-      return appointmentReport({ query }, hra.id, { from: date, to: date });
+      return appointmentReport({ ...sql, query }, hra.id, { from: date, to: date });
     });
     expect(plans).toHaveLength(3);
     expect(plans.every((plan) => plan.includes('Limit'))).toBe(true);

@@ -2,7 +2,7 @@ import type { ReferralState } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import { loadReportSchedulingFacts } from '../referrals/referral-scheduling.service.js';
 import { readReportPeriod, reportLimit } from './appointment-report.service.js';
-import type { ReportSql } from './report-transaction.js';
+import type { ReportContext } from './report-transaction.js';
 
 export interface ReferralReportFilters {
   from?: string;
@@ -13,7 +13,7 @@ export interface ReferralReportFilters {
 }
 
 export async function referralReport(
-  sql: ReportSql,
+  sql: ReportContext,
   establishmentId: string,
   filters: ReferralReportFilters,
 ) {

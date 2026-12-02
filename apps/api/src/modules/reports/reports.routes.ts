@@ -20,7 +20,7 @@ import {
 import { appointmentReport } from './appointment-report.service.js';
 import { referralReport } from './referral-report.service.js';
 import { createReportSeal } from './report-seal.js';
-import type { createReportTransaction, ReportSql } from './report-transaction.js';
+import type { createReportTransaction, ReportContext, ReportSql } from './report-transaction.js';
 
 const appointmentFilters = z
   .strictObject({
@@ -140,7 +140,7 @@ export function createReportsRouter(
     signal: AbortSignal,
     action: ReportScopeAction,
     load: (
-      sql: ReportSql,
+      sql: ReportContext,
       grant: { establishmentId: string; generation: string },
     ) => Promise<{ data: T; evidence: ReportEvidence }>,
   ) {

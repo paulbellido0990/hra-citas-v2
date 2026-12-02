@@ -1,7 +1,7 @@
 import { Prisma } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import { eligibleOffer, schedulingEligibility } from '../medical-schedules/availability.service.js';
-import type { ReportSql } from './report-transaction.js';
+import type { ReportContext } from './report-transaction.js';
 
 export function reportLimit() {
   return new HttpError(422, 'REPORT_LIMIT_EXCEEDED', 'Reduce el periodo o los filtros.');
@@ -15,21 +15,20 @@ export interface AppointmentFilters {
   modality?: 'SIS' | 'PARTICULAR' | 'REFERRED';
 }
 
-export async function readReportPeriod(sql: ReportSql, from?: string, to?: string) {
-  const data = await sql.query<{ cut: string; from: string; to: string; days: number }>(
-    `WITH clock AS (SELECT clock_timestamp() AS cut), dates AS (
-       SELECT cut, coalesce($1::date, (cut AT TIME ZONE 'America/Lima')::date) AS lo,
-         coalesce($2::date, (cut AT TIME ZONE 'America/Lima')::date) AS hi FROM clock
+export async function readReportPeriod(sql: ReportContext, from?: string, to?: string) {
+  const data = await sql.query<{ from: string; to: string; days: number }>(
+    `WITH dates AS (
+       SELECT coalesce($1::date, ($3::timestamptz AT TIME ZONE 'America/Lima')::date) AS lo,
+         coalesce($2::date, ($3::timestamptz AT TIME ZONE 'America/Lima')::date) AS hi
      )
-     SELECT to_char(cut AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cut,
-       lo::text AS "from", hi::text AS "to", (hi-lo+1) AS days FROM dates`,
-    [from ?? null, to ?? null],
+     SELECT lo::text AS "from", hi::text AS "to", (hi-lo+1) AS days FROM dates`,
+    [from ?? null, to ?? null, sql.cut],
   );
   const period = data.rows[0]!;
   if (period.days < 1)
     throw new HttpError(400, 'VALIDATION_ERROR', 'Revisa el orden de las fechas.');
   if (period.days > 31) throw reportLimit();
-  return { cut: period.cut, period: { from: period.from, to: period.to } };
+  return { cut: sql.cut, period: { from: period.from, to: period.to } };
 }
 
 function rate(numerator: number, denominator: number) {
@@ -37,7 +36,7 @@ function rate(numerator: number, denominator: number) {
 }
 
 export async function appointmentReport(
-  sql: ReportSql,
+  sql: ReportContext,
   establishmentId: string,
   filters: AppointmentFilters,
 ) {
