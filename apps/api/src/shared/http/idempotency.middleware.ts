@@ -38,6 +38,7 @@ export interface IdempotencyRequestContext {
   executeAtomic: <T extends Prisma.InputJsonValue>(
     handler: (tx: Prisma.TransactionClient) => Promise<IdempotentHandlerResult<T>>,
     authorize?: (tx: Prisma.TransactionClient) => Promise<void>,
+    beforeTransactionLocks?: (tx: Prisma.TransactionClient) => Promise<void>,
   ) => Promise<IdempotentExecutionResult<T>>;
 }
 
@@ -181,6 +182,7 @@ export async function runIdempotentTransaction<T extends Prisma.InputJsonValue>(
   clock?: () => Date;
   handler: (tx: Prisma.TransactionClient) => Promise<IdempotentHandlerResult<T>>;
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>;
+  beforeTransactionLocks?: (tx: Prisma.TransactionClient) => Promise<void>;
 }): Promise<IdempotentExecutionResult<T>> {
   const { prisma, actorAccountId, operation, idempotencyKey, requestHash, handler, authorize } =
     options;
@@ -190,6 +192,7 @@ export async function runIdempotentTransaction<T extends Prisma.InputJsonValue>(
   if (!idempotencyKey) {
     try {
       const result = await prisma.$transaction(async (tx) => {
+        await options.beforeTransactionLocks?.(tx);
         await authorize?.(tx);
         const outcome = await handler(tx);
         if (outcome.status < 200 || outcome.status >= 300) {
@@ -219,6 +222,7 @@ export async function runIdempotentTransaction<T extends Prisma.InputJsonValue>(
 
   try {
     return await prisma.$transaction(async (tx) => {
+      await options.beforeTransactionLocks?.(tx);
       // Bloqueo consultivo transaccional en PostgreSQL: serializa reintentos concurrentes
       // por (actorAccountId, operation, idempotencyKey) entre múltiples réplicas sin memoria local.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey.toString()}::bigint)`;
@@ -358,7 +362,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions): Re
       operation,
       actorAccountId,
       requestHash,
-      executeAtomic: async (handler, authorize) => {
+      executeAtomic: async (handler, authorize, beforeTransactionLocks) => {
         const result = await runIdempotentTransaction({
           prisma,
           actorAccountId,
@@ -369,6 +373,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions): Re
           clock,
           handler,
           authorize,
+          beforeTransactionLocks,
         });
 
         if (result.replayed) {
