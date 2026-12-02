@@ -4,6 +4,9 @@ import express, { Router, type Express } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
 import { NotificationSourceRepository } from './modules/notifications/notification-source.repository.js';
+import { NotificationEvidenceRepository } from './modules/notifications/notification-evidence.repository.js';
+import { NotificationOperationsService } from './modules/notifications/notification-operations.service.js';
+import { createNotificationsRouter } from './modules/notifications/notifications.routes.js';
 import {
   inspectReferralScheduling,
   referredNotificationPertinenceSql,
@@ -257,6 +260,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       '/admin/referrals',
       '/patient-portal',
       '/admin/hospital-records',
+      '/admin/notifications',
     ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
@@ -296,6 +300,16 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const accounts = new AccountAdminService(auditRepository, sessionService);
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
   apiRouter.use(createHospitalRecordAdminRouter(hospitalRecordAdmin, authzDeps));
+  const notificationEvidence = new NotificationEvidenceRepository(auditRepository);
+  const notificationOperations = new NotificationOperationsService(
+    db.prisma,
+    auditRepository,
+    notificationEvidence,
+    abuseProtection,
+    env.CSRF_SECRET,
+    options.clock,
+  );
+  apiRouter.use(createNotificationsRouter(notificationOperations, authzDeps));
   const notificationConsentService = new NotificationConsentService(
     db.prisma,
     auditRepository,
