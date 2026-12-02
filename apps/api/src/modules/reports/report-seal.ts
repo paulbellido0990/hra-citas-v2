@@ -67,6 +67,7 @@ const envelope = z.strictObject({
 });
 
 type Envelope = z.infer<typeof envelope>;
+export type SealedProjection = Envelope['projection'];
 type Binding = {
   accountId: string;
   sessionId: string;

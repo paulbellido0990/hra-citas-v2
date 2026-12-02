@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { ReportScopeAction } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
@@ -20,7 +19,7 @@ import {
 } from '../access-control/transactional-authz.js';
 import { appointmentReport } from './appointment-report.service.js';
 import { createReportSeal } from './report-seal.js';
-import { createReportTransaction, type ReportSql } from './report-transaction.js';
+import type { createReportTransaction, ReportSql } from './report-transaction.js';
 
 const appointmentFilters = z
   .strictObject({
@@ -74,9 +73,12 @@ type ReportEvidence = {
   reportFilterFields?: string[];
 };
 
-export function createReportsRouter(deps: AuthzMiddlewareDependencies, pool: Pool, key?: string) {
+export function createReportsRouter(
+  deps: AuthzMiddlewareDependencies,
+  transactions: ReturnType<typeof createReportTransaction>,
+  key?: string,
+) {
   const router = Router();
-  const transactions = createReportTransaction(pool);
   const seal = key ? createReportSeal(key) : undefined;
   const access = [
     ((_req, res, next) => {

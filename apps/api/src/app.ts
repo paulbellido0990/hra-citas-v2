@@ -83,6 +83,11 @@ import { createMetrics } from './shared/observability/metrics.js';
 import { createOperationRegistry } from './shared/observability/operation-registry.js';
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
 import { createReportsRouter } from './modules/reports/reports.routes.js';
+import { createReportTransaction } from './modules/reports/report-transaction.js';
+import {
+  createReportExportRouter,
+  installReportExportBodyParser,
+} from './modules/reports/report-export.routes.js';
 import { requireReportSealConfiguration } from './config/env.js';
 import {
   createPostgresAbuseProtectionStore,
@@ -258,7 +263,14 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', CSRF_HEADER_NAME, CORRELATION_ID_HEADER, 'Idempotency-Key'],
-      exposedHeaders: [CORRELATION_ID_HEADER, 'Retry-After', 'Idempotency-Replayed'],
+      exposedHeaders: [
+        CORRELATION_ID_HEADER,
+        'Retry-After',
+        'Idempotency-Replayed',
+        'Content-Length',
+        'Content-Digest',
+        'Content-Disposition',
+      ],
     }),
   );
 
@@ -282,6 +294,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     contactWork,
   );
   const login = new LoginService(db.prisma, sessionService, auditRepository, abuseProtection);
+  installReportExportBodyParser(app);
   app.use(express.json({ limit: '64kb' }));
   app.use(auditMalformedRegistrationJson(registration));
   app.use(auditMalformedLoginJson(login));
@@ -400,7 +413,9 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
   apiRouter.use(createDiagnosticsRouter(authzDeps, clock, () => metrics.snapshot()));
-  apiRouter.use(createReportsRouter(authzDeps, db.pool, env.REPORT_SEAL_KEY));
+  const reportTransactions = createReportTransaction(db.pool);
+  apiRouter.use(createReportsRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
+  apiRouter.use(createReportExportRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
   const consultationRoomService = new ConsultationRoomService(db.prisma, auditRepository, clock);
