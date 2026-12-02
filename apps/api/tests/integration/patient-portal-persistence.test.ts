@@ -32,7 +32,8 @@ describe('SPEC-006 persistence, historical upgrades, non-destructive seed and SQ
        WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL
        ORDER BY migration_name`,
     );
-    expect(applied.map((row) => row.migration_name).slice(15)).toEqual([
+    // Preserve the SPEC-006 cut exactly; later additive migrations belong to their own suites.
+    expect(applied.map((row) => row.migration_name).slice(15, 17)).toEqual([
       '0016_patient_portal_audit_actions',
       '0017_patient_portal_records_and_consent',
     ]);

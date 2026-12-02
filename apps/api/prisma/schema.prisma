@@ -117,6 +117,12 @@ enum AuditAction {
   HOSPITAL_RECORD_CORRECTED
   SIS_COVERAGE_UPDATED
   NOTIFICATION_CONSENT_UPDATED
+  NOTIFICATION_PREPARED
+  NOTIFICATION_CAPTURE_ACCEPTED
+  NOTIFICATION_SUPPRESSED
+  NOTIFICATION_OUTCOME_UNKNOWN
+  NOTIFICATION_RECOVERY_REQUESTED
+  NOTIFICATION_RECOVERY_RESOLVED
 }
 
 enum HospitalRecordDataSource {
@@ -170,13 +176,13 @@ model DigitalAccount {
   createdAt               DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  hospitalLink        AccountHospitalLink?  @relation("AccountHospitalLinkOwner")
-  linkedHospitalLinks AccountHospitalLink[] @relation("AccountHospitalLinkActor")
-  accountRoles        AccountRole[]         @relation("AccountRoleOwner")
-  assignedRoles       AccountRole[]         @relation("AccountRoleAssigner")
-  mfaFactor           MfaFactor?
-  sessions            Session[]
-  oneTimeTokens       OneTimeToken[]
+  hospitalLink              AccountHospitalLink?              @relation("AccountHospitalLinkOwner")
+  linkedHospitalLinks       AccountHospitalLink[]             @relation("AccountHospitalLinkActor")
+  accountRoles              AccountRole[]                     @relation("AccountRoleOwner")
+  assignedRoles             AccountRole[]                     @relation("AccountRoleAssigner")
+  mfaFactor                 MfaFactor?
+  sessions                  Session[]
+  oneTimeTokens             OneTimeToken[]
   auditLogs                 SecurityAuditLog[]
   idempotencyRecords        IdempotencyRecord[]
   createdHospitalRecords    HospitalRecord[]                  @relation("HospitalRecordCreator")
@@ -1209,4 +1215,209 @@ model PatientNotificationConsentEvent {
   @@unique([accountId, sequence])
   @@index([accountId, sequence(sort: Desc)], map: "idx_patient_notification_consent_events_account_seq")
   @@map("patient_notification_consent_events")
+}
+
+enum NotificationType {
+  CONFIRMATION
+  RESCHEDULED
+  IMPACT
+  CANCELLED
+  REMINDER
+}
+
+enum NotificationState {
+  PENDING
+  PROCESSING
+  RETRY_WAIT
+  ACCEPTED
+  SUPPRESSED
+  EXPIRED
+  FAILED_FINAL
+  UNCERTAIN
+}
+
+enum NotificationAttemptStatus {
+  PREPARED
+  ACCEPTED
+  REJECTED_TRANSIENT
+  REJECTED_PERMANENT
+  ABORTED
+  UNKNOWN
+}
+
+enum NotificationStartCertainty {
+  CONFIRMED
+  NOT_STARTED
+  UNKNOWN
+}
+
+enum NotificationAcceptanceCertainty {
+  ACCEPTED
+  NOT_COMMITTED
+  UNKNOWN
+}
+
+enum NotificationReason {
+  NONE
+  CONSENT_INELIGIBLE
+  ACCOUNT_INELIGIBLE
+  CONTACT_CHANGED
+  LINK_CHANGED
+  EVENT_OBSOLETE
+  WINDOW_CLOSED
+  REFERRAL_UNVERIFIED
+  PREPARED
+  TRANSIENT_FAILURE
+  PERMANENT_FAILURE
+  OUTCOME_UNKNOWN
+  BUDGET_EXHAUSTED
+  CAPTURE_ACCEPTED
+  RECOVERY_REQUESTED
+}
+
+model NotificationSourceSnapshot {
+  id                   String             @id @db.Uuid
+  sourceEventId        String             @unique @map("source_event_id") @db.Uuid
+  establishmentId      String             @map("establishment_id") @db.Uuid
+  appointmentId        String             @map("appointment_id") @db.Uuid
+  assignmentId         String             @map("assignment_id") @db.Uuid
+  kind                 NotificationType
+  eventAt              DateTime           @map("event_at") @db.Timestamptz(6)
+  startsAt             DateTime           @map("starts_at") @db.Timestamptz(6)
+  assignmentRecordedAt DateTime           @map("assignment_recorded_at") @db.Timestamptz(6)
+  impactEffectiveAt    DateTime?          @map("impact_effective_at") @db.Timestamptz(6)
+  accountId            String?            @map("account_id") @db.Uuid
+  linkId               String?            @map("link_id") @db.Uuid
+  verifiedEmail        String?            @map("verified_email")
+  consentEventId       String?            @map("consent_event_id") @db.Uuid
+  consentSequence      Int?               @map("consent_sequence")
+  consentVersion       String?            @map("consent_version") @db.VarChar(32)
+  consentRevision      Int?               @map("consent_revision")
+  decision             String
+  reasonCode           NotificationReason @map("reason_code")
+  referralId           String?            @map("referral_id") @db.Uuid
+  schedulingAttemptId  String?            @map("scheduling_attempt_id") @db.Uuid
+  capturedAt           DateTime           @default(dbgenerated("clock_timestamp()")) @map("captured_at") @db.Timestamptz(6)
+  correlationId        String             @map("correlation_id") @db.Uuid
+  payloadDigest        String             @map("payload_digest") @db.VarChar(64)
+
+  @@index([decision, capturedAt, id], map: "notification_source_consume")
+  @@index([appointmentId, assignmentId], map: "notification_source_assignment")
+  @@index([accountId, capturedAt], map: "notification_source_account")
+  @@map("notification_source_snapshots")
+}
+
+model AdministrativeNotification {
+  id               String             @id @db.Uuid
+  sourceSnapshotId String             @map("source_snapshot_id") @db.Uuid
+  sourceEventId    String             @map("source_event_id") @db.Uuid
+  accountId        String             @map("account_id") @db.Uuid
+  assignmentId     String             @map("assignment_id") @db.Uuid
+  type             NotificationType
+  establishmentId  String             @map("establishment_id") @db.Uuid
+  linkId           String             @map("link_id") @db.Uuid
+  recipientEmail   String             @map("recipient_email")
+  consentEventId   String             @map("consent_event_id") @db.Uuid
+  consentRevision  Int                @map("consent_revision")
+  eligibleAt       DateTime           @map("eligible_at") @db.Timestamptz(6)
+  expiresAt        DateTime           @map("expires_at") @db.Timestamptz(6)
+  eventAt          DateTime           @map("event_at") @db.Timestamptz(6)
+  startsAt         DateTime           @map("starts_at") @db.Timestamptz(6)
+  state            NotificationState  @default(PENDING)
+  version          Int                @default(1)
+  budgetUsed       Int                @default(0) @map("budget_used")
+  nextAttemptAt    DateTime?          @map("next_attempt_at") @db.Timestamptz(6)
+  activeAttemptId  String?            @map("active_attempt_id") @db.Uuid
+  reasonCode       NotificationReason @default(NONE) @map("reason_code")
+  correlationId    String             @map("correlation_id") @db.Uuid
+  createdAt        DateTime           @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime           @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([sourceEventId, accountId, type, assignmentId])
+  @@index([establishmentId, state, createdAt, id], map: "notification_work_scope")
+  @@index([accountId, assignmentId], map: "notification_work_account")
+  @@map("administrative_notifications")
+}
+
+model NotificationAttempt {
+  id                     String                          @id @db.Uuid
+  notificationId         String                          @map("notification_id") @db.Uuid
+  ordinal                Int
+  resourceXid            Unsupported("xid8")             @unique @map("resource_xid")
+  resourceLockKey        Int                             @map("resource_lock_key")
+  nonce                  String                          @db.Uuid
+  preparedAt             DateTime                        @default(dbgenerated("clock_timestamp()")) @map("prepared_at") @db.Timestamptz(6)
+  preparedCorrelationId  String                          @map("prepared_correlation_id") @db.Uuid
+  status                 NotificationAttemptStatus       @default(PREPARED)
+  startCertainty         NotificationStartCertainty      @default(UNKNOWN) @map("start_certainty")
+  resourceStartedAt      DateTime?                       @map("resource_started_at") @db.Timestamptz(6)
+  acceptanceCertainty    NotificationAcceptanceCertainty @default(UNKNOWN) @map("acceptance_certainty")
+  observedFailureAt      DateTime?                       @map("observed_failure_at") @db.Timestamptz(6)
+  ackObservedAt          DateTime?                       @map("ack_observed_at") @db.Timestamptz(6)
+  closedAt               DateTime?                       @map("closed_at") @db.Timestamptz(6)
+  reasonCode             NotificationReason              @default(PREPARED) @map("reason_code")
+  consentRevisionChecked Int?                            @map("consent_revision_checked")
+  accountDigestChecked   String?                         @map("account_digest_checked") @db.VarChar(64)
+  linkDigestChecked      String?                         @map("link_digest_checked") @db.VarChar(64)
+  contactDigestChecked   String?                         @map("contact_digest_checked") @db.VarChar(64)
+
+  @@unique([notificationId, ordinal])
+  @@unique([notificationId, id])
+  @@map("notification_attempts")
+}
+
+model DemoMailCapture {
+  id                String              @id @db.Uuid
+  notificationId    String              @unique @map("notification_id") @db.Uuid
+  attemptId         String              @unique @map("attempt_id") @db.Uuid
+  envelopeFrom      String              @map("envelope_from")
+  envelopeTo        String              @map("envelope_to")
+  rfc822Bytes       Bytes               @map("rfc822_bytes")
+  mimeSha256        String              @map("mime_sha256") @db.VarChar(64)
+  octetLength       Int                 @map("octet_length")
+  messageId         String              @map("message_id")
+  resourceStartedAt DateTime            @map("resource_started_at") @db.Timestamptz(6)
+  writtenAt         DateTime            @default(dbgenerated("clock_timestamp()")) @map("written_at") @db.Timestamptz(6)
+  resourceXid       Unsupported("xid8") @map("resource_xid")
+  correlationId     String              @map("correlation_id") @db.Uuid
+  templateVersion   String              @map("template_version") @db.VarChar(32)
+
+  @@map("demo_mail_captures")
+}
+
+model NotificationEvidence {
+  id               String                          @id @db.Uuid
+  notificationId   String?                         @map("notification_id") @db.Uuid
+  attemptId        String?                         @map("attempt_id") @db.Uuid
+  action           AuditAction
+  actorAccountId   String?                         @map("actor_account_id") @db.Uuid
+  occurredAt       DateTime                        @default(dbgenerated("clock_timestamp()")) @map("occurred_at") @db.Timestamptz(6)
+  correlationId    String                          @map("correlation_id") @db.Uuid
+  normalizedReason NotificationReason              @map("normalized_reason")
+  previousState    NotificationState?              @map("previous_state")
+  newState         NotificationState?              @map("new_state")
+  certainty        NotificationAcceptanceCertainty
+  safeMetadata     Json                            @default("{}") @map("safe_metadata") @db.JsonB
+
+  @@index([notificationId, occurredAt, id], map: "notification_evidence_history")
+  @@map("notification_evidence")
+}
+
+model NotificationScope {
+  accountId       String    @map("account_id") @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  action          String
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  @@id([accountId, establishmentId, action])
+  @@map("notification_scopes")
+}
+
+model NotificationMechanismState {
+  id                  Int       @id @default(1) @db.SmallInt
+  enabled             Boolean   @default(false)
+  activatedFrom       DateTime? @map("activated_from") @db.Timestamptz(6)
+  codeContractVersion String    @map("code_contract_version") @db.VarChar(32)
+
+  @@map("notification_mechanism_states")
 }

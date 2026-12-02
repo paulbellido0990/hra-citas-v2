@@ -1,3 +1,4 @@
+import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import { isIP } from 'node:net';
 import type { DeferredContactWork } from '../../shared/delivery/deferred-contact-work.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
@@ -200,6 +201,7 @@ export class RegistrationService {
     const tokenHash = hashOpaqueToken(rawToken);
     try {
       await this.prisma.$transaction(async (tx) => {
+        await acquireEligibilityBarrier(tx, 'EXCLUSIVE');
         const token = await tx.oneTimeToken.findUnique({
           where: { tokenHash },
           select: { id: true, purpose: true, accountId: true },

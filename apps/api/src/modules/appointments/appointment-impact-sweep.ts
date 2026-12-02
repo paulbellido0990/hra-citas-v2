@@ -1,3 +1,8 @@
+import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
+import {
+  captureNotificationSource,
+  type NotificationSourceCapturePort,
+} from '../../shared/notifications/source-capture.port.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
@@ -53,8 +58,10 @@ export async function sweepAppointmentImpacts(
   prisma: PrismaClient,
   audit: AuditRepository,
   clock?: () => Date,
+  sourceCapture?: NotificationSourceCapturePort,
 ) {
   return prisma.$transaction(async (tx) => {
+    const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
     await lockSchedulingEstablishment(tx);
     const now =
       clock?.() ?? (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
@@ -112,9 +119,10 @@ export async function sweepAppointmentImpacts(
         ON CONFLICT DO NOTHING
       `;
       if (!written) continue;
+      const eventId = randomUUID();
       await tx.appointmentEvent.create({
         data: {
-          id: randomUUID(),
+          id: eventId,
           appointmentId: row.appointmentId,
           kind: 'IMPACT_OPENED',
           fromAssignmentId: row.assignmentId,
@@ -123,6 +131,7 @@ export async function sweepAppointmentImpacts(
           correlationId,
         },
       });
+      await captureNotificationSource({ tx, barrier }, sourceCapture, eventId);
       await audit.recordSuccessInTransaction(tx, {
         action: 'APPOINTMENT_IMPACT_OPENED',
         targetResource: 'appointment',

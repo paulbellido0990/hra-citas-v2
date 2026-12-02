@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { captureNotificationSource } from '../../shared/notifications/source-capture.port.js';
 import type { AppointmentModality, Prisma } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
@@ -134,7 +135,7 @@ export async function confirmAppointment(
       endsAt: slot.endsAt,
     },
   });
-  await tx.appointmentEvent.create({
+  const sourceEvent = await tx.appointmentEvent.create({
     data: {
       id: randomUUID(),
       appointmentId,
@@ -145,6 +146,8 @@ export async function confirmAppointment(
       recordedAt: now,
     },
   });
+  if (request.modality !== 'REFERRED')
+    await captureNotificationSource(context, context.sourceCapture, sourceEvent.id);
   return {
     appointmentId,
     assignmentId: assignment.id,

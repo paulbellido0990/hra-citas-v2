@@ -1,4 +1,9 @@
 import {
+  acquireEligibilityBarrier,
+  type EligibilityBarrier,
+} from '../../shared/notifications/eligibility-barrier.js';
+import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
+import {
   offerQuery,
   transition,
   exceptionInput,
@@ -91,7 +96,11 @@ function requestActor(req: Request): AccessActor {
   return { session: (req as AuthenticatedRequest).authSession!, ipAddress: req.ip };
 }
 
-export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: () => Date) {
+export function schedulingRouter(
+  deps: AuthzMiddlewareDependencies,
+  testClock?: () => Date,
+  notificationSource?: NotificationSourceCapturePort,
+) {
   const router = Router();
   const clock = testClock ?? (() => new Date());
 
@@ -142,6 +151,7 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
           if (options.targetParam) targetId = zParse(resourceId, req.params[options.targetParam]);
           const input = zParse(options.schema, req.body);
           const permissions = [options.permission, ...(options.extra?.(input) ?? [])];
+          let barrier: EligibilityBarrier | undefined;
           const result = await (
             req as IdempotentRequest
           ).idempotency!.executeAtomic<Prisma.InputJsonObject>(
@@ -160,6 +170,8 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
                 actorAccountId: actor.session.accountId,
                 cause,
                 key: options.operation,
+                barrier: barrier!,
+                sourceCapture: notificationSource,
               });
               auditAction = change.action ?? options.action;
               if (!change.unchanged) {
@@ -179,6 +191,9 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
             async (tx) => {
               for (const pair of permissions)
                 await authorizeInTransaction(tx, actor, pair, clock, { requireMfa: true });
+            },
+            async (tx) => {
+              barrier = await acquireEligibilityBarrier(tx, 'SHARED');
             },
           );
           res.set('Cache-Control', 'no-store').status(result.status).json(result.body);

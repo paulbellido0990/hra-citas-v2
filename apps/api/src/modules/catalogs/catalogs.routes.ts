@@ -1,4 +1,9 @@
 import {
+  acquireEligibilityBarrier,
+  type EligibilityBarrier,
+} from '../../shared/notifications/eligibility-barrier.js';
+import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
+import {
   currentAttendableAppointments,
   registerAppointmentImpacts,
 } from '../appointments/appointment-impact.service.js';
@@ -53,11 +58,18 @@ export interface CatalogsRouterDependencies {
   specialtyService: SpecialtyService;
   consultationRoomService: ConsultationRoomService;
   clock: () => Date;
+  notificationSource?: NotificationSourceCapturePort;
 }
 
 export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
-  const { authzDeps, establishmentService, specialtyService, consultationRoomService, clock } =
-    deps;
+  const {
+    authzDeps,
+    establishmentService,
+    specialtyService,
+    consultationRoomService,
+    clock,
+    notificationSource,
+  } = deps;
   const router = Router();
 
   function adminMutation(options: {
@@ -87,6 +99,7 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
         let targetId: string | undefined;
         try {
           targetId = options.getTargetId?.(req);
+          let barrier: EligibilityBarrier | undefined;
           const result = await idemReq.idempotency!.executeAtomic<Prisma.InputJsonObject>(
             async (tx) => {
               const context = await beginSchedulingWrite(tx, actor, [options.permission], clock);
@@ -98,6 +111,8 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
                 actorAccountId: actor.session.accountId,
                 cause: 'CATALOGO',
                 key: options.operation,
+                barrier: barrier!,
+                sourceCapture: notificationSource,
               });
               return { status: options.status, body };
             },
@@ -105,6 +120,9 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
               await authorizeInTransaction(tx, actor, options.permission, clock, {
                 requireMfa: true,
               });
+            },
+            async (tx) => {
+              barrier = await acquireEligibilityBarrier(tx, 'SHARED');
             },
           );
           res.set('Cache-Control', 'no-store').status(result.status).json(result.body);

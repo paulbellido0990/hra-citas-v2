@@ -17,6 +17,7 @@ import { RecoveryConfirmPage } from '../features/auth/RecoveryConfirmPage';
 import { ActiveCatalogsPage } from '../features/catalogs/ActiveCatalogsPage';
 import { AdminCatalogsPage } from '../features/catalogs/AdminCatalogsPage';
 import { AdminPatientsPage } from '../features/patient-portal/AdminPatientsPage';
+import { AdministrativeNotificationsPage } from '../features/notifications/AdministrativeNotificationsPage';
 import { PatientPortalPage } from '../features/patient-portal/PatientPortalPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { AuthProvider } from './AuthContext';
@@ -158,6 +159,7 @@ export function App() {
           <Route path="/admin/audit-logs" element={<AuditLogsPage />} />
           <Route path="/admin/account-access" element={<AccountAccessPage />} />
           <Route path="/admin/pacientes" element={<AdminPatientsPage />} />
+          <Route path="/admin/notificaciones" element={<AdministrativeNotificationsPage />} />
           <Route path="/admin/catalogos" element={<AdminCatalogsPage />} />
           <Route path="/catalogos" element={<ActiveCatalogsPage />} />
           <Route path="/mi-portal" element={<PatientPortalPage />} />

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AppointmentReason, Prisma } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
+import { captureNotificationSource } from '../../shared/notifications/source-capture.port.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import { loadBookableSlot } from './appointment-eligibility.js';
 import type { AppointmentTransactionContext } from './appointment-transaction.js';
@@ -106,7 +107,7 @@ export async function changeOwnAppointment(
     where: { id },
     data: { version, state: assignment ? 'CONFIRMED' : 'CANCELLED' },
   });
-  await tx.appointmentEvent.create({
+  const sourceEvent = await tx.appointmentEvent.create({
     data: {
       id: randomUUID(),
       appointmentId: id,
@@ -119,6 +120,7 @@ export async function changeOwnAppointment(
       recordedAt: now,
     },
   });
+  await captureNotificationSource(context, context.sourceCapture, sourceEvent.id);
   return {
     appointmentId: id,
     assignmentId: assignment?.id ?? current.id,

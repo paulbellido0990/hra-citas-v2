@@ -139,7 +139,7 @@ export async function consumeGrant(
 }
 
 export async function revokeGrant(
-  { tx, now }: AppointmentTransactionContext,
+  { tx, now }: Pick<AppointmentTransactionContext, 'tx' | 'now'>,
   grant: Pick<Grant, 'id'>,
 ) {
   const changed = await tx.$executeRaw`

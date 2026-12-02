@@ -167,9 +167,16 @@ export function NotificationConsentPanel({
             tus trámites en el HRA.
           </p>
         </div>
-        <span className="inline-flex items-center rounded-md border border-slate-400 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-900">
-          Estado: {stateLabel}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center rounded-md border border-slate-400 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-900">
+            Estado: {stateLabel}
+          </span>
+          <span className="inline-flex items-center rounded-md border border-sky-800 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950">
+            {consent.deliveryActive
+              ? 'Capacidad DEMO: Habilitada en prueba'
+              : 'Capacidad DEMO: Deshabilitada'}
+          </span>
+        </div>
       </div>
 
       <dl className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
@@ -197,9 +204,13 @@ export function NotificationConsentPanel({
 
       <div className="rounded-lg border border-sky-800 bg-sky-50 p-4 text-sm text-slate-900">
         <p className="font-semibold text-sky-950">
-          Aviso sobre envío automático (alcance SPEC-007)
+          Alcance de captura DEMO administrativa (alcance SPEC-007)
         </p>
         <p className="mt-1">{consent.deliveryNotice}</p>
+        <p className="mt-1 text-slate-800">
+          Una capacidad activa no equivale a consentimiento, envío SMTP, recepción ni lectura del
+          titular, y no existe buzón del paciente en el portal.
+        </p>
       </div>
 
       <div className="rounded-lg border border-slate-300 bg-slate-50 p-4 text-sm text-slate-800">
@@ -212,6 +223,12 @@ export function NotificationConsentPanel({
           <li>
             Las conformidades puntuales temporales para trámites asistidos en Admisión HRA
             (SPEC-004/005) son independientes y se gestionan en su propia sección.
+          </li>
+          <li>
+            Los avisos administrativos no inscriben en una lista de espera ni retienen, ofertan o
+            reservan cupos; cualquier reserva o reprogramación exige disponibilidad vigente y
+            confirmación explícita. El alcance de avisos de cupos liberados o lista de espera
+            (RF-031) permanece diferido fuera de SPEC-007 sin etapa futura asignada.
           </li>
         </ul>
       </div>

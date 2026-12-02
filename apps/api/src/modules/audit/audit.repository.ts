@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
+import type { Client, PoolClient } from 'pg';
 import {
   AccountStatus,
   AuditOutcome,
@@ -30,6 +32,7 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
       'appointments',
       'referrals',
       'patient_portal',
+      'notifications',
     ])
     .optional(),
   attempt: z.number().int().min(1).max(1000).optional(),
@@ -141,6 +144,31 @@ function resolveRequiredCorrelationId(explicit?: string): string {
 
 export class AuditRepository {
   constructor(private readonly prisma: PrismaClient) {}
+
+  /** Dedicated pg transactions used by notification P/R; caller owns commit/rollback. */
+  async recordPgSuccessInTransaction(
+    tx: Client | PoolClient,
+    input: AuditSuccessInput,
+  ): Promise<void> {
+    const correlationId = resolveRequiredCorrelationId(input.correlationId);
+    const metadata = sanitizeAuditMetadata(input.metadata);
+    await tx.query(
+      `INSERT INTO security_audit_logs
+      (id,occurred_at,correlation_id,actor_account_id,action,target_resource,target_id,outcome,reason_code,ip_address,metadata)
+      VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,'SUCCESS',$7,$8,$9::jsonb)`,
+      [
+        randomUUID(),
+        correlationId,
+        input.actorAccountId ?? null,
+        input.action,
+        input.targetResource,
+        input.targetId ?? null,
+        input.reasonCode ?? null,
+        input.ipAddress ?? null,
+        JSON.stringify(metadata),
+      ],
+    );
+  }
 
   async recordSuccessInTransaction(
     tx: Prisma.TransactionClient,

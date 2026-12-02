@@ -1,5 +1,10 @@
+import {
+  acquireEligibilityBarrier,
+  type EligibilityBarrier,
+} from '../../shared/notifications/eligibility-barrier.js';
 import { Prisma, type AuditAction, type PrismaClient } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
+import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
 import {
   assertNoSecretsInIdempotentResponse,
   computeIdempotencyRequestHash,
@@ -22,6 +27,8 @@ type Mutation = {
 
 export type AppointmentTransactionContext = {
   tx: Tx;
+  barrier: EligibilityBarrier;
+  sourceCapture?: NotificationSourceCapturePort;
   now: Date;
   establishmentId: string;
 };
@@ -38,6 +45,7 @@ export async function runAppointmentTransaction<T>(options: {
   intent: Parameters<typeof computeIdempotencyRequestHash>[0]['body'];
   auditTargetId?: string;
   clock?: () => Date;
+  sourceCapture?: NotificationSourceCapturePort;
   advisoryLockKey?: bigint;
   resolveTargetAccount?: (tx: Tx) => Promise<string>;
   authorizeObject: (context: AppointmentTransactionContext) => Promise<T>;
@@ -47,6 +55,7 @@ export async function runAppointmentTransaction<T>(options: {
     projection: Prisma.JsonValue,
   ) => Promise<void>;
   mutate: (context: AppointmentTransactionContext, authorized: T) => Promise<Mutation>;
+  afterReceipt?: (context: AppointmentTransactionContext, result: Mutation) => Promise<void>;
 }) {
   const { actor, audit, action, operation, prisma, permission, requireMfa } = options;
   const actorAccountId = actor.session.accountId;
@@ -59,6 +68,7 @@ export async function runAppointmentTransaction<T>(options: {
     const selector = { actorAccountId, operation, keyDigest };
     return await prisma.$transaction(
       async (tx) => {
+        const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lock}::bigint)`;
         const targetId = await options.resolveTargetAccount?.(tx);
         await authorizeInTransaction(tx, actor, permission, clock, { requireMfa, targetId });
@@ -67,7 +77,7 @@ export async function runAppointmentTransaction<T>(options: {
           options.clock?.() ??
           (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
         await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa, targetId });
-        const context = { tx, now, establishmentId };
+        const context = { tx, now, establishmentId, barrier, sourceCapture: options.sourceCapture };
         const authorized = await options.authorizeObject(context);
         const prior = await tx.appointmentReceipt.findUnique({
           where: { actorAccountId_operation_keyDigest: selector },
@@ -104,6 +114,7 @@ export async function runAppointmentTransaction<T>(options: {
             recordedAt: now,
           },
         });
+        await options.afterReceipt?.(context, result);
         return { status: result.status, body: result.body, replayed: false };
       },
       { maxWait: 15_000, timeout: 20_000 },

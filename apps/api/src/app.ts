@@ -3,6 +3,26 @@ import cors from 'cors';
 import express, { Router, type Express } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
+import { NotificationSourceRepository } from './modules/notifications/notification-source.repository.js';
+import { NotificationEvidenceRepository } from './modules/notifications/notification-evidence.repository.js';
+import { NotificationOperationsService } from './modules/notifications/notification-operations.service.js';
+import { createNotificationsRouter } from './modules/notifications/notifications.routes.js';
+import { NotificationMechanismService } from './modules/notifications/notification-mechanism.service.js';
+import { NotificationIntentService } from './modules/notifications/notification-intent.service.js';
+import { NotificationAttemptService } from './modules/notifications/notification-attempt.service.js';
+import { DemoMailCaptureRepository } from './modules/notifications/demo-mail-capture.repository.js';
+import { NotificationRecoveryService } from './modules/notifications/notification-recovery.service.js';
+import { NotificationDispatchService } from './modules/notifications/notification-dispatch.service.js';
+import { NotificationWorker } from './modules/notifications/notification-worker.js';
+import {
+  inspectReferralScheduling,
+  referredNotificationPertinenceSql,
+} from './modules/referrals/referral-scheduling.service.js';
+import { notificationPertinenceSql } from './modules/appointments/appointment-eligibility.js';
+import type {
+  NotificationSourceCapturePort,
+  NotificationPertinenceSql,
+} from './shared/notifications/source-capture.port.js';
 import type { AppEnv } from './config/env.js';
 import {
   createActiveSessionContextMiddleware,
@@ -68,6 +88,10 @@ import {
 } from './shared/security/csrf.js';
 
 export interface AppServices {
+  notificationSource: NotificationSourceCapturePort;
+  notificationPertinence: NotificationPertinenceSql;
+  notificationMechanism: NotificationMechanismService;
+  notificationWorker: NotificationWorker;
   env: AppEnv;
   db: DatabaseContext;
   logger: Logger;
@@ -101,6 +125,56 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const { env, db } = options;
   const logger = options.logger ?? createLogger();
   const auditRepository = new AuditRepository(db.prisma);
+  const notificationSource = new NotificationSourceRepository(
+    async (tx, referralId, appointmentId) => {
+      const history = await inspectReferralScheduling(tx, referralId);
+      return (
+        !history.inconsistent &&
+        [...history.projections.values()].some((value) => value.appointmentId === appointmentId)
+      );
+    },
+  );
+  const notificationPertinence: NotificationPertinenceSql = (input) =>
+    notificationPertinenceSql({
+      ...input,
+      referralCoherence: referredNotificationPertinenceSql(input),
+    });
+  const notificationEvidence = new NotificationEvidenceRepository(auditRepository);
+  const notificationMechanism = new NotificationMechanismService(db.prisma);
+  const notificationIntents = new NotificationIntentService(db.prisma, notificationEvidence);
+  const notificationAttempts = new NotificationAttemptService(
+    env.DATABASE_URL,
+    notificationEvidence,
+  );
+  const notificationCaptures = new DemoMailCaptureRepository(
+    env.CSRF_SECRET,
+    notificationEvidence,
+    notificationPertinence,
+  );
+  const notificationRecovery = new NotificationRecoveryService(
+    env.DATABASE_URL,
+    notificationEvidence,
+  );
+  const notificationDispatch = new NotificationDispatchService(
+    db.prisma,
+    notificationAttempts,
+    notificationCaptures,
+    notificationRecovery,
+    env.WEB_BASE_URL,
+    undefined,
+    notificationEvidence,
+  );
+  const notificationWorker = new NotificationWorker(
+    db.prisma,
+    notificationMechanism,
+    notificationIntents,
+    notificationDispatch,
+    undefined,
+    25,
+    () => {
+      logger.error('No fue posible procesar el ciclo de notificaciones administrativas.');
+    },
+  );
   const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
   const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
   const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
@@ -123,6 +197,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   };
 
   const services: AppServices = {
+    notificationSource,
+    notificationPertinence,
+    notificationMechanism,
+    notificationWorker,
     env,
     db,
     logger,
@@ -229,6 +307,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       '/admin/referrals',
       '/patient-portal',
       '/admin/hospital-records',
+      '/admin/notifications',
     ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
@@ -236,9 +315,11 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     },
   );
   apiRouter.use(csrf.csrfProtectionMiddleware);
-  apiRouter.use(schedulingRouter(authzDeps, options.clock));
-  apiRouter.use(appointmentsRouter(authzDeps, options.clock));
-  apiRouter.use(referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock));
+  apiRouter.use(schedulingRouter(authzDeps, options.clock, notificationSource));
+  apiRouter.use(appointmentsRouter(authzDeps, options.clock, notificationSource));
+  apiRouter.use(
+    referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock, notificationSource),
+  );
 
   apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
 
@@ -266,6 +347,15 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const accounts = new AccountAdminService(auditRepository, sessionService);
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
   apiRouter.use(createHospitalRecordAdminRouter(hospitalRecordAdmin, authzDeps));
+  const notificationOperations = new NotificationOperationsService(
+    db.prisma,
+    auditRepository,
+    notificationEvidence,
+    abuseProtection,
+    env.CSRF_SECRET,
+    options.clock,
+  );
+  apiRouter.use(createNotificationsRouter(notificationOperations, authzDeps));
   const notificationConsentService = new NotificationConsentService(
     db.prisma,
     auditRepository,
@@ -290,6 +380,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       specialtyService,
       consultationRoomService,
       clock,
+      notificationSource,
     }),
   );
   if (options.mountApiRoutes) {
@@ -302,5 +393,12 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(csrf.csrfErrorHandler);
   app.use(createErrorHandler(logger));
 
-  return { app, services, drainBackgroundWork: () => contactWork.drain() };
+  return {
+    app,
+    services,
+    drainBackgroundWork: async () => {
+      await notificationWorker.stop();
+      await contactWork.drain();
+    },
+  };
 }

@@ -57,7 +57,7 @@ export interface NotificationConsentSummary {
   grantedAt: string | null;
   revokedAt: string | null;
   updatedAt: string | null;
-  deliveryActive: false;
+  deliveryActive: boolean;
   deliveryNotice: string;
 }
 

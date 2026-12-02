@@ -1,4 +1,5 @@
 import type { AuditAction, Prisma } from '../../generated/prisma/client.js';
+import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import type { PermissionPair } from '../access-control/rbac-policy.js';
 import {
@@ -55,7 +56,11 @@ function actorFrom(req: Request): AccessActor {
   return { session: (req as AuthenticatedRequest).authSession!, ipAddress: req.ip };
 }
 
-export function appointmentsRouter(deps: AuthzMiddlewareDependencies, testClock?: () => Date) {
+export function appointmentsRouter(
+  deps: AuthzMiddlewareDependencies,
+  testClock?: () => Date,
+  sourceCapture?: NotificationSourceCapturePort,
+) {
   const router = Router();
   const clock = testClock ?? (() => new Date());
   const protect = requireSession(deps, { touchActivity: false });
@@ -82,6 +87,7 @@ export function appointmentsRouter(deps: AuthzMiddlewareDependencies, testClock?
       suppliedKey: req.get(IDEMPOTENCY_KEY_HEADER),
       intent: body.data,
       clock: testClock,
+      sourceCapture,
       authorizeObject: ({ tx }) => linkedPatient(tx, actor.session.accountId),
       authorizeReplay: async ({ tx }, patientId, projection) => {
         const saved = z.object({ appointmentId: uuid }).safeParse(projection);
@@ -189,6 +195,7 @@ export function appointmentsRouter(deps: AuthzMiddlewareDependencies, testClock?
         suppliedKey: req.get(IDEMPOTENCY_KEY_HEADER),
         intent: { id, input },
         clock: testClock,
+        sourceCapture,
         auditTargetId: id || undefined,
         resolveTargetAccount: o.targetAccount
           ? (tx) => o.targetAccount!(tx, actor, input)
