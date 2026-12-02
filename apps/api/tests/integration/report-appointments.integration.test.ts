@@ -6,23 +6,82 @@ import {
 } from './appointments-fixture.js';
 import { readAppointmentOracle } from './report-appointments-oracle.js';
 
-it('matches the independent appointment oracle and keeps cancellation and capacity denominators stable', async () => {
+it('counts eligible occupied and free future slots, then separates a suppressed occupation', async () => {
   const f = await createAppointmentsTestDatabase();
   try {
-    const { patient, path, admission } = await publishedAppointmentFixture(f);
-    const slot = (await patient.get(path).expect(200)).body.items[0];
+    const future = new Date(Date.now() + 2 * 86_400_000);
+    while ([0, 6].includes(future.getUTCDay())) future.setUTCDate(future.getUTCDate() + 1);
+    const date = future.toISOString().slice(0, 10);
+    const { patient, path, admission } = await publishedAppointmentFixture(
+      f,
+      2,
+      date,
+      new Date(Date.now() - 86_400_000),
+    );
+    const slots = (await patient.get(path).expect(200)).body.items;
     await patient
       .send(
         'post',
         '/appointments',
-        {
-          targetSlotId: slot.id,
-          modality: 'SIS',
-          confirmed: true,
-        },
+        { targetSlotId: slots[0].id, modality: 'SIS', confirmed: true },
         randomUUID(),
       )
       .expect(201);
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    await f.db.prisma.reportScope.create({
+      data: {
+        accountId: admission.account.id,
+        establishmentId: hra.id,
+        action: 'appointments_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
+    const endpoint = '/admin/reports/appointments?from=' + date + '&to=' + date;
+    const capacity = async (filters = '') =>
+      (await admission.get(endpoint + filters).expect(200)).body.report.capacity.values;
+    expect(await capacity()).toEqual({
+      eligible: 2,
+      occupied: 1,
+      free: 1,
+      occupiedOutsideEligible: 0,
+      rate: 50,
+    });
+    await f.db.pool.query(
+      "INSERT INTO slot_suppressions(slot_id,suppressed_at,reason_code) VALUES($1,clock_timestamp(),'REPORT_TEST')",
+      [slots[0].id],
+    );
+    expect(await capacity('&state=CANCELLED&modality=REFERRED')).toEqual({
+      eligible: 1,
+      occupied: 0,
+      free: 1,
+      occupiedOutsideEligible: 1,
+      rate: 0,
+    });
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
+it('matches the independent appointment oracle and keeps cancellation and capacity denominators stable', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const { patient, path, admission } = await publishedAppointmentFixture(f);
+    const slots = (await patient.get(path).expect(200)).body.items;
+    const booking = (
+      await patient
+        .send(
+          'post',
+          '/appointments',
+          {
+            targetSlotId: slots[0].id,
+            modality: 'SIS',
+            confirmed: true,
+          },
+          randomUUID(),
+        )
+        .expect(201)
+    ).body;
     const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
     await f.db.prisma.reportScope.create({
       data: {
@@ -53,6 +112,27 @@ it('matches the independent appointment oracle and keeps cancellation and capaci
     expect(unfiltered.cancellations.values).toEqual({ cancelled: 0, baseTotal: 1, rate: 0 });
     expect(filtered.cancellations.values).toEqual(unfiltered.cancellations.values);
     expect(filtered.capacity.values).toEqual(unfiltered.capacity.values);
+    const endpoint = '/appointments/' + booking.appointmentId;
+    const reschedule = {
+      targetSlotId: slots[1].id,
+      expectedVersion: 1,
+      confirmed: true,
+      reasonCode: 'PATIENT_REQUEST',
+    };
+    const key = randomUUID();
+    await patient.send('post', endpoint + '/reschedule', reschedule, key).expect(200);
+    await patient.send('post', endpoint + '/reschedule', reschedule, key).expect(200);
+    await patient
+      .send('post', endpoint + '/cancel', { expectedVersion: 2, confirmed: true }, randomUUID())
+      .expect(200);
+    const closed = (await admission.get(url + '&state=CONFIRMED').expect(200)).body.report;
+    const all = (await admission.get(url).expect(200)).body.report;
+    expect(closed.cancellations.values).toEqual({ cancelled: 1, baseTotal: 1, rate: 100 });
+    expect(closed.appointments.values.visibleTotal).toBe(0);
+    expect(all.appointments.values.states).toEqual(await readAppointmentOracle(f.db.pool));
+    expect(all.appointments.values.states.CANCELLED).toBe(1);
+    expect(all.rescheduling.values.events).toBe(1);
+    expect(closed.rescheduling).toEqual(all.rescheduling);
   } finally {
     await f.dispose();
   }

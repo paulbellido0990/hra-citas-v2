@@ -3,6 +3,48 @@ import { expect, it, vi } from 'vitest';
 import { createReportTransaction } from '../../src/modules/reports/report-transaction.js';
 import { createReportHttpFixture } from './report-http-fixture.js';
 
+it('returns within budget for a saturated pool and a blocked row, then reuses the business pool', async () => {
+  const f = await createReportHttpFixture();
+  const leases: PoolClient[] = [];
+  try {
+    await f.db.pool.query('CREATE TABLE spec008_report_lock (id int PRIMARY KEY)');
+    await f.db.pool.query('INSERT INTO spec008_report_lock VALUES (1)');
+    const tx = createReportTransaction(f.db.pool);
+    const start = () => new AbortController().signal;
+    while (leases.length < f.db.pool.options.max) leases.push(await f.db.pool.connect());
+    const before = performance.now();
+    await expect(tx.run('saturated', start(), () => Promise.resolve(true))).rejects.toMatchObject({
+      statusCode: 503,
+    });
+    expect(performance.now() - before).toBeLessThan(8_000);
+    for (const lease of leases.splice(0)) lease.release();
+    const blocker = await f.db.pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT id FROM spec008_report_lock FOR UPDATE');
+      await expect(
+        tx.run('locked', start(), (sql) =>
+          sql.query('SELECT id FROM spec008_report_lock FOR UPDATE'),
+        ),
+      ).rejects.toMatchObject({ statusCode: 503 });
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
+    await expect(
+      tx.run(
+        'locked',
+        start(),
+        async (sql) => (await sql.query('SELECT id FROM spec008_report_lock FOR UPDATE')).rowCount,
+      ),
+    ).resolves.toBe(1);
+    expect(f.db.pool.totalCount - f.db.pool.idleCount).toBe(0);
+  } finally {
+    for (const lease of leases) lease.release();
+    await f.dispose();
+  }
+}, 60_000);
+
 it('holds the admission slot until a late checkout is disposed without running SQL', async () => {
   const f = await createReportHttpFixture();
   try {
@@ -136,6 +178,42 @@ it('never retries an uncertain COMMIT and discards the only lease', async () => 
       expect(connect).toHaveBeenCalledTimes(1);
       expect(order.filter((sql) => sql === 'COMMIT' || sql === 'ROLLBACK')).toEqual(['COMMIT']);
       expect(release).toHaveBeenCalledExactlyOnceWith(true);
+    } finally {
+      if (!release.mock.calls.length) client.release(true);
+    }
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
+
+it('discards a lease if the rollback protocol fails and does not retry the original deadlock', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const client = await f.db.pool.connect();
+    const release = vi.spyOn(client, 'release');
+    const wrapper = {
+      on: client.on.bind(client),
+      once: client.once.bind(client),
+      removeListener: client.removeListener.bind(client),
+      release,
+      query(text: string, params?: unknown[]) {
+        if (text === 'ROLLBACK') return Promise.reject(new Error('synthetic rollback loss'));
+        return client.query(text, params);
+      },
+    };
+    const connect = vi.fn(async () => wrapper as unknown as PoolClient);
+    const run = createReportTransaction({ connect } as unknown as Pool).run;
+    try {
+      await expect(
+        run('rollback-loss', new AbortController().signal, async (sql) => {
+          await sql.query(
+            "DO $$ BEGIN RAISE EXCEPTION 'synthetic deadlock' USING ERRCODE='40P01'; END $$",
+          );
+        }),
+      ).rejects.toMatchObject({ statusCode: 503 });
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledExactlyOnceWith(true);
+      await expect(f.db.pool.query('SELECT 1')).resolves.toMatchObject({ rowCount: 1 });
     } finally {
       if (!release.mock.calls.length) client.release(true);
     }

@@ -21,12 +21,15 @@ export function createAppointmentsTestDatabase() {
 export async function publishedAppointmentFixture(
   f: Awaited<ReturnType<typeof createAppointmentsTestDatabase>>,
   capacity = 2,
+  day = '2026-12-01',
+  effectiveFrom?: Date,
 ) {
-  const clock = schedulingClock('2026-12-01T12:00:00Z');
+  const clock = schedulingClock(day + 'T12:00:00Z');
+  const policyStart = new Date(Date.parse(day + 'T00:00:00Z') - 86_400_000);
   f.deploy();
   await seedSyntheticData(f.db.prisma);
   await f.db.prisma.schedulingPolicyRevision.updateMany({
-    data: { effectiveFrom: new Date('2026-11-30T00:00:00Z') },
+    data: { effectiveFrom: effectiveFrom ?? policyStart },
   });
   const app = createApp({
     db: f.db,
@@ -60,9 +63,9 @@ export async function publishedAppointmentFixture(
     await client.query(
       `
       INSERT INTO appointment_demo_eligibility (id,patient_id,modality,decision,valid_from,fixture_ref)
-      VALUES($1,$2,'SIS','ELIGIBLE','2026-11-30','BOOKING_TEST')
+      VALUES($1,$2,'SIS','ELIGIBLE',$3,'BOOKING_TEST')
     `,
-      [randomUUID(), record.id],
+      [randomUUID(), record.id, policyStart.toISOString().slice(0, 10)],
     );
   }
   const room = await f.db.prisma.consultationRoom.findFirstOrThrow({
@@ -82,13 +85,13 @@ export async function publishedAppointmentFixture(
     .send('put', admin + '/physicians/' + physician.id + '/availability', {
       expectedVersion: physician.version,
       reasonCode: 'SCHEDULE_CORRECTION',
-      windows: [{ date: '2026-12-01', startLocal: '08:00', endLocal: '12:00' }],
+      windows: [{ date: day, startLocal: '08:00', endLocal: '12:00' }],
     })
     .expect(200);
   const draft = (
     await admission
       .send('post', admin + '/schedules', {
-        date: '2026-12-01',
+        date: day,
         shiftCode: 'AM',
         physicianId: physician.id,
         specialtyId: room.specialtyId,
@@ -105,6 +108,6 @@ export async function publishedAppointmentFixture(
       reasonCode: 'SCHEDULE_CORRECTION',
     })
     .expect(200);
-  const path = '/scheduling/availability?date=2026-12-01&physicianId=' + physician.id;
+  const path = '/scheduling/availability?date=' + day + '&physicianId=' + physician.id;
   return { clock, path, patient, other, admission, draft, app };
 }

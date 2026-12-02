@@ -58,6 +58,32 @@ it('enforces report scope, accepted inputs, closed projections and evidence befo
       items: specialties.map(({ code, name }) => ({ code, label: name })),
       nextOffset: null,
     });
+    const countBefore = specialties.length;
+    await f.db.prisma.specialty.createMany({
+      data: Array.from({ length: 51 }, (_, index) => {
+        const code = 'ZZ-REPORT-' + String(index).padStart(3, '0');
+        return {
+          establishmentId: hra.id,
+          code,
+          codeNormalized: code,
+          name: code,
+          nameNormalized: code,
+        };
+      }),
+    });
+    const firstPage = (await web.get(options).set('Cookie', cookie).expect(200)).body;
+    const nextPage = (
+      await web
+        .get(options)
+        .set('Cookie', cookie)
+        .query({ offset: firstPage.nextOffset })
+        .expect(200)
+    ).body;
+    expect(firstPage).toMatchObject({ nextOffset: 50 });
+    expect(firstPage.items).toHaveLength(50);
+    expect(nextPage).toMatchObject({ nextOffset: null });
+    expect(nextPage.items).toHaveLength(countBefore + 1);
+    expect(firstPage.items.at(-1).code < nextPage.items[0].code).toBe(true);
     const reportId = randomUUID();
     const result = await web
       .get(read)
