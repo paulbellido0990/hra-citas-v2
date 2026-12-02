@@ -221,3 +221,51 @@ it('discards a lease if the rollback protocol fails and does not retry the origi
     await f.dispose();
   }
 }, 60_000);
+
+it('destroys an unconfirmed rollback at the absolute deadline and observes physical closure', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const lease = await f.db.pool.connect();
+    const pid = (await lease.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const release = vi.spyOn(lease, 'release');
+    let rollback = false;
+    const facade = {
+      on: lease.on.bind(lease),
+      once: lease.once.bind(lease),
+      removeListener: lease.removeListener.bind(lease),
+      release,
+      query(text: string, params?: unknown[]) {
+        if (text !== 'ROLLBACK') return lease.query(text, params);
+        rollback = true;
+        return new Promise(() => {
+          /* simulate loss of the ROLLBACK acknowledgement */
+        });
+      },
+    };
+    const connect = vi.fn(async () => facade as unknown as PoolClient);
+    try {
+      const runner = createReportTransaction({ connect } as unknown as Pool);
+      const started = performance.now();
+      await expect(
+        runner.run('blocked-rollback', new AbortController().signal, async (sql) => {
+          await sql.query(
+            "DO $$ BEGIN RAISE EXCEPTION 'synthetic retry' USING ERRCODE='40001'; END $$",
+          );
+        }),
+      ).rejects.toMatchObject({ statusCode: 503 });
+      expect(rollback).toBe(true);
+      expect(performance.now() - started).toBeLessThan(8_500);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledExactlyOnceWith(true);
+      await vi.waitFor(async () => {
+        expect(
+          (await f.db.pool.query('SELECT pid FROM pg_stat_activity WHERE pid=$1', [pid])).rowCount,
+        ).toBe(0);
+      });
+    } finally {
+      if (!release.mock.calls.length) lease.release(true);
+    }
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);
