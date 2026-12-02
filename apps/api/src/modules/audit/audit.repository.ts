@@ -7,6 +7,7 @@ import {
   AuthLevel,
   EstablishmentOperationalStatus,
   MfaStatus,
+  ReportScopeAction,
   RoleCode,
   type AuditAction,
   type Prisma,
@@ -33,6 +34,7 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
       'referrals',
       'patient_portal',
       'notifications',
+      'reports',
     ])
     .optional(),
   attempt: z.number().int().min(1).max(1000).optional(),
@@ -70,6 +72,25 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   policyBeforeId: z.uuid().optional(),
   policyAfterId: z.uuid().optional(),
   idempotencyReplayed: z.boolean().optional(),
+  reportVariant: z
+    .enum([
+      'CAPABILITIES',
+      'SCOPE_VIEW',
+      'FILTER_OPTIONS',
+      'REPORT',
+      'ACTION_CATALOG',
+      'SCOPE_REPLAY',
+    ])
+    .optional(),
+  reportFamily: z.enum(['appointments', 'referrals']).optional(),
+  reportDimension: z.enum(['specialty', 'origin']).optional(),
+  reportAction: z.enum(ReportScopeAction).optional(),
+  reportMutation: z.enum(['CHANGED', 'NO_OP']).optional(),
+  reportCount: z.number().int().min(0).max(50_000).optional(),
+  reportFilterFields: z
+    .array(z.enum(['from', 'to', 'specialty', 'state', 'modality', 'origin']))
+    .max(6)
+    .optional(),
   lookupKind: z.enum(['SYNTHETIC_DNI', 'HRA_HISTORY_CODE', 'RECORD_ID', 'CORRECTIONS']).optional(),
   consentGranted: z.boolean().optional(),
   sisStatusAfter: z

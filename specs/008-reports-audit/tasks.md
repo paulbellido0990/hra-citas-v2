@@ -40,11 +40,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas de evidencia
 
-- [ ] T004 RED — Extender `apps/api/tests/integration/audit-repository.integration.test.ts` con acciones SPEC-008, correlación y rechazo de metadatos fuera de lista, incluido intento de guardar sello, archivo o valor privado. Trazabilidad: FR-011/013/015; AC-005/008–011; SC-005/007; R4/R5. Depende de T003.
+- [X] T004 RED — Extender `apps/api/tests/integration/audit-repository.integration.test.ts` con acciones SPEC-008, correlación y rechazo de metadatos fuera de lista, incluido intento de guardar sello, archivo o valor privado. Trazabilidad: FR-011/013/015; AC-005/008–011; SC-005/007; R4/R5. Depende de T003.
 
 ### Implementación · T005
 
-- [ ] T005 GREEN — Añadir metadatos mínimos y acciones a `apps/api/src/modules/audit/audit.repository.ts` y conservar proyección e inmutabilidad en `apps/api/src/modules/audit/audit-query.service.ts`. Verificar reglas de [data-model.md](data-model.md) para evidencia de ReportScope y R4. Trazabilidad: FR-011/013/015; AC-005/008–011; SC-005/007; R4/R5. Depende de T004.
+- [X] T005 GREEN — Añadir metadatos mínimos y acciones a `apps/api/src/modules/audit/audit.repository.ts` y conservar proyección e inmutabilidad en `apps/api/src/modules/audit/audit-query.service.ts`. Verificar reglas de [data-model.md](data-model.md) para evidencia de ReportScope y R4. Trazabilidad: FR-011/013/015; AC-005/008–011; SC-005/007; R4/R5. Depende de T004.
 
 ### Pruebas de concesión
 

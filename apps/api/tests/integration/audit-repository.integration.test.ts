@@ -117,6 +117,68 @@ describe('AuditRepository transactional and post-rollback persistence (T008)', (
     expect(logs[0]?.metadata).toEqual({ channel: 'synthetic_email', scope: 'register' });
   });
 
+  it('persists only structured SPEC-008 evidence and rolls it back with its pg transaction', async () => {
+    const correlationId = randomUUID();
+    const caller = await db.prisma.digitalAccount.create({
+      data: { email: 'report-audit@synthetic.hra.local', passwordHash: 'synthetic-test-only' },
+    });
+    const client = await db.pool.connect();
+    const metadata = {
+      scope: 'reports',
+      reportVariant: 'FILTER_OPTIONS',
+      reportFamily: 'referrals',
+      reportDimension: 'origin',
+      reportCount: 1,
+      reportFilterFields: ['origin'],
+      seal: 'synthetic-audit-seal',
+      file: 'synthetic-audit-file',
+      origin: 'synthetic-private-filter-value',
+    };
+    const event = {
+      action: AuditAction.REPORT_QUERIED,
+      targetResource: 'reports',
+      actorAccountId: caller.id,
+      correlationId,
+      metadata,
+    };
+    try {
+      await client.query('BEGIN');
+      await auditRepo.recordPgSuccessInTransaction(client, event);
+      await client.query('ROLLBACK');
+      expect(await db.prisma.securityAuditLog.count({ where: { correlationId } })).toBe(0);
+      await client.query('BEGIN');
+      await auditRepo.recordPgSuccessInTransaction(client, event);
+      await client.query('COMMIT');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+    const records = await db.prisma.securityAuditLog.findMany({ where: { correlationId } });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      actorAccountId: caller.id,
+      outcome: AuditOutcome.SUCCESS,
+      ipAddress: null,
+    });
+    expect(records[0]?.metadata).toEqual({
+      scope: 'reports',
+      reportVariant: 'FILTER_OPTIONS',
+      reportFamily: 'referrals',
+      reportDimension: 'origin',
+      reportCount: 1,
+      reportFilterFields: ['origin'],
+    });
+    await expect(
+      db.prisma.$transaction((tx) =>
+        auditRepo.recordSuccessInTransaction(tx, {
+          ...event,
+          metadata: { scope: 'reports', reportVariant: 'synthetic-private-value' },
+        }),
+      ),
+    ).rejects.toThrow();
+    expect(await db.prisma.securityAuditLog.count({ where: { correlationId } })).toBe(1);
+  });
+
   it('persists FAILED/DENIED/BLOCKED audit independently after business transaction rollback', async () => {
     const correlationId = randomUUID();
 
