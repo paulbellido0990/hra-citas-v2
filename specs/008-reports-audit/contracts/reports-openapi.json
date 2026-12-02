@@ -3,7 +3,7 @@
   "info": {
     "title": "HRA Citas V2 — SPEC-008",
     "version": "0.1.0",
-    "description": "Contrato documental proyectado. Auditoría existente conserva su contrato. Ver modelo y research para corte, privacidad y límites."
+    "description": "Contrato documental proyectado. Auditoría existente conserva su contrato. Ver modelo y research para corte, privacidad y límites. The authorized web origin may read X-Correlation-Id, Retry-After and Idempotency-Replayed. CSRF uses existing cookie/session binding. Confirm each request and response against the closed schemas. Catalog offsets start at 0 and advance by at most 50; null means no next page."
   },
   "paths": {
     "/health": {
@@ -567,7 +567,7 @@
     "/api/v1/admin/reports/{family}/export": {
       "post": {
         "operationId": "reportExport",
-        "description": "MFA, CSRF, lectura y exportación de la familia. Validar sello, actor, sesión, ámbito y generaciones. Entrada hasta 40 KiB. CORS expone encabezados de verificación al origen autorizado.",
+        "description": "MFA, CSRF, lectura y exportación de la familia. Validar sello, actor, sesión, ámbito y generaciones. Entrada hasta 40 KiB. CORS expone encabezados de verificación al origen autorizado. Expose Content-Length, Content-Digest and Content-Disposition to the configured web origin. Use Cache-Control: no-store, no-transform for CSV.",
         "security": [
           {
             "session": [],
@@ -612,7 +612,7 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["no-store"]
+                  "enum": ["no-store, no-transform"]
                 }
               },
               "X-Correlation-Id": {
@@ -778,6 +778,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error503"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404Target"
           }
         }
       }
@@ -785,7 +788,7 @@
     "/api/v1/admin/accounts/{accountId}/report-scopes/{action}": {
       "put": {
         "operationId": "setReportScope",
-        "description": "MFA, CSRF, role_assignment:manage y cuenta objetivo distinta. Mantener idempotencia del flujo administrativo y evidencia previa a éxito.",
+        "description": "MFA, CSRF, role_assignment:manage y cuenta objetivo distinta. Mantener idempotencia del flujo administrativo y evidencia previa a éxito. A successful response confirms the historical command. GET provides the current revision and effective state.",
         "security": [
           {
             "session": [],
@@ -823,7 +826,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "format": "uuid"
+              "minLength": 16,
+              "maxLength": 128,
+              "pattern": "^[!-~]{16,128}$"
             }
           }
         ],
@@ -866,6 +871,13 @@
                   "type": "string",
                   "format": "uuid"
                 }
+              },
+              "Idempotency-Replayed": {
+                "description": "Present only for an equivalent historical receipt after current authorization.",
+                "schema": {
+                  "type": "string",
+                  "const": "true"
+                }
               }
             },
             "content": {
@@ -903,7 +915,45 @@
             "$ref": "#/components/responses/Error403"
           },
           "409": {
-            "$ref": "#/components/responses/Error409"
+            "description": "IDEMPOTENCY_CONFLICT for changed intent with the same live key; REPORT_SCOPE_STALE for an outdated revision; ACCOUNT_STATE_CONFLICT for ineligible activation.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "IDEMPOTENCY_CONFLICT",
+                            "REPORT_SCOPE_STALE",
+                            "ACCOUNT_STATE_CONFLICT"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/Error413"
@@ -913,6 +963,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error503"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404Target"
           }
         }
       }
@@ -1292,6 +1345,43 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error404Target": {
+        "description": "NOT_FOUND. Generic missing account response after manager authorization and HRA scope checks. Unauthorized callers receive 401/403 without target information.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "properties": {
+                    "code": {
+                      "const": "NOT_FOUND"
+                    }
+                  }
+                }
+              ]
             }
           }
         }
