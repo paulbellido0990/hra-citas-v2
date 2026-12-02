@@ -108,7 +108,17 @@ function Search() {
     useReportDownloadState<AppointmentResult>();
   const result = reviewed?.report;
   const [error, setError] = useState('');
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const errorSummary = useRef<HTMLParagraphElement>(null);
+
   const laterCatalog = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (error) errorSummary.current?.focus();
+  }, [error]);
+  useEffect(() => {
+    if (reviewed && !reviewed.signal.aborted) resultsHeading.current?.focus();
+  }, [reviewed]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -247,9 +257,16 @@ function Search() {
         </button>
       </form>
       {busy && <p role="status">Consultando reporte…</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" tabIndex={-1} ref={errorSummary}>
+          {error}
+        </p>
+      )}
       {result && reviewed && (
         <div className="space-y-4">
+          <h2 tabIndex={-1} ref={resultsHeading} className="text-lg font-semibold">
+            Resultado del reporte
+          </h2>
           {stale && <p role="status">Filtros modificados. Consulta de nuevo para descargar.</p>}
           <ReportDownload
             family="appointments"
@@ -265,7 +282,9 @@ function Search() {
             </dd>
             <dt>Corte del reporte</dt>
             <dd>
-              <time dateTime={result.cut}>{result.cut}</time>
+              <time dateTime={result.cut} className="[overflow-wrap:anywhere]">
+                {result.cut}
+              </time>
             </dd>
           </dl>
           {result.appointments.values.visibleTotal === 0 && (

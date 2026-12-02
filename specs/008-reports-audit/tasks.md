@@ -240,15 +240,15 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T055
 
-- [ ] T055 [US6] RED — En `apps/web/tests/e2e/spec008-report-accessibility.spec.ts`, comprobar teclado, foco, etiquetado, errores, estados y equivalente textual, en escritorio, 360 CSS px y reflujo a 320 CSS px. Combinar axe y aserciones observables con la API TEST. Depende de T039, T054, T027, T032, T048.
+- [X] T055 [US6] RED — En `apps/web/tests/e2e/spec008-report-accessibility.spec.ts`, comprobar teclado, foco, etiquetado, errores, estados y equivalente textual, en escritorio, 360 CSS px y reflujo a 320 CSS px. Combinar axe y aserciones observables con la API TEST. Depende de T039, T054, T027, T032, T048.
 
 ### Implementación · T056
 
-- [ ] T056 [US6] GREEN — Corregir brechas observadas en `apps/web/src/features/reports/AppointmentReportsPage.tsx`, `apps/web/src/features/reports/ReferralReportsPage.tsx`, `apps/web/src/features/reports/ReportDownload.tsx` y `apps/web/src/features/admin-security/AuditLogsPage.tsx`. Preservar filtros y resultados previos solo cuando aún estén autorizados. Depende de T055.
+- [X] T056 [US6] GREEN — Corregir brechas observadas en `apps/web/src/features/reports/AppointmentReportsPage.tsx`, `apps/web/src/features/reports/ReferralReportsPage.tsx`, `apps/web/src/features/reports/ReportDownload.tsx` y `apps/web/src/features/admin-security/AuditLogsPage.tsx`. Preservar filtros y resultados previos solo cuando aún estén autorizados. Depende de T055.
 
 ### Comprobación · T057
 
-- [ ] T057 [US6] CHECK — Ejecutar `apps/web/tests/e2e/spec008-report-accessibility.spec.ts` y `apps/web/tests/e2e/accessibility-wcag22.spec.ts`. Registrar controles automáticos y preparar revisión manual del quickstart F. Depende de T056.
+- [X] T057 [US6] CHECK — Ejecutar `apps/web/tests/e2e/spec008-report-accessibility.spec.ts` y `apps/web/tests/e2e/accessibility-wcag22.spec.ts`. Registrar controles automáticos y preparar revisión manual del quickstart F. Depende de T056.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 

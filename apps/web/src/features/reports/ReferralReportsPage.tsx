@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { ReportDownload } from './ReportDownload';
@@ -138,12 +138,22 @@ function Summary({ report }: { report: ReferralResult }) {
 function ReferralSearch() {
   const [catalogs, setCatalogs] = useState<Catalogs>();
   const [error, setError] = useState('');
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const errorSummary = useRef<HTMLParagraphElement>(null);
+
   const [catalogError, setCatalogError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [catalogWork, setCatalogWork] = useState<AbortController>();
   const { reviewed, stale, busy, begin, finish, invalidate } =
     useReportDownloadState<ReferralResult>();
+
+  useEffect(() => {
+    if (error) errorSummary.current?.focus();
+  }, [error]);
+  useEffect(() => {
+    if (reviewed && !reviewed.signal.aborted) resultsHeading.current?.focus();
+  }, [reviewed]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -279,9 +289,16 @@ function ReferralSearch() {
         </button>
       </form>
       {busy && <p role="status">Consultando reporte…</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" tabIndex={-1} ref={errorSummary}>
+          {error}
+        </p>
+      )}
       {reviewed && (
         <>
+          <h2 tabIndex={-1} ref={resultsHeading} className="text-lg font-semibold">
+            Resultado del reporte
+          </h2>
           {stale && <p role="status">Filtros modificados. Consulta de nuevo para descargar.</p>}
           <ReportDownload
             family="referrals"
