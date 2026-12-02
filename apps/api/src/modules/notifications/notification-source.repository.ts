@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { NotificationReason, NotificationType } from '../../generated/prisma/client.js';
+import { HttpError } from '../../shared/http/errors.js';
 import { assertEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import type {
   NotificationSourceCapturePort,
@@ -25,6 +26,7 @@ type Source = {
   consentId: string | null;
   consentSequence: number | null;
   consentVersion: string | null;
+  currentConsentVersion: string | null;
   consentRevision: number | null;
   granted: boolean | null;
   eventGranted: boolean | null;
@@ -40,7 +42,22 @@ const kinds: Record<string, NotificationType> = {
 
 /** Only domain identity/time are accepted. Current eligibility is read under the outer gate. */
 export class NotificationSourceRepository implements NotificationSourceCapturePort {
-  async capture({ tx, barrier }: SourceCaptureContext, sourceEventId: string): Promise<void> {
+  async capture(context: SourceCaptureContext, sourceEventId: string): Promise<void> {
+    try {
+      await this.captureInTransaction(context, sourceEventId);
+    } catch {
+      throw new HttpError(
+        503,
+        'NOTIFICATION_SOURCE_UNAVAILABLE',
+        'No se pudo conservar la evidencia administrativa del evento.',
+      );
+    }
+  }
+
+  private async captureInTransaction(
+    { tx, barrier }: SourceCaptureContext,
+    sourceEventId: string,
+  ): Promise<void> {
     assertEligibilityBarrier(tx, barrier);
     const [schema] = await tx.$queryRaw<
       { available: boolean }[]
@@ -59,7 +76,7 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
         d.contact_verified_at IS NOT NULL AS verified,r.is_synthetic AS synthetic,
         EXISTS(SELECT 1 FROM account_roles ar JOIN roles role ON role.id=ar.role_id WHERE ar.account_id=d.id AND role.code='PACIENTE') AS "patientRole",
         ce.id AS "consentId",ce.sequence AS "consentSequence",ce.consent_version AS "consentVersion",
-        c.version AS "consentRevision",c.granted,ce.granted AS "eventGranted",
+        c.version AS "consentRevision",c.consent_version AS "currentConsentVersion",c.granted,ce.granted AS "eventGranted",
         p.referral_id AS "referralId",e.correlation_id AS "correlationId"
       FROM appointment_events e JOIN appointments p ON p.id=e.appointment_id
       JOIN appointment_assignments a ON a.id=COALESCE(e.to_assignment_id,e.from_assignment_id) AND a.appointment_id=p.id
@@ -70,15 +87,14 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
       LEFT JOIN patient_notification_consents c ON c.account_id=d.id
       LEFT JOIN LATERAL(SELECT * FROM patient_notification_consent_events history WHERE history.account_id=d.id ORDER BY sequence DESC LIMIT 1) ce ON true
       WHERE e.id=${sourceEventId}::uuid AND h.singleton_key=1
-        AND e.recorded_at>=${state.activatedFrom}
+        AND e.recorded_at>=(SELECT activated_from FROM notification_mechanism_states WHERE id=1)
     `;
     const row = rows[0];
     if (!row) {
-      const event = await tx.appointmentEvent.findUnique({
-        where: { id: sourceEventId },
-        select: { recordedAt: true },
-      });
-      if (event && event.recordedAt < state.activatedFrom) return;
+      const [event] = await tx.$queryRaw<
+        { legacy: boolean }[]
+      >`SELECT recorded_at<(SELECT activated_from FROM notification_mechanism_states WHERE id=1) AS legacy FROM appointment_events WHERE id=${sourceEventId}::uuid`;
+      if (event?.legacy) return;
       throw new Error('Missing or inconsistent notification source event.');
     }
     const kind = kinds[row.kind];
@@ -93,7 +109,7 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
       !row.eventGranted ||
       !row.consentId ||
       row.consentVersion !== 'optin-v1' ||
-      row.consentSequence !== row.consentRevision
+      row.currentConsentVersion !== 'optin-v1'
     )
       reason = 'CONSENT_INELIGIBLE';
     const eligible = reason === 'NONE',

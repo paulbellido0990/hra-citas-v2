@@ -3,7 +3,7 @@ import { Client, type QueryResultRow } from 'pg';
 import { z } from 'zod';
 import { AccountStatus } from '../../generated/prisma/client.js';
 import type { NotificationEvidenceRepository } from './notification-evidence.repository.js';
-import type { NotificationResourceSession } from './notification-resource-session.js';
+import { NotificationResourceSession } from './notification-resource-session.js';
 
 const checkedSchema = z.strictObject({
   attemptId: z.uuid(),
@@ -69,6 +69,17 @@ export interface PreparedNotificationAttempt extends QueryResultRow {
 }
 
 /** P is accounting only. It never takes eligibility, accounts, sessions, HRA or resource fence. */
+export class NotificationResourceFailure extends Error {
+  readonly sqlState: string | null;
+  constructor(error: unknown) {
+    super('Notification resource outcome requires authoritative evaluation.');
+    this.name = 'NotificationResourceFailure';
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+    this.sqlState = typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+    // Exclude PostgreSQL detail, row values, envelope/MIME and original cause.
+  }
+}
+
 export class NotificationAttemptService {
   constructor(
     private readonly connectionString: string,
@@ -84,6 +95,25 @@ export class NotificationAttemptService {
         !/^\/hra_test_appointments_[a-f0-9]{32}$/.test(url.pathname)
       )
         throw new Error('Fault injection requires an isolated local TEST database.');
+    }
+  }
+
+  /** The result is exposed only after R commit; any lost response remains an error to recover. */
+  async execute<T>(
+    notificationId: string,
+    write: (r: NotificationResourceSession) => Promise<T>,
+  ): Promise<T> {
+    let r: NotificationResourceSession | undefined;
+    try {
+      r = await NotificationResourceSession.open(this.connectionString);
+      await this.prepare(notificationId, r);
+      const result = await write(r);
+      await r.commit();
+      return result;
+    } catch (error) {
+      throw new NotificationResourceFailure(error);
+    } finally {
+      await r?.close();
     }
   }
 

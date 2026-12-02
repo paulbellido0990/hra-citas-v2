@@ -3,9 +3,9 @@ import { invalid } from './scheduling-validation.js';
 import { Prisma } from '../../generated/prisma/client.js';
 
 export function schedulingEligibility(
-  now: Date,
+  now: Date | Prisma.Sql,
   use: 'offer' | 'care' = 'offer',
-  careSlotId?: string,
+  careSlotId?: string | Prisma.Sql,
 ) {
   // The same candidate/eligibility relation drives reads and persistent invalidation.
   return Prisma.sql`

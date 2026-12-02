@@ -37,6 +37,25 @@ export function signal() {
   return { reached, release: () => resolve() };
 }
 
+export async function installNotificationResourceClock(
+  f: { url: string; connect: () => Promise<import('pg').Client> },
+  initial: Date,
+) {
+  assertNotificationTestUrl(f.url);
+  if (process.env.NODE_ENV !== 'test') throw new Error('Resource clock is exclusively TEST.');
+  const c = await f.connect();
+  await c.query('CREATE TABLE spec007_test_clock(at timestamptz(6) NOT NULL)');
+  await c.query('INSERT INTO spec007_test_clock(at) VALUES($1)', [initial]);
+  await c.query(
+    `CREATE FUNCTION spec007_test_now() RETURNS timestamptz LANGUAGE sql VOLATILE AS 'SELECT at FROM spec007_test_clock'`,
+  );
+  return {
+    set: async (at: Date) => {
+      await c.query('UPDATE spec007_test_clock SET at=$1', [at]);
+    },
+  };
+}
+
 /** Partial feature activation is exclusively an isolated TEST fixture, never operational readiness. */
 export async function activateNotificationFixture(
   f: { url: string; db: Awaited<ReturnType<typeof createPatientPortalHttpFixture>>['db'] },
