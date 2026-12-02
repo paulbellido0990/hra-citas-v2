@@ -1,3 +1,4 @@
+import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { RoleCode, type AuditAction, type Prisma } from '../../generated/prisma/client.js';
@@ -104,6 +105,9 @@ export function createAdminAccountsRouter(
                 requireMfa: true,
               });
               assertOtherAccount(actor.session.accountId, data.targetId);
+            },
+            async (tx) => {
+              await acquireEligibilityBarrier(tx, 'EXCLUSIVE');
             },
           );
           res.set('Cache-Control', 'no-store').status(result.status).json(result.body);

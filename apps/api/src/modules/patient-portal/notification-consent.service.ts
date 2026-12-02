@@ -1,3 +1,4 @@
+import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AuditOutcome, Prisma, type PrismaClient } from '../../generated/prisma/client.js';
@@ -268,7 +269,8 @@ export class NotificationConsentService {
 
       return await this.prisma.$transaction(
         async (tx) => {
-          // Lock order aligned with SPEC-001/004: advisory lock -> digital_accounts FOR UPDATE -> sessions/RBAC -> consent row
+          await acquireEligibilityBarrier(tx, 'EXCLUSIVE');
+          // Eligibility gate -> operation advisory -> accounts -> sessions/RBAC -> consent.
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey}::bigint)`;
           await assertPatientRole(tx, actor, NOTIFICATION_CONSENT_MANAGE_OWN, fallbackClock);
           const now = await resolveAuthoritativeNow(tx, this.clock);

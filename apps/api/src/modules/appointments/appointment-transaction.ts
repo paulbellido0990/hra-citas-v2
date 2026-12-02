@@ -1,3 +1,7 @@
+import {
+  acquireEligibilityBarrier,
+  type EligibilityBarrier,
+} from '../../shared/notifications/eligibility-barrier.js';
 import { Prisma, type AuditAction, type PrismaClient } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import {
@@ -22,6 +26,7 @@ type Mutation = {
 
 export type AppointmentTransactionContext = {
   tx: Tx;
+  barrier: EligibilityBarrier;
   now: Date;
   establishmentId: string;
 };
@@ -59,6 +64,7 @@ export async function runAppointmentTransaction<T>(options: {
     const selector = { actorAccountId, operation, keyDigest };
     return await prisma.$transaction(
       async (tx) => {
+        const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lock}::bigint)`;
         const targetId = await options.resolveTargetAccount?.(tx);
         await authorizeInTransaction(tx, actor, permission, clock, { requireMfa, targetId });
@@ -67,7 +73,7 @@ export async function runAppointmentTransaction<T>(options: {
           options.clock?.() ??
           (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
         await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa, targetId });
-        const context = { tx, now, establishmentId };
+        const context = { tx, now, establishmentId, barrier };
         const authorized = await options.authorizeObject(context);
         const prior = await tx.appointmentReceipt.findUnique({
           where: { actorAccountId_operation_keyDigest: selector },

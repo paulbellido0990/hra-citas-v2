@@ -1,3 +1,4 @@
+import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
@@ -55,6 +56,7 @@ export async function sweepAppointmentImpacts(
   clock?: () => Date,
 ) {
   return prisma.$transaction(async (tx) => {
+    await acquireEligibilityBarrier(tx, 'SHARED');
     await lockSchedulingEstablishment(tx);
     const now =
       clock?.() ?? (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;

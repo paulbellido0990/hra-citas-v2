@@ -1,3 +1,4 @@
+import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import {
   offerQuery,
   transition,
@@ -179,6 +180,9 @@ export function schedulingRouter(deps: AuthzMiddlewareDependencies, testClock?: 
             async (tx) => {
               for (const pair of permissions)
                 await authorizeInTransaction(tx, actor, pair, clock, { requireMfa: true });
+            },
+            async (tx) => {
+              await acquireEligibilityBarrier(tx, 'SHARED');
             },
           );
           res.set('Cache-Control', 'no-store').status(result.status).json(result.body);

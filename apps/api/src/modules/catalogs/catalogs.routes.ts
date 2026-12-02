@@ -1,3 +1,4 @@
+import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import {
   currentAttendableAppointments,
   registerAppointmentImpacts,
@@ -105,6 +106,9 @@ export function createCatalogsRouter(deps: CatalogsRouterDependencies): Router {
               await authorizeInTransaction(tx, actor, options.permission, clock, {
                 requireMfa: true,
               });
+            },
+            async (tx) => {
+              await acquireEligibilityBarrier(tx, 'SHARED');
             },
           );
           res.set('Cache-Control', 'no-store').status(result.status).json(result.body);
