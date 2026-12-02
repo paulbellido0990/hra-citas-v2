@@ -136,15 +136,17 @@ test('links a verified account, shows its own record and revokes access after ad
     await page.getByRole('button', { name: 'Confirmar enrolamiento' }).click();
     await page.getByRole('link', { name: 'Gestionar acceso a cuentas' }).click();
     await expect(page.getByRole('heading', { name: 'Acceso a cuentas' })).toBeVisible();
+    const accessStatus = page
+      .locator('form')
+      .filter({ has: page.getByLabel('Operación') })
+      .getByRole('status');
     expect((await new AxeBuilder({ page }).withTags(tags).analyze()).violations).toEqual([]);
     await page.getByLabel('Operación').selectOption('link');
     await page.getByLabel('Identificador de cuenta').fill(accountId);
     await page.getByLabel('Registro hospitalario del HRA').fill(ownId);
     await page.getByLabel('Motivo').fill('Vinculación sintética validada');
     await page.getByRole('button', { name: 'Vincular registro' }).click();
-    await expect(page.locator('section [role=status]')).toContainText(
-      'Registro hospitalario vinculado',
-    );
+    await expect(accessStatus).toContainText('Registro hospitalario vinculado');
 
     await login(patientPage, patient);
     await patientPage.getByRole('link', { name: 'Mi registro hospitalario' }).click();
@@ -166,9 +168,7 @@ test('links a verified account, shows its own record and revokes access after ad
     await page.getByLabel('Estado de la cuenta').selectOption('SUSPENDED');
     await page.getByLabel('Motivo').fill('Suspensión sintética de prueba');
     await page.getByRole('button', { name: 'Actualizar estado' }).click();
-    await expect(page.locator('section [role=status]')).toContainText(
-      'Estado de la cuenta actualizado',
-    );
+    await expect(accessStatus).toContainText('Estado de la cuenta actualizado');
     await patientPage.reload();
     await expect(patientPage.getByText('Inicia sesión para consultar tu registro')).toBeVisible();
   } finally {
