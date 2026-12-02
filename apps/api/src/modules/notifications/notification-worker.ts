@@ -79,7 +79,7 @@ export class NotificationWorker {
       const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM administrative_notifications
         WHERE (state IN ('PENDING','RETRY_WAIT') AND COALESCE(next_attempt_at,eligible_at) <= ${clockRaw})
-           OR (state IN ('PENDING','RETRY_WAIT') AND expires_at <= ${clockRaw})
+           OR (state IN ('PENDING','RETRY_WAIT','UNCERTAIN') AND expires_at <= ${clockRaw})
            OR (state IN ('PROCESSING','UNCERTAIN') AND reason_code = 'RECOVERY_REQUESTED')
            OR (state = 'PROCESSING' AND updated_at <= ${clockRaw} - interval '5 seconds')
         ORDER BY COALESCE(next_attempt_at,eligible_at), id

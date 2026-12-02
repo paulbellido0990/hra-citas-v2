@@ -238,3 +238,187 @@ it('reconciles positive acceptance even if a prior projection marked the intent 
     await f.dispose();
   }
 }, 30_000);
+
+it('selects and expires UNCERTAIN automatically at expires_at preserving UNKNOWN certainties, zero new slots/captures, and allows positive reconciliation (OBS-007-09)', async () => {
+  const f = await setup();
+  try {
+    const { NotificationRecoveryService } =
+      await import('../../src/modules/notifications/notification-recovery.service.js');
+    const { NotificationDispatchService } =
+      await import('../../src/modules/notifications/notification-dispatch.service.js');
+    const { NotificationMechanismService } =
+      await import('../../src/modules/notifications/notification-mechanism.service.js');
+    const { NotificationWorker } =
+      await import('../../src/modules/notifications/notification-worker.js');
+
+    const recovery = new NotificationRecoveryService(f.url, f.evidence, {
+      url: f.url,
+      useResourceClock: true,
+      xactStatusOverride: () => null,
+    });
+    const dispatch = new NotificationDispatchService(
+      f.db.prisma,
+      f.attempts,
+      f.repo,
+      recovery,
+      'http://127.0.0.1:5173',
+      { url: f.url, useResourceClock: true },
+      f.evidence,
+    );
+    const worker = new NotificationWorker(
+      f.db.prisma,
+      new NotificationMechanismService(f.db.prisma),
+      f.intents,
+      dispatch,
+      { url: f.url, useResourceClock: true },
+    );
+
+    // Prepare slot 1 and abort R while xactStatusOverride simulates unresolved transaction status -> UNCERTAIN
+    const r = await NotificationResourceSession.open(f.url);
+    await f.attempts.prepare(f.n.id, r);
+    await r.close();
+
+    // 1. Before expires_at: recover marks UNCERTAIN; worker does NOT select or spend another slot
+    expect(await recovery.recover(f.n.id)).toEqual({ outcome: 'UNCERTAIN' });
+    await f.clock.set(new Date(f.n.expiresAt.getTime() - 1_000));
+    const beforeCycle = await worker.runCycle();
+    expect(beforeCycle.processed).toBe(0);
+    const stillUncertain = await f.db.prisma.administrativeNotification.findUniqueOrThrow({
+      where: { id: f.n.id },
+    });
+    expect(stillUncertain.state).toBe('UNCERTAIN');
+    expect(stillUncertain.reasonCode).toBe('OUTCOME_UNKNOWN');
+    expect(stillUncertain.budgetUsed).toBe(1);
+
+    // 2. Exactly at expires_at: worker automatically selects UNCERTAIN and transitions to EXPIRED/WINDOW_CLOSED
+    await f.clock.set(f.n.expiresAt);
+    const expiryCycle = await worker.runCycle();
+    expect(expiryCycle.processed).toBe(1);
+
+    const expiredNotice = await f.db.prisma.administrativeNotification.findUniqueOrThrow({
+      where: { id: f.n.id },
+    });
+    expect(expiredNotice.state).toBe('EXPIRED');
+    expect(expiredNotice.reasonCode).toBe('WINDOW_CLOSED');
+    expect(expiredNotice.budgetUsed).toBe(1);
+    expect(expiredNotice.nextAttemptAt).toBeNull();
+
+    // Zero new slots or captures; historical attempt preserves UNKNOWN/UNKNOWN (expiry is NOT proof of NOT_COMMITTED)
+    expect(await f.db.prisma.notificationAttempt.count({ where: { notificationId: f.n.id } })).toBe(
+      1,
+    );
+    expect(await f.db.prisma.demoMailCapture.count({ where: { notificationId: f.n.id } })).toBe(0);
+    const histAttempt = await f.db.prisma.notificationAttempt.findUniqueOrThrow({
+      where: { id: r.id },
+    });
+    expect(histAttempt.startCertainty).toBe('UNKNOWN');
+    expect(histAttempt.acceptanceCertainty).toBe('UNKNOWN');
+    expect(histAttempt.resourceStartedAt).toBeNull();
+
+    const expiryEvidence = await f.db.prisma.notificationEvidence.findFirst({
+      where: { notificationId: f.n.id, newState: 'EXPIRED' },
+      orderBy: { occurredAt: 'desc' },
+    });
+    expect(expiryEvidence).not.toBeNull();
+    expect(expiryEvidence!.certainty).toBe('UNKNOWN');
+    expect(expiryEvidence!.previousState).toBe('UNCERTAIN');
+    expect(expiryEvidence!.normalizedReason).toBe('WINDOW_CLOSED');
+  } finally {
+    await f.dispose();
+  }
+}, 30_000);
+
+it('suppresses UNCERTAIN on revocation preserving UNKNOWN certainties without spending slots, and still reconciles positive historical acceptance (OBS-007-09)', async () => {
+  const f = await setup();
+  try {
+    const { NotificationRecoveryService } =
+      await import('../../src/modules/notifications/notification-recovery.service.js');
+    const recovery = new NotificationRecoveryService(f.url, f.evidence, {
+      url: f.url,
+      useResourceClock: true,
+      xactStatusOverride: () => null,
+    });
+
+    const r = await NotificationResourceSession.open(f.url);
+    await f.attempts.prepare(f.n.id, r);
+    await r.close();
+    expect(await recovery.recover(f.n.id)).toEqual({ outcome: 'UNCERTAIN' });
+
+    // Revoke consent while historical attempt remains unresolved
+    await f.setup.patient
+      .send(
+        'put',
+        '/patient-portal/notification-consent',
+        { granted: false, expectedVersion: 1, consentVersion: 'optin-v1' },
+        crypto.randomUUID(),
+      )
+      .expect(200);
+
+    const suppressed = await recovery.recover(f.n.id);
+    expect(suppressed).toMatchObject({
+      outcome: 'RESOLVED',
+      state: 'SUPPRESSED',
+      reason: 'CONSENT_INELIGIBLE',
+    });
+
+    const noticeAfterRevoke = await f.db.prisma.administrativeNotification.findUniqueOrThrow({
+      where: { id: f.n.id },
+    });
+    expect(noticeAfterRevoke.state).toBe('SUPPRESSED');
+    expect(noticeAfterRevoke.reasonCode).toBe('CONSENT_INELIGIBLE');
+    expect(noticeAfterRevoke.budgetUsed).toBe(1);
+    expect(await f.db.prisma.notificationAttempt.count({ where: { notificationId: f.n.id } })).toBe(
+      1,
+    );
+    expect(await f.db.prisma.demoMailCapture.count({ where: { notificationId: f.n.id } })).toBe(0);
+
+    const attempt = await f.db.prisma.notificationAttempt.findUniqueOrThrow({
+      where: { id: r.id },
+    });
+    expect(attempt.startCertainty).toBe('UNKNOWN');
+    expect(attempt.acceptanceCertainty).toBe('UNKNOWN');
+
+    const suppEv = await f.db.prisma.notificationEvidence.findFirst({
+      where: { notificationId: f.n.id, newState: 'SUPPRESSED' },
+      orderBy: { occurredAt: 'desc' },
+    });
+    expect(suppEv).not.toBeNull();
+    expect(suppEv!.certainty).toBe('UNKNOWN');
+    expect(suppEv!.previousState).toBe('UNCERTAIN');
+
+    // Positive historical acceptance reconciliation after EXPIRED/SUPPRESSED without duplicating captures
+    const r2 = await setup();
+    try {
+      const rec2 = new NotificationRecoveryService(r2.url, r2.evidence, {
+        url: r2.url,
+        useResourceClock: true,
+      });
+      const sess = await NotificationResourceSession.open(r2.url);
+      try {
+        await r2.attempts.prepare(r2.n.id, sess);
+        await r2.repo.materialize(r2.n.id, sess, r2.mail);
+        await sess.commit();
+      } finally {
+        await sess.close();
+      }
+      await r2.db.prisma.$executeRaw`
+        UPDATE administrative_notifications
+        SET state='EXPIRED',reason_code='WINDOW_CLOSED',version=version+1
+        WHERE id=${r2.n.id}::uuid`;
+      const reconciled = await rec2.recover(r2.n.id);
+      expect(reconciled.outcome).toBe('ACCEPTED_RECOVERED');
+      expect(await r2.db.prisma.demoMailCapture.count({ where: { notificationId: r2.n.id } })).toBe(
+        1,
+      );
+      const finalNotice = await r2.db.prisma.administrativeNotification.findUniqueOrThrow({
+        where: { id: r2.n.id },
+      });
+      expect(finalNotice.state).toBe('ACCEPTED');
+      expect(finalNotice.budgetUsed).toBe(1);
+    } finally {
+      await r2.dispose();
+    }
+  } finally {
+    await f.dispose();
+  }
+}, 45_000);

@@ -278,6 +278,42 @@ export class NotificationRecoveryService {
       }
 
       if (xactStatus === 'in progress' || xactStatus === null) {
+        const win = await c.query<{ expired: boolean }>(
+          `SELECT ${clockExpr}>=expires_at AS expired FROM administrative_notifications WHERE id=$1`,
+          [notificationId],
+        );
+        const expired = Boolean(win.rows[0]?.expired);
+        // Never convert ineligibility/expiry into NOT_COMMITTED or erase unresolved attempt certainty.
+        if (eligibilityReason !== 'NONE' || expired) {
+          const nextState: NotificationState =
+            eligibilityReason !== 'NONE' ? 'SUPPRESSED' : 'EXPIRED';
+          const nextReason: NotificationReason =
+            eligibilityReason !== 'NONE' ? eligibilityReason : 'WINDOW_CLOSED';
+          const action =
+            eligibilityReason !== 'NONE'
+              ? 'NOTIFICATION_SUPPRESSED'
+              : 'NOTIFICATION_OUTCOME_UNKNOWN';
+          await c.query(
+            `UPDATE administrative_notifications
+             SET state=$2::"NotificationState",reason_code=$3::"NotificationReason",next_attempt_at=NULL,
+                 version=version+1,updated_at=clock_timestamp()
+             WHERE id=$1`,
+            [notificationId, nextState, nextReason],
+          );
+          await this.evidence.recordPg(c, {
+            notificationId,
+            attemptId: attempt.id,
+            action,
+            correlationId: notice.correlation_id,
+            reason: nextReason,
+            previousState: notice.state,
+            newState: nextState,
+            certainty: 'UNKNOWN',
+            metadata: { ordinal: attempt.ordinal, budgetUsed: notice.budget_used },
+          });
+          await c.query('COMMIT');
+          return { outcome: 'RESOLVED', state: nextState, reason: nextReason };
+        }
         await c.query(
           `UPDATE administrative_notifications
            SET state='UNCERTAIN',reason_code='OUTCOME_UNKNOWN',next_attempt_at=NULL,
