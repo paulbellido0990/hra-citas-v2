@@ -136,35 +136,39 @@ it('holds the admission slot until a late checkout is disposed without running S
   }
 }, 60_000);
 
-it('uses one physical connection for an attempt and rolls back before retrying serialization failures', async () => {
-  const fixture = await createReportHttpFixture();
-  try {
-    const transaction = createReportTransaction(fixture.db.pool);
-    const attempts: number[] = [];
-    const value = await transaction.run(
-      'test-session',
-      new AbortController().signal,
-      async (sql) => {
-        const first = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-        const second = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-        const pid = first.rows[0]!.pid;
-        expect(second.rows[0]!.pid).toBe(pid);
-        attempts.push(pid);
-        if (attempts.length === 1) {
-          await sql.query(
-            `DO $$ BEGIN RAISE EXCEPTION 'synthetic retry' USING ERRCODE='40001'; END $$`,
-          );
-        }
-        return pid;
-      },
-    );
-    expect(attempts).toHaveLength(2);
-    expect(value).toBe(attempts[1]);
-    expect(fixture.db.pool.totalCount - fixture.db.pool.idleCount).toBe(0);
-  } finally {
-    await fixture.dispose();
-  }
-}, 60_000);
+it.each(['40001', '40P01'] as const)(
+  'rolls back before retrying SQLSTATE %s on one lease per attempt',
+  async (state) => {
+    const fixture = await createReportHttpFixture();
+    try {
+      const transaction = createReportTransaction(fixture.db.pool);
+      const attempts: number[] = [];
+      const value = await transaction.run(
+        'test-session',
+        new AbortController().signal,
+        async (sql) => {
+          const first = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+          const second = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+          const pid = first.rows[0]!.pid;
+          expect(second.rows[0]!.pid).toBe(pid);
+          attempts.push(pid);
+          if (attempts.length === 1) {
+            await sql.query(
+              `DO $$ BEGIN RAISE EXCEPTION 'synthetic retry' USING ERRCODE='${state}'; END $$`,
+            );
+          }
+          return pid;
+        },
+      );
+      expect(attempts).toHaveLength(2);
+      expect(value).toBe(attempts[1]);
+      expect(fixture.db.pool.totalCount - fixture.db.pool.idleCount).toBe(0);
+    } finally {
+      await fixture.dispose();
+    }
+  },
+  60_000,
+);
 
 it('enforces per-session admission and cancels active work without leaking the lease', async () => {
   const f = await createReportHttpFixture();
