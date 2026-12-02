@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-02 (America/Lima)
 
-**Status**: Draft — Specify completado; pendiente revisión para la siguiente etapa
+**Status**: Draft. Clarify completado. Listo para revisión y Plan.
 
 **Input**: SPEC-008, RF-057–061 de D4 edición 1.1 (23/11/2026). Base integrada `71b8c473838c633b3502056caf944907b682876c`, merge PR #25, SPEC-001–007. Se autoriza exclusivamente Specify, sin código, migraciones, Plan, Tasks ni PR.
 
@@ -15,6 +15,8 @@
 - Q: ¿Qué período y filtros corresponden a cada indicador? → A: OBS-008-01. Citas por última asignación, capacidad por cupo futuro y reprogramaciones por evento consolidado. La tasa general ignora el filtro de estado. La capacidad ignora estado y modalidad. La especialidad de reprogramación proviene del destino registrado.
 
 - Q: ¿Pueden mostrarse o exportarse agregados sintéticos de una unidad? → A: OBS-008-02. Sí, con MFA, permiso vigente para cada acción y dimensiones administrativas controladas. Se excluyen búsquedas personales, identificadores y navegación a expedientes. Esta decisión es exclusiva de la DEMO sintética.
+
+- Q: ¿Qué debe garantizar Plan para exportar el reporte revisado? → A: OBS-008-03. Reproducir las cifras, filtros y corte efectivamente revisados con autorización vigente. Verificar las cifras bajo la autoridad del sistema, impedir sustitución silenciosa del corte y evitar presentar archivos parciales como completos. La solución técnica queda para Plan.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -173,6 +175,7 @@ Como usuario autorizado, quiero comprender filtros, resultados y errores usando 
 - RF-057 se contrastará mediante consultas SQL de control sobre la misma muestra y corte en PostgreSQL, sin calcular el esperado a partir del propio tablero.
 - Se reutilizan `apps/api/src/modules/audit/`, `GET /api/v1/admin/audit-logs`, `security_audit:read`, repositorio transaccional e interfaz `apps/web/src/features/admin-security/AuditLogsPage.tsx`. La interfaz tiene lista de acciones incompleta respecto del dominio integrado. COM-089–090 no implica captura ausente: ya existen cambios de cita/referencia auditados.
 - Se reutilizan `/health`, `apps/api/src/shared/observability/logger.ts` y `correlation.ts`: hay saneamiento, correlación y registro HTTP con duración; faltan readiness independiente y métricas agregadas por operación. Los serializadores pueden conservar direcciones, segmentos de rutas o detalles internos: el saneamiento genérico no acredita minimización de las nuevas superficies.
+- Plan debe demostrar que la exportación reproduce las cifras, filtros y corte efectivamente revisados bajo autorización vigente para la acción. Las cifras aportadas por el cliente no constituyen evidencia válida del resultado revisado. Si el corte original no se puede reproducir, se aplica AC-011. Se debe comprobar que un archivo parcial no se presenta como completo. FR-009, AC-009–011 y SC-004 rigen esta obligación. Plan definirá cómo cumplirla.
 - CSV único basta para comparación tabular académica; sin PDF, macros, exportación masiva, tareas en segundo plano o nuevos proveedores. Filtros derivan del dominio y no habilitan búsqueda personal.
 
 ### Exclusiones y frontera con etapas posteriores
@@ -213,7 +216,7 @@ Los COM son antecedentes de intención/evidencia sin imponer cantidad, secuencia
 - **SC-003.** El 100 % de la cohorte se distribuye en los seis estados sin duplicación; cero intentos inciertos o vínculos incoherentes contados como programación exitosa. Todos los reemplazos preservan unidades referencia/cita/intento. FR-006–008; AC-016–018.
 - **SC-004.** El 100 % de archivos aceptados reproduce cifras/filtros/corte revisados y rótulo sintético; cero archivos parciales o de corte diferente anunciados completos. FR-009–011; AC-009–011.
 - **SC-005.** Cero accesos fuera de permiso, ámbito o MFA en la matriz negativa, incluidas revocación, paginación y exportación. El 100 % de agregados sintéticos de una unidad de la muestra se entrega cuando la acción está autorizada, sin identificadores ni navegación a expedientes. Cero PII, secretos, identificadores privados o datos clínicos en reportes, archivos y mediciones. Cero campos fuera de la proyección autorizada de auditoría. FR-001/008/010–012/015/017, AC-004/007/010–011/019.
-- **SC-006.** En el 100 % de ciclos disponible → persistencia no disponible → recuperada, la comprobación distingue vida y preparación; readiness refleja cada cambio en la siguiente comprobación, que termina en máximo 5 segundos. Health no falla solo por perder persistencia. Es meta propuesta de aceptación, no resultado medido. FR-014; AC-001–002.
+- **SC-006.** En el 100 % de ciclos disponible → persistencia no disponible → recuperada, la comprobación distingue vida y preparación; readiness refleja cada cambio en la siguiente comprobación, que termina en máximo 5 segundos. Health no falla solo por perder persistencia. Es un criterio de aceptación ratificado pendiente de verificación. FR-014; AC-001–002.
 - **SC-007.** El 100 % de cambios sensibles consolidados de la muestra y accesos protegidos nuevos tiene evidencia RN-11 con correlación válida. Cero éxitos ficticios por rollback, todas las acciones vigentes de referencias/notificaciones seleccionables y cero mutaciones de auditoría aceptadas. FR-011–013/017; AC-005–008/011.
 - **SC-008.** Para secuencia controlada de éxitos/conflictos/denegaciones/fallos, volumen, fallos técnicos y distribución de tiempos coinciden con observación independiente por operación/ventana; cero conflictos de negocio clasificados como fallo técnico. Ventanas vacías/reinicios se identifican. FR-015–017; AC-003–004.
 - **SC-009.** Todas las consultas/exportaciones conservan estados, vínculos, cupos y resultados de negocio; cero reservas, conciliaciones, envíos reales o transiciones provocados por reportes. Solo se añade evidencia de acceso requerida. FR-002/006–007/011/014; AC-008/012–018.
@@ -222,8 +225,8 @@ Los COM son antecedentes de intención/evidencia sin imponer cantidad, secuencia
 ## Assumptions
 
 - La evaluación utiliza datos sintéticos controlados. Los nuevos permisos se asignan expresamente; reportes agregados no conceden lectura de expedientes ni se infieren de una conformidad asistida personal.
-- Se presenta estado actual a un corte coherente sobre selección temporal de negocio; no se solicita reconstrucción histórica de estados/capacidad ni conservar cada versión del reporte. Solo se exporta si reproduce el corte revisado; en otro caso requiere actualizar y revisar.
-- Día local actual como selección inicial y CSV único son valores por defecto de alcance mínimo, no decisiones humanas previamente ratificadas ni prescripciones de diseño técnico.
-- Cinco segundos para comprobar readiness es meta propuesta para detección verificable, sin extenderla a disponibilidad contractual de infraestructura.
-- Mediciones limitadas al servicio/ventana observados; soporte requiere permiso independiente. No se crea rol operativo nuevo ni se prescribe herramienta, almacenamiento o proveedor de monitoreo.
+- Se ratifica consultar el estado al corte de la consulta sobre el período de negocio seleccionado, sin reconstrucción histórica de estados o capacidad. Para reproducir el reporte revisado se aplican FR-009 y AC-011.
+- Se ratifican el día local actual como selección inicial y CSV como único formato.
+- Se ratifica un máximo de cinco segundos para la comprobación de readiness como criterio de aceptación pendiente de verificación.
+- Se ratifican las mediciones acotadas a la instancia y ventana observadas y el permiso independiente para soporte. El alcance excluye nuevos roles operativos e infraestructura externa.
 - No quedan aclaraciones materiales imprescindibles: fuentes vigentes resuelven estados, privacidad, transporte DEMO y fronteras; contratos y diseño quedan para etapa técnica autorizada posterior.
