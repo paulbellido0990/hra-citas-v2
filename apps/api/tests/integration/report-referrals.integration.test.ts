@@ -45,6 +45,33 @@ it('counts canonical booked and unbooked referrals at the same cut without expos
     const attempt = await f.db.prisma.referralSchedulingAttempt.findFirstOrThrow({
       where: { referralId: book.id },
     });
+    const planned = {
+      referralId: book.id,
+      grantId: attempt.grantId,
+      actorAccountId: attempt.actorAccountId,
+      requestedVersion: attempt.requestedVersion,
+      intentDigest: attempt.intentDigest,
+      openedAt: new Date(),
+    };
+    const rejected = await f.db.prisma.referralSchedulingAttempt.create({
+      data: { ...planned, keyDigest: '1'.repeat(64) },
+    });
+    await f.db.prisma.referralSchedulingAttempt.update({
+      where: { id: rejected.id },
+      data: { status: 'NOT_COMMITTED', resolvedAt: new Date() },
+    });
+    await f.db.prisma.referralSchedulingAttempt.create({
+      data: { ...planned, keyDigest: '2'.repeat(64) },
+    });
+    const pending = await f.admission
+      .get('/admin/reports/referrals?from=2026-12-01&to=2026-12-01&state=ACCEPTED')
+      .expect(200);
+    expect(pending.body.report.referrals.values).toMatchObject({
+      historicallyScheduledReferrals: 1,
+      activeConfirmedReferrals: 1,
+      pendingReferrals: 1,
+      attempts: { PENDING: 1, COMMITTED: 1, NOT_COMMITTED: 1 },
+    });
     const before = await f.db.prisma.appointmentReceipt.count();
     // Inject inconsistency into this disposable TEST database and restore its immutable trigger.
     await f.db.prisma.$transaction(async (tx) => {
@@ -69,7 +96,7 @@ it('counts canonical booked and unbooked referrals at the same cut without expos
       inconsistentReferrals: 1,
       attempts: { COMMITTED: 1 },
     });
-    expect(await f.db.prisma.referralSchedulingAttempt.count()).toBe(1);
+    expect(await f.db.prisma.referralSchedulingAttempt.count()).toBe(3);
     expect(await f.db.prisma.appointmentReceipt.count()).toBe(before);
   } finally {
     await f.dispose();

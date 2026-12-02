@@ -224,7 +224,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T052
 
-- [ ] T052 [US5] RED — En `apps/web/tests/e2e/spec008-referral-reports.spec.ts`, comprobar navegación, filtros de recepción/origen/especialidad, vacío, incertidumbre, privacidad y descarga de agregados pequeños. Repetir con la familia referencias el orden invertido, edición de filtros, cambio de familia, navegación, expiración, revocación, fallos y verificación de longitud/digest. Probar que un resultado obsoleto o truncado no ofrece archivo. Depende de T051, T047.
+- [X] T052 [US5] RED — En `apps/web/tests/e2e/spec008-referral-reports.spec.ts`, comprobar navegación, filtros de recepción/origen/especialidad, vacío, incertidumbre, privacidad y descarga de agregados pequeños. Repetir con la familia referencias el orden invertido, edición de filtros, cambio de familia, navegación, expiración, revocación, fallos y verificación de longitud/digest. Probar que un resultado obsoleto o truncado no ofrece archivo. Depende de T051, T047.
 
 ### Implementación · T053
 
