@@ -31,6 +31,7 @@ import {
 } from './modules/access-control/authz.middleware.js';
 import { createAdminAccountsRouter } from './modules/access-control/admin-accounts.routes.js';
 import { AccountAdminService } from './modules/access-control/account-admin.service.js';
+import { createReadinessProbe } from './shared/observability/readiness.js';
 import { createReportCapabilitiesRouter } from './modules/reports/report-capabilities.routes.js';
 import { createHospitalRecordAdminRouter } from './modules/hospital-records/hospital-record-admin.routes.js';
 import { HospitalRecordAdminService } from './modules/hospital-records/hospital-record-admin.service.js';
@@ -278,11 +279,28 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(auditMalformedLoginJson(login));
   app.use(auditMalformedRecoveryJson(recovery));
 
+  const readiness = createReadinessProbe(db.pool);
   app.get('/health', (_req, res) => {
     res.status(200).json({
       status: 'ok',
       service: 'hra-citas-v2-api',
     });
+  });
+  app.get('/ready', async (_req, res) => {
+    const signal = new AbortController();
+    const cancel = () => signal.abort();
+    res.once('close', cancel);
+    try {
+      const available = await readiness.check(signal.signal);
+      if (!signal.signal.aborted) {
+        res
+          .set('Cache-Control', 'no-store')
+          .status(available ? 200 : 503)
+          .json({ status: available ? 'ready' : 'not_ready' });
+      }
+    } finally {
+      res.removeListener('close', cancel);
+    }
   });
 
   // Resuelve contexto de sesión vigente en PostgreSQL antes de emitir/validar CSRF en /api/v1.
@@ -400,6 +418,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     app,
     services,
     drainBackgroundWork: async () => {
+      await readiness.close();
       await notificationWorker.stop();
       await contactWork.drain();
     },

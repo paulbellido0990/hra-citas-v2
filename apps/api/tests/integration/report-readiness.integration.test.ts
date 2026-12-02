@@ -1,0 +1,152 @@
+import { Client, type Pool, type PoolClient } from 'pg';
+import request from 'supertest';
+import { expect, it, vi } from 'vitest';
+import { createReadinessProbe } from '../../src/shared/observability/readiness.js';
+import { createReportHttpFixture } from './report-http-fixture.js';
+import { assertNotificationTestUrl } from './notification-fixture.js';
+
+it('reports a saturated business pool as not ready and recovers on the next probe', async () => {
+  const fixture = await createReportHttpFixture();
+  const leases: PoolClient[] = [];
+  try {
+    const web = request(fixture.app.app);
+    const pool = fixture.db.pool;
+    await web.get('/ready').expect(200, { status: 'ready' });
+    for (let i = 0; i < pool.options.max; i += 1) leases.push(await pool.connect());
+    const start = performance.now();
+    await web
+      .get('/ready')
+      .expect(503, { status: 'not_ready' })
+      .expect('Cache-Control', 'no-store');
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(pool.waitingCount).toBe(0);
+    await web.get('/health').expect(200, { status: 'ok', service: 'hra-citas-v2-api' });
+    for (const lease of leases.splice(0)) lease.release();
+    await web.get('/ready').expect(200, { status: 'ready' });
+    expect(pool.totalCount - pool.idleCount).toBe(0);
+  } finally {
+    for (const lease of leases) lease.release();
+    await fixture.dispose();
+  }
+}, 60_000);
+
+it('keeps liveness during a scoped PostgreSQL outage and then reconnects', async () => {
+  const fixture = await createReportHttpFixture();
+  const target = assertNotificationTestUrl(fixture.db.pool.options.connectionString ?? '');
+  const name = target.pathname.slice(1);
+  target.pathname = '/postgres';
+  const maintenance = new Client({ connectionString: target.href });
+  const poolError = () => undefined;
+  fixture.db.pool.on('error', poolError);
+  try {
+    await maintenance.connect();
+    expect(name).toBe(fixture.name);
+    const web = request(fixture.app.app);
+    await web.get('/ready').expect(200);
+    await maintenance.query(`ALTER DATABASE "${name}" ALLOW_CONNECTIONS false`);
+    try {
+      await maintenance.query(
+        'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1',
+        [name],
+      );
+      await web.get('/health').expect(200);
+      const started = performance.now();
+      await web.get('/ready').expect(503, { status: 'not_ready' });
+      expect(performance.now() - started).toBeLessThan(5_000);
+    } finally {
+      await maintenance.query(`ALTER DATABASE "${name}" ALLOW_CONNECTIONS true`);
+    }
+    await web.get('/ready').expect(200, { status: 'ready' });
+  } finally {
+    fixture.db.pool.removeListener('error', poolError);
+    try {
+      await maintenance.end();
+    } finally {
+      await fixture.dispose();
+    }
+  }
+}, 60_000);
+
+it('discards a late checkout once without running SQL and lets a subsequent probe recover', async () => {
+  const fixture = await createReportHttpFixture();
+  try {
+    const lease = await fixture.db.pool.connect();
+    const release = vi.spyOn(lease, 'release');
+    const query = vi.spyOn(lease, 'query');
+    let unblock!: (value: PoolClient) => void;
+    const late = new Promise<PoolClient>((resolve) => {
+      unblock = resolve;
+    });
+    const connect = vi.fn(() => late);
+    const probe = createReadinessProbe({ connect } as unknown as Pool);
+    try {
+      const caller = new AbortController();
+      const result = probe.check(caller.signal);
+      caller.abort();
+      expect(await result).toBe(false);
+      unblock(lease);
+      await vi.waitFor(() => expect(release).toHaveBeenCalledExactlyOnceWith(true));
+      expect(query).not.toHaveBeenCalled();
+      expect(connect).toHaveBeenCalledTimes(1);
+    } finally {
+      unblock(lease);
+      await probe.close();
+      if (release.mock.calls.length === 0) lease.release(true);
+    }
+    await request(fixture.app.app).get('/ready').expect(200, { status: 'ready' });
+  } finally {
+    await fixture.dispose();
+  }
+}, 60_000);
+
+it('shares an in-flight query and destroys its lease and PostgreSQL backend at the deadline', async () => {
+  const fixture = await createReportHttpFixture();
+  try {
+    const lease = await fixture.db.pool.connect();
+    const pid = (await lease.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const release = vi.spyOn(lease, 'release');
+    let markQueryStarted!: () => void;
+    const queryStarted = new Promise<void>((resolve) => {
+      markQueryStarted = resolve;
+    });
+    const wrapper = {
+      on: lease.on.bind(lease),
+      once: lease.once.bind(lease),
+      removeListener: lease.removeListener.bind(lease),
+      release,
+      query(sql: string) {
+        if (sql !== 'SELECT 1') return lease.query(sql);
+        const executing = lease.query('SELECT pg_sleep(10)');
+        markQueryStarted();
+        return executing;
+      },
+    };
+    const connect = vi.fn(async () => wrapper);
+    const probe = createReadinessProbe({ connect } as unknown as Pool, 600);
+    try {
+      const first = new AbortController();
+      const canceled = probe.check(first.signal);
+      const remaining = probe.check(new AbortController().signal);
+      await queryStarted;
+      first.abort();
+      expect(await canceled).toBe(false);
+      expect(release).not.toHaveBeenCalled();
+      expect(await remaining).toBe(false);
+      expect(release).toHaveBeenCalledExactlyOnceWith(true);
+      expect(connect).toHaveBeenCalledTimes(1);
+      await vi.waitFor(async () => {
+        const result = await fixture.db.pool.query(
+          'SELECT pid FROM pg_stat_activity WHERE pid=$1',
+          [pid],
+        );
+        expect(result.rowCount).toBe(0);
+      });
+    } finally {
+      await probe.close();
+      if (release.mock.calls.length === 0) lease.release(true);
+    }
+    await request(fixture.app.app).get('/ready').expect(200);
+  } finally {
+    await fixture.dispose();
+  }
+}, 60_000);

@@ -10,7 +10,7 @@ export interface DatabaseContext {
 }
 
 export function createDatabaseContext(connectionString: string): DatabaseContext {
-  const pool = new Pool({ connectionString });
+  const pool = new Pool({ connectionString, connectionTimeoutMillis: 1_000 });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
 

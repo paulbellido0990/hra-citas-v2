@@ -83,12 +83,12 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T017
 
-- [ ] T017 [P] [US1] RED — Cubrir `health` y `ready` en `apps/api/tests/contract/report-observability.contract.test.ts`. Verificar health heredado, 200/503 mínimos, respuestas cerradas y no-store. Depende de T016.
-- [ ] T018 [P] [US1] RED — Demostrar en `apps/api/tests/integration/report-readiness.integration.test.ts` que la sonda nueva debe distinguir pérdida, recuperación, pool saturado, checkout tardío, interrupción y timeout. Medir presupuesto con reloj monotónico, comprobar cancelación y contar liberaciones únicas, conexiones y listeners. Depende de T016.
+- [X] T017 [P] [US1] RED — Cubrir `health` y `ready` en `apps/api/tests/contract/report-observability.contract.test.ts`. Verificar health heredado, 200/503 mínimos, respuestas cerradas y no-store. Depende de T016.
+- [X] T018 [P] [US1] RED — Demostrar en `apps/api/tests/integration/report-readiness.integration.test.ts` que la sonda nueva debe distinguir pérdida, recuperación, pool saturado, checkout tardío, interrupción y timeout. Medir presupuesto con reloj monotónico, comprobar cancelación y contar liberaciones únicas, conexiones y listeners. Depende de T016.
 
 ### Implementación · T019
 
-- [ ] T019 [US1] GREEN — Implementar sonda compartida y destrucción segura del lease en `apps/api/src/shared/observability/readiness.ts`, timeout del pool en `apps/api/src/shared/db/prisma.ts` y montaje en `apps/api/src/app.ts`. Usar `Health.status`, `Health.service`, `Readiness.status` de [data-model.md](data-model.md) y los presupuestos R5. Depende de T018, T017.
+- [X] T019 [US1] GREEN — Implementar sonda compartida y destrucción segura del lease en `apps/api/src/shared/observability/readiness.ts`, timeout del pool en `apps/api/src/shared/db/prisma.ts` y montaje en `apps/api/src/app.ts`. Usar `Health.status`, `Health.service`, `Readiness.status` de [data-model.md](data-model.md) y los presupuestos R5. Depende de T018, T017.
 
 ### Pruebas de métricas
 

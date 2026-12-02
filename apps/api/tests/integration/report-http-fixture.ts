@@ -40,11 +40,17 @@ export async function createReportHttpFixture() {
   try {
     const url = assertNotificationTestUrl(fixture.url);
     const client = await fixture.connect();
-    const dbIdentity = await queryOne<{ name: string; owns: boolean }>(
-      client,
-      `SELECT current_database() AS name, current_user = pg_get_userbyid(datdba) AS owns
-      FROM pg_database WHERE datname=current_database()`,
-    );
+    const dbIdentity = await (async () => {
+      try {
+        return await queryOne<{ name: string; owns: boolean }>(
+          client,
+          `SELECT current_database() AS name, current_user = pg_get_userbyid(datdba) AS owns
+          FROM pg_database WHERE datname=current_database()`,
+        );
+      } finally {
+        await client.end();
+      }
+    })();
     if (dbIdentity.name !== url.pathname.slice(1) || !dbIdentity.owns)
       throw new Error('La fixture no posee la base TEST.');
     fixture.deploy();
