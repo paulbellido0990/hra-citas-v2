@@ -38,6 +38,6 @@
 - Completitud: 6 historias priorizadas, AC-001–020, FR-001–018 y SC-001–010. Cada FR enlaza aceptación; las matrices relacionan RF-057–061, RN-01–04/08–09/11–12/19, RNF pertinentes y antecedentes COM. RF-059 conserva frontera con SPEC-010.
 - Privacidad/autorización: FR-001/010–013/015/017 y AC-004/007/010–011/019 separan reportes, auditoría y diagnóstico; sin privilegios operativos implícitos de ADMIN_SEGURIDAD ni auditoría global de ADMISION_HRA.
 - Fuentes: originales D3/D4 recuperados y leídos localmente; páginas 56/58 atribuidas al texto del usuario, sin afirmar renderización. Prevalecen Constitución v1.0.0 y decisiones integradas SPEC-001–007. No quedan aclaraciones materiales pendientes.
-- Supuestos explícitos y revisables: CSV único, corte actual sin reconstrucción histórica, selección inicial de día local y meta de 5 segundos para readiness. No se presentan como decisiones humanas ratificadas.
+- Clarify ratificó CSV único, estado al corte sin reconstrucción histórica, día local inicial y un máximo de cinco segundos para readiness como criterio pendiente de verificación.
 - No hay `.specify/extensions.yml`: no corresponden hooks previos o posteriores. Spec Kit 1.4.5.dev0 y su integración se conservan.
 - Items marked incomplete require spec updates before `$speckit-clarify` or `$speckit-plan`.
