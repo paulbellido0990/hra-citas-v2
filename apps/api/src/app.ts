@@ -308,6 +308,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       '/patient-portal',
       '/admin/hospital-records',
       '/admin/notifications',
+      '/admin/accounts/:accountId/report-scopes',
     ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');

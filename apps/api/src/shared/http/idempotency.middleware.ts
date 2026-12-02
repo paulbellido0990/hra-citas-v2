@@ -181,6 +181,7 @@ export async function runIdempotentTransaction<T extends Prisma.InputJsonValue>(
   ttlMs?: number;
   clock?: () => Date;
   handler: (tx: Prisma.TransactionClient) => Promise<IdempotentHandlerResult<T>>;
+  onReplay?: (tx: Prisma.TransactionClient) => Promise<void>;
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>;
   beforeTransactionLocks?: (tx: Prisma.TransactionClient) => Promise<void>;
 }): Promise<IdempotentExecutionResult<T>> {
@@ -249,6 +250,7 @@ export async function runIdempotentTransaction<T extends Prisma.InputJsonValue>(
             );
           }
 
+          await options.onReplay?.(tx);
           return {
             replayed: true,
             status: existing.responseStatus,

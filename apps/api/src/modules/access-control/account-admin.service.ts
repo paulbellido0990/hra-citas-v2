@@ -4,6 +4,7 @@ import type { AuditRepository } from '../audit/audit.repository.js';
 import type { SessionService } from '../auth/session.service.js';
 import { permitsStatusChange, type AdminStatus } from './rbac-policy.js';
 import type { AccessActor } from './transactional-authz.js';
+import { revokeIneligibleReportScopes } from './report-scopes.service.js';
 
 async function targetAccount(tx: Prisma.TransactionClient, id: string) {
   // data-model.md §2.1 and §2.4: the caller already holds both account rows.
@@ -91,6 +92,8 @@ export class AccountAdminService {
           tx,
         )
       : { revokedCount: 0 };
+    if (removed.length > 0)
+      await revokeIneligibleReportScopes(tx, this.audit, actor, targetId, codes);
     await this.audit.recordSuccessInTransaction(tx, {
       action: 'ROLE_ASSIGNMENT_UPDATED',
       targetResource: 'role_assignment',
@@ -139,6 +142,8 @@ export class AccountAdminService {
             tx,
           )
         : { revokedCount: 0 };
+    if (changed && status === 'DEACTIVATED')
+      await revokeIneligibleReportScopes(tx, this.audit, actor, targetId, []);
     await this.audit.recordSuccessInTransaction(tx, {
       action: 'ACCOUNT_STATUS_UPDATED',
       targetResource: 'digital_account',
