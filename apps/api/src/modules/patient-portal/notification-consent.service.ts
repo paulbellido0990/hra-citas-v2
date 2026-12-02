@@ -26,7 +26,9 @@ type Tx = Prisma.TransactionClient;
 export const CURRENT_NOTIFICATION_CONSENT_VERSION = 'optin-v1' as const;
 export const NOTIFICATION_CONSENT_CHANNEL = 'VERIFIED_ACCOUNT_EMAIL' as const;
 export const NOTIFICATION_DELIVERY_NOTICE =
-  'El envío automático de notificaciones administrativas del HRA aún no está activo en esta versión; su entrega corresponde a SPEC-007.';
+  'Captura DEMO administrativa deshabilitada en este entorno; no realiza entrega SMTP ni acredita recepción o lectura.';
+export const NOTIFICATION_DELIVERY_ACTIVE_NOTICE =
+  'Captura DEMO administrativa habilitada en entorno de prueba; no realiza entrega SMTP ni acredita recepción o lectura.';
 
 const UpdateConsentSchema = z
   .object({
@@ -45,7 +47,7 @@ export interface NotificationConsentSummary {
   grantedAt: string | null;
   revokedAt: string | null;
   updatedAt: string | null;
-  deliveryActive: false;
+  deliveryActive: boolean;
   deliveryNotice: string;
 }
 
@@ -104,11 +106,33 @@ export async function assertPatientRole(
  * - PatientNotificationConsentEvent.id, account_id, sequence, granted, consent_version ('optin-v1'),
  *   channel ('VERIFIED_ACCOUNT_EMAIL'), occurred_at, correlation_id
  */
+async function readDemoDeliveryCapabilityInTx(
+  tx: Tx,
+): Promise<{ deliveryActive: boolean; deliveryNotice: string }> {
+  const [schema] = await tx.$queryRaw<
+    { available: boolean }[]
+  >`SELECT to_regclass('public.notification_mechanism_states') IS NOT NULL AS available`;
+  if (!schema?.available) {
+    return { deliveryActive: false, deliveryNotice: NOTIFICATION_DELIVERY_NOTICE };
+  }
+  const [state] = await tx.$queryRaw<
+    { enabled: boolean; activated_from: Date | null; code_contract_version: string }[]
+  >`SELECT enabled, activated_from, code_contract_version FROM notification_mechanism_states WHERE id = 1`;
+  const active = Boolean(
+    state?.enabled && state.activated_from && state.code_contract_version === 'spec007/v1',
+  );
+  return {
+    deliveryActive: active,
+    deliveryNotice: active ? NOTIFICATION_DELIVERY_ACTIVE_NOTICE : NOTIFICATION_DELIVERY_NOTICE,
+  };
+}
+
 export async function readNotificationConsentSummaryInTx(
   tx: Tx,
   accountId: string,
   verifiedEmail: string,
 ): Promise<NotificationConsentSummary> {
+  const capability = await readDemoDeliveryCapabilityInTx(tx);
   const row = await tx.patientNotificationConsent.findUnique({
     where: { accountId },
     select: {
@@ -130,8 +154,7 @@ export async function readNotificationConsentSummaryInTx(
       grantedAt: null,
       revokedAt: null,
       updatedAt: null,
-      deliveryActive: false,
-      deliveryNotice: NOTIFICATION_DELIVERY_NOTICE,
+      ...capability,
     };
   }
   return {
@@ -143,8 +166,7 @@ export async function readNotificationConsentSummaryInTx(
     grantedAt: row.grantedAt ? row.grantedAt.toISOString() : null,
     revokedAt: row.revokedAt ? row.revokedAt.toISOString() : null,
     updatedAt: row.updatedAt.toISOString(),
-    deliveryActive: false,
-    deliveryNotice: NOTIFICATION_DELIVERY_NOTICE,
+    ...capability,
   };
 }
 
