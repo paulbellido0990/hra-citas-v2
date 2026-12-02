@@ -59,6 +59,7 @@ export async function createReportHttpFixture() {
       ...process.env,
       DATABASE_URL: fixture.url,
       NODE_ENV: 'test',
+      REPORT_SEAL_KEY: randomBytes(32).toString('hex'),
       COOKIE_SECURE: 'false',
       WEB_BASE_URL: schedulingOrigin,
     });

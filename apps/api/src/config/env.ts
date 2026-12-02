@@ -8,6 +8,9 @@ dotenv.config({ path: path.resolve(import.meta.dirname, '../../../../.env') });
 const PLACEHOLDER_PATTERN = /(replace_with|change_me|example|placeholder)/i;
 const HEX_32_BYTES_PATTERN = /^[0-9a-fA-F]{64}$/;
 const BASE64_32_BYTES_PATTERN = /^[A-Za-z0-9+/]{43}=$/;
+const reportSealKey = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/, 'REPORT_SEAL_KEY requiere 64 caracteres hexadecimales en minúscula.');
 
 export function decodeMfaEncryptionKey(raw: string): Buffer {
   const trimmed = raw.trim();
@@ -148,6 +151,7 @@ const envSchema = z
     COOKIE_SECURE: booleanStringSchema.default(true),
     CSRF_SECRET: z.string().min(32, 'CSRF_SECRET debe tener al menos 32 caracteres'),
     MFA_ENCRYPTION_KEY: mfaEncryptionKeySchema,
+    REPORT_SEAL_KEY: reportSealKey.optional(),
     SMTP_HOST: z.string().min(1).default('127.0.0.1'),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
     SYNTHETIC_EMAIL_DOMAIN: z.string().min(3).default('synthetic.hra.local'),
@@ -193,6 +197,13 @@ const envSchema = z
   });
 
 export type AppEnv = z.infer<typeof envSchema>;
+
+export function requireReportSealConfiguration(env: AppEnv) {
+  if (env.REPORT_SEAL_KEY === undefined && env.NODE_ENV === 'test') return;
+  if (!reportSealKey.safeParse(env.REPORT_SEAL_KEY).success) {
+    throw new Error('REPORT_SEAL_KEY requiere 32 bytes aleatorios en hex minúscula.');
+  }
+}
 
 export function parseEnv(source: Record<string, string | undefined> = process.env): AppEnv {
   return envSchema.parse(source);

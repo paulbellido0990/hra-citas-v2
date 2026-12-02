@@ -83,6 +83,7 @@ import { createMetrics } from './shared/observability/metrics.js';
 import { createOperationRegistry } from './shared/observability/operation-registry.js';
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
 import { createReportsRouter } from './modules/reports/reports.routes.js';
+import { requireReportSealConfiguration } from './config/env.js';
 import {
   createPostgresAbuseProtectionStore,
   type AbuseProtectionStore,
@@ -130,6 +131,7 @@ function normalizeOrigin(rawUrl: string): string {
 
 export function createApp(options: CreateAppOptions): CreatedApp {
   const { env, db } = options;
+  requireReportSealConfiguration(env);
   const logger = options.logger ?? createLogger();
   const auditRepository = new AuditRepository(db.prisma);
   const notificationSource = new NotificationSourceRepository(

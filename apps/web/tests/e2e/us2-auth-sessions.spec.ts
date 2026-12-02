@@ -36,6 +36,7 @@ test.beforeAll(async () => {
     ...process.env,
     DATABASE_URL: url.href,
     NODE_ENV: 'development',
+    REPORT_SEAL_KEY: randomBytes(32).toString('hex'),
     API_HOST: '127.0.0.1',
     API_PORT: new URL(apiOrigin).port,
     COOKIE_SECURE: 'false',
