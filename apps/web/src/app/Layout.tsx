@@ -44,6 +44,7 @@ export function Layout() {
     ...(canBook ? [{ to: '/mis-citas', label: 'Mis citas' }] : []),
     ...(canBook ? [{ to: '/mis-referencias', label: 'Mis referencias' }] : []),
     ...(canSchedule ? [{ to: '/admin/pacientes', label: 'Pacientes HRA' }] : []),
+    ...(canSchedule ? [{ to: '/admin/notificaciones', label: 'Notificaciones DEMO' }] : []),
     ...(canSchedule ? [{ to: '/admin/citas', label: 'Citas de Admisión' }] : []),
     ...(canSchedule ? [{ to: '/admin/referencias', label: 'Referencias recibidas' }] : []),
     ...(canViewAvailability ? [{ to: '/disponibilidad', label: 'Disponibilidad' }] : []),

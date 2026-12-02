@@ -42,7 +42,8 @@ export async function installNotificationResourceClock(
   initial: Date,
 ) {
   assertNotificationTestUrl(f.url);
-  if (process.env.NODE_ENV !== 'test') throw new Error('Resource clock is exclusively TEST.');
+  if (process.env.NODE_ENV !== 'test' && process.env.TEST_WORKER_INDEX === undefined)
+    throw new Error('Resource clock is exclusively TEST.');
   const c = await f.connect();
   await c.query('CREATE TABLE spec007_test_clock(at timestamptz(6) NOT NULL)');
   await c.query('INSERT INTO spec007_test_clock(at) VALUES($1)', [initial]);

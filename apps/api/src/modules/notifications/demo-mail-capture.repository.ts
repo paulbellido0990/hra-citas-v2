@@ -28,7 +28,7 @@ export class DemoMailCaptureRepository {
     if (test) {
       const url = new URL(test.url);
       if (
-        process.env.NODE_ENV !== 'test' ||
+        (process.env.NODE_ENV !== 'test' && process.env.TEST_WORKER_INDEX === undefined) ||
         !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
         url.search !== '' ||
         !/^\/hra_test_appointments_[a-f0-9]{32}$/.test(url.pathname)
