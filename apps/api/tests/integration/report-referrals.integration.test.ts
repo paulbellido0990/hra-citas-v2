@@ -42,6 +42,35 @@ it('counts canonical booked and unbooked referrals at the same cut without expos
     expect(received.text).not.toContain(book.appointmentId);
     expect(received.text).not.toContain('REPORT-HRA-');
     expect(await f.db.prisma.referralSchedulingAttempt.count()).toBe(1);
+    const attempt = await f.db.prisma.referralSchedulingAttempt.findFirstOrThrow({
+      where: { referralId: book.id },
+    });
+    const before = await f.db.prisma.appointmentReceipt.count();
+    // Inject inconsistency into this disposable TEST database and restore its immutable trigger.
+    await f.db.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`ALTER TABLE appointment_receipts DISABLE TRIGGER appointment_receipt_immutable`;
+      await tx.appointmentReceipt.updateMany({
+        where: {
+          actorAccountId: attempt.actorAccountId,
+          keyDigest: attempt.keyDigest,
+          operation: 'scheduleReferredAppointment',
+        },
+        data: { resultProjection: { synthetic: 'inconsistent-evidence' } },
+      });
+      await tx.$executeRaw`ALTER TABLE appointment_receipts ENABLE TRIGGER appointment_receipt_immutable`;
+    });
+    const inconsistent = await f.admission
+      .get('/admin/reports/referrals?from=2026-12-01&to=2026-12-01&state=ACCEPTED')
+      .expect(200);
+    expect(inconsistent.body.report.referrals.values).toMatchObject({
+      historicallyScheduledReferrals: 0,
+      historicallyCommittedAppointments: 0,
+      activeConfirmedReferrals: 0,
+      inconsistentReferrals: 1,
+      attempts: { COMMITTED: 1 },
+    });
+    expect(await f.db.prisma.referralSchedulingAttempt.count()).toBe(1);
+    expect(await f.db.prisma.appointmentReceipt.count()).toBe(before);
   } finally {
     await f.dispose();
   }

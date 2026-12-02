@@ -64,8 +64,14 @@ it('budgets 128 series including fallbacks and rejects duplicate or excess regis
   const registry = createOperationRegistry([{ router: app.router, prefix: '' }]);
   expect(registry.operations).toHaveLength(128);
   const metrics = createMetrics(registry);
+  const baseline = process.memoryUsage();
   for (const key of registry.operations) metrics.record(key, 200, 1);
+  const measured = process.memoryUsage();
+  const additionalBuffers = measured.arrayBuffers - baseline.arrayBuffers;
+  const additionalHeap = Math.max(0, measured.heapUsed - baseline.heapUsed);
   expect(metrics.bufferBytes).toBe(30_720_512);
+  expect(additionalBuffers).toBeGreaterThanOrEqual(metrics.bufferBytes);
+  expect(additionalBuffers + additionalHeap).toBeLessThanOrEqual(32 * 1024 * 1024);
   expect(metrics.budgetBytes).toBeLessThanOrEqual(32 * 1024 * 1024);
   app.get('/test-extra', (_req, res) => res.sendStatus(200));
   expect(() => createOperationRegistry([{ router: app.router, prefix: '' }])).toThrow(/128/);

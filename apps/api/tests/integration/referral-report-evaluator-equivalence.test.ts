@@ -30,6 +30,14 @@ it('matches the SPEC-005 inspector for canonical committed and empty histories',
     }
     expect(report.histories.get(booked.id)!.projections.size).toBe(1);
     expect(report.histories.get(empty.id)!.projections.size).toBe(0);
+    await expect(
+      createReportTransaction(f.db.pool).run('report-limit', new AbortController().signal, (sql) =>
+        loadReportSchedulingFacts(sql, ids, 1),
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      code: 'REPORT_LIMIT_EXCEEDED',
+    });
   } finally {
     await f.dispose();
   }

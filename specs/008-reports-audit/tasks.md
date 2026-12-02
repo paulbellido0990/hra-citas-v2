@@ -155,7 +155,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Implementación · T036
 
-- [ ] T036 [US4] GREEN — Entregar primera consulta real en `apps/api/src/modules/reports/report-transaction.ts`, `apps/api/src/modules/reports/appointment-report.service.ts`, `apps/api/src/modules/reports/reports.routes.ts` y `apps/api/src/app.ts`. Compartir elegibilidad y supresión en `apps/api/src/modules/medical-schedules/availability.service.ts`. Aplicar R1/R2 y [data-model.md](data-model.md) `ReportProjection.family`, `ReportProjection.cut`, `ReportProjection.zone`, `ReportProjection.period.from`, `ReportProjection.period.to`, `ReportProjection.requestedFilters`, `ReportProjection.demo`, `IndicatorGroup.dateBasis`, `IndicatorGroup.effectiveFilters`, `IndicatorGroup.values`, `ReportFilter.specialty`, `ReportFilter.modality`, `ReportFilter.state`, `ReportFilterPage.items`, `ReportFilterPage.nextOffset`, `ReportFilterOption.code`, `ReportFilterOption.label`, `AppointmentIndicators.states`, `AppointmentIndicators.visibleTotal`, `AppointmentIndicators.openImpacted`, `CancellationIndicators.cancelled`, `CancellationIndicators.baseTotal`, `CancellationIndicators.rate`, `CapacityIndicators.eligible`, `CapacityIndicators.occupied`, `CapacityIndicators.free`, `CapacityIndicators.occupiedOutsideEligible`, `CapacityIndicators.rate`, `RescheduleIndicators.events`. El orquestador pg posee el PoolClient, ejecuta R1 y entrega un puerto ligado al lease a autorización, cargadores y auditoría. Compartir reglas/locks en `apps/api/src/modules/access-control/transactional-authz.ts` y escritura con `apps/api/src/modules/audit/audit.repository.ts`. Ejecutar todos esos pasos sobre el mismo backend PID y snapshot. Aplicar descartes y no recurrir al ORM fuera del cliente. Aplicar la tabla de evidencia a reportes y catálogos. Depende de T033, T034, T035.
+- [X] T036 [US4] GREEN — Entregar primera consulta real en `apps/api/src/modules/reports/report-transaction.ts`, `apps/api/src/modules/reports/appointment-report.service.ts`, `apps/api/src/modules/reports/reports.routes.ts` y `apps/api/src/app.ts`. Compartir elegibilidad y supresión en `apps/api/src/modules/medical-schedules/availability.service.ts`. Aplicar R1/R2 y [data-model.md](data-model.md) `ReportProjection.family`, `ReportProjection.cut`, `ReportProjection.zone`, `ReportProjection.period.from`, `ReportProjection.period.to`, `ReportProjection.requestedFilters`, `ReportProjection.demo`, `IndicatorGroup.dateBasis`, `IndicatorGroup.effectiveFilters`, `IndicatorGroup.values`, `ReportFilter.specialty`, `ReportFilter.modality`, `ReportFilter.state`, `ReportFilterPage.items`, `ReportFilterPage.nextOffset`, `ReportFilterOption.code`, `ReportFilterOption.label`, `AppointmentIndicators.states`, `AppointmentIndicators.visibleTotal`, `AppointmentIndicators.openImpacted`, `CancellationIndicators.cancelled`, `CancellationIndicators.baseTotal`, `CancellationIndicators.rate`, `CapacityIndicators.eligible`, `CapacityIndicators.occupied`, `CapacityIndicators.free`, `CapacityIndicators.occupiedOutsideEligible`, `CapacityIndicators.rate`, `RescheduleIndicators.events`. El orquestador pg posee el PoolClient, ejecuta R1 y entrega un puerto ligado al lease a autorización, cargadores y auditoría. Compartir reglas/locks en `apps/api/src/modules/access-control/transactional-authz.ts` y escritura con `apps/api/src/modules/audit/audit.repository.ts`. Ejecutar todos esos pasos sobre el mismo backend PID y snapshot. Aplicar descartes y no recurrir al ORM fuera del cliente. Aplicar la tabla de evidencia a reportes y catálogos. Depende de T033, T034, T035.
 
 ### Pruebas primero · T037
 
@@ -167,7 +167,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Comprobación · T039
 
-- [ ] T039 [US4] CHECK — Verificar la muestra con SQL independiente y ejecutar `apps/api/tests/integration/report-appointments.integration.test.ts`, la prueba de presupuesto y `apps/web/tests/e2e/spec008-appointment-reports.spec.ts`. Revisar EXPLAIN inicial y conservación de SPEC-003/004. Depende de T038.
+- [X] T039 [US4] CHECK — Verificar la muestra con SQL independiente y ejecutar `apps/api/tests/integration/report-appointments.integration.test.ts`, la prueba de presupuesto y `apps/web/tests/e2e/spec008-appointment-reports.spec.ts`. Revisar EXPLAIN inicial y conservación de SPEC-003/004. Depende de T038.
 
 ## Phase 6: User Story 3 - Exportar evidencia agregada de evaluación (Priority: P1)
 
@@ -195,7 +195,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Implementación de descarga
 
-- [ ] T045 [US3] GREEN — Serializar CSV y autorizar descarga por familia en `apps/api/src/modules/reports/report-csv.ts`, `apps/api/src/modules/reports/report-export.routes.ts` y `apps/api/src/app.ts`. Verificar neutralización, salida cerrada, tamaño, evidencia, CORS y [data-model.md](data-model.md) `CsvDownload.contentLength`, `CsvDownload.contentDigest`, `CsvDownload.contentDisposition`. Ejecutar la reautorización y la escritura de evidencia con el dueño del lease de R1 y respetar la tabla de evidencia. No abrir otra transacción para el camino exitoso. Depende de T044.
+- [X] T045 [US3] GREEN — Serializar CSV y autorizar descarga por familia en `apps/api/src/modules/reports/report-csv.ts`, `apps/api/src/modules/reports/report-export.routes.ts` y `apps/api/src/app.ts`. Verificar neutralización, salida cerrada, tamaño, evidencia, CORS y [data-model.md](data-model.md) `CsvDownload.contentLength`, `CsvDownload.contentDigest`, `CsvDownload.contentDisposition`. Ejecutar la reautorización y la escritura de evidencia con el dueño del lease de R1 y respetar la tabla de evidencia. No abrir otra transacción para el camino exitoso. Depende de T044.
 
 ### Pruebas primero · T046
 
@@ -203,7 +203,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Implementación · T047
 
-- [ ] T047 [US3] GREEN — Agregar recepción binaria verificada al cliente en `apps/web/src/shared/api/httpClient.ts` y acción de descarga en `apps/web/src/features/reports/ReportDownload.tsx`. Verificar [data-model.md](data-model.md) `CsvDownload.contentLength`, `CsvDownload.contentDigest`, `CsvDownload.contentDisposition` y limpiar el sello cuando se reemplaza la consulta. Montar ReportDownload en `apps/web/src/features/reports/AppointmentReportsPage.tsx`, compartir el controlador de estado con `apps/web/src/features/reports/report-download-state.ts` y aplicar la secuencia vigente de R3. Depende de T046.
+- [X] T047 [US3] GREEN — Agregar recepción binaria verificada al cliente en `apps/web/src/shared/api/httpClient.ts` y acción de descarga en `apps/web/src/features/reports/ReportDownload.tsx`. Verificar [data-model.md](data-model.md) `CsvDownload.contentLength`, `CsvDownload.contentDigest`, `CsvDownload.contentDisposition` y limpiar el sello cuando se reemplaza la consulta. Montar ReportDownload en `apps/web/src/features/reports/AppointmentReportsPage.tsx`, compartir el controlador de estado con `apps/web/src/features/reports/report-download-state.ts` y aplicar la secuencia vigente de R3. Depende de T046.
 
 ### Comprobación · T048
 
@@ -220,7 +220,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Implementación · T051
 
-- [ ] T051 [US5] GREEN — Extraer evaluador compartido y carga por lotes en `apps/api/src/modules/referrals/referral-scheduling.service.ts`. Exponer agregados por familia en `apps/api/src/modules/reports/referral-report.service.ts` y `apps/api/src/modules/reports/reports.routes.ts`. Aplicar [data-model.md](data-model.md) `ReportFilter.origin`, `ReportProjection.referralNotice`, `ReferralIndicators.total`, `ReferralIndicators.states`, `ReferralIndicators.historicallyScheduledReferrals`, `ReferralIndicators.historicallyCommittedAppointments`, `ReferralIndicators.activeConfirmedReferrals`, `ReferralIndicators.pendingReferrals`, `ReferralIndicators.inconsistentReferrals`, `ReferralIndicators.attempts`. Reutilizar R1 y el camino del sello R3 cuando esté listo. Mantener cargadores y evidencia en el cliente de R1. Usar la tabla de evidencia y registrar la ruta estática. Depende de T049, T050, T045.
+- [X] T051 [US5] GREEN — Extraer evaluador compartido y carga por lotes en `apps/api/src/modules/referrals/referral-scheduling.service.ts`. Exponer agregados por familia en `apps/api/src/modules/reports/referral-report.service.ts` y `apps/api/src/modules/reports/reports.routes.ts`. Aplicar [data-model.md](data-model.md) `ReportFilter.origin`, `ReportProjection.referralNotice`, `ReferralIndicators.total`, `ReferralIndicators.states`, `ReferralIndicators.historicallyScheduledReferrals`, `ReferralIndicators.historicallyCommittedAppointments`, `ReferralIndicators.activeConfirmedReferrals`, `ReferralIndicators.pendingReferrals`, `ReferralIndicators.inconsistentReferrals`, `ReferralIndicators.attempts`. Reutilizar R1 y el camino del sello R3 cuando esté listo. Mantener cargadores y evidencia en el cliente de R1. Usar la tabla de evidencia y registrar la ruta estática. Depende de T049, T050, T045.
 
 ### Pruebas primero · T052
 
@@ -228,11 +228,11 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Implementación · T053
 
-- [ ] T053 [US5] GREEN — Agregar `apps/web/src/features/reports/ReferralReportsPage.tsx` y ruta protegida en `apps/web/src/app/App.tsx`. Reutilizar descarga y presentar `ReportProjection.referralNotice` y `IndicatorGroup.effectiveFilters` de [data-model.md](data-model.md). Montar explícitamente ReportDownload y usar el controlador de estado compartido de R3, sin dejar un sello reutilizable para un filtro editado. Depende de T052.
+- [X] T053 [US5] GREEN — Agregar `apps/web/src/features/reports/ReferralReportsPage.tsx` y ruta protegida en `apps/web/src/app/App.tsx`. Reutilizar descarga y presentar `ReportProjection.referralNotice` y `IndicatorGroup.effectiveFilters` de [data-model.md](data-model.md). Montar explícitamente ReportDownload y usar el controlador de estado compartido de R3, sin dejar un sello reutilizable para un filtro editado. Depende de T052.
 
 ### Comprobación · T054
 
-- [ ] T054 [US5] CHECK — Ejecutar equivalencia, regresiones SPEC-005, pruebas de conteos y navegación de `apps/web/tests/e2e/spec008-referral-reports.spec.ts`, además de contraste CSV/reporte de referencias en `apps/api/tests/integration/report-export.integration.test.ts`. Depende de T053.
+- [X] T054 [US5] CHECK — Ejecutar equivalencia, regresiones SPEC-005, pruebas de conteos y navegación de `apps/web/tests/e2e/spec008-referral-reports.spec.ts`, además de contraste CSV/reporte de referencias en `apps/api/tests/integration/report-export.integration.test.ts`. Depende de T053.
 
 ## Phase 8: User Story 6 - Consultar y exportar con accesibilidad (Priority: P2)
 
@@ -256,7 +256,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Comprobación · T058
 
-- [ ] T058 CHECK — Validar forma y cobertura de las 11 operaciones de `specs/008-reports-audit/contracts/reports-openapi.json` con la especificación oficial y Ajv sobre respuestas reales. Reejecutar contratos previos afectados y comprobar `git diff --check` y trazabilidad desde `specs/008-reports-audit/plan.md`. Trazabilidad: FR-001–018; AC-001–020; SC-001–010; R1–R5. Efectuar cobertura final sobre la instancia ensamblada con las rutas de todas las historias registradas. Contrastar las variantes de evidencia, incluyendo capabilities vacío y replay, con el inventario y sus pruebas reales. Depende de T057.
+- [X] T058 CHECK — Validar forma y cobertura de las 11 operaciones de `specs/008-reports-audit/contracts/reports-openapi.json` con la especificación oficial y Ajv sobre respuestas reales. Reejecutar contratos previos afectados y comprobar `git diff --check` y trazabilidad desde `specs/008-reports-audit/plan.md`. Trazabilidad: FR-001–018; AC-001–020; SC-001–010; R1–R5. Efectuar cobertura final sobre la instancia ensamblada con las rutas de todas las historias registradas. Contrastar las variantes de evidencia, incluyendo capabilities vacío y replay, con el inventario y sus pruebas reales. Depende de T057.
 - [ ] T059 CHECK — Ejecutar controles del `package.json` de raíz y suites afectadas en `apps/api/tests/integration/report-transaction-budget.integration.test.ts` y `apps/web/tests/e2e/spec008-report-accessibility.spec.ts` conforme a `specs/008-reports-audit/quickstart.md`. Verificar que migraciones históricas y riesgos de SPEC-001–007 conservan su alcance. Trazabilidad: FR-001–018; AC-001–020; SC-001–010; R1–R5. Depende de T058.
 
 ### Validación humana
