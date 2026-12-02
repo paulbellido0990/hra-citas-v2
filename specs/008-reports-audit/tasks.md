@@ -215,7 +215,7 @@ description: 'Tareas de implementación y validación TDD para SPEC-008'
 
 ### Pruebas primero · T049
 
-- [ ] T049 [P] [US5] RED — Cubrir `reportReferrals` y catálogo de origen en `apps/api/tests/contract/report-referrals.contract.test.ts`. En `apps/api/tests/integration/report-referrals.integration.test.ts` usar casos canónicos de SPEC-005 y SQL independiente para recepción, origen/especialidad, seis estados, intentos y vínculos, incoherencia, reemplazos, agregados pequeños y límites de volumen. Verificar que no se reconcilia ni se escribe negocio. Comprobar en los caminos de informe y catálogo auditabilidad mínima con correlación y no entrega si se revierte la bitácora. Depende de T036.
+- [X] T049 [P] [US5] RED — Cubrir `reportReferrals` y catálogo de origen en `apps/api/tests/contract/report-referrals.contract.test.ts`. En `apps/api/tests/integration/report-referrals.integration.test.ts` usar casos canónicos de SPEC-005 y SQL independiente para recepción, origen/especialidad, seis estados, intentos y vínculos, incoherencia, reemplazos, agregados pequeños y límites de volumen. Verificar que no se reconcilia ni se escribe negocio. Comprobar en los caminos de informe y catálogo auditabilidad mínima con correlación y no entrega si se revierte la bitácora. Depende de T036.
 - [X] T050 [P] [US5] RED — Agregar en `apps/api/tests/integration/referral-report-evaluator-equivalence.test.ts` pruebas del resultado por lote esperado para las mismas evidencias reales de `apps/api/tests/integration/referrals-scheduling-fixture.ts`. Comparar correspondencia y diferencias de conteo esperadas con el inspector en una sola instantánea. Depende de T036.
 
 ### Implementación · T051
