@@ -168,6 +168,47 @@ it('reconciles the six referral states and rejects a cohort over the row limit',
     await client.query('BEGIN');
     try {
       await client.query(
+        `WITH samples AS (
+          SELECT gen_random_uuid() AS id, gen_random_uuid() AS revision, tag, at
+          FROM (VALUES ('BEFORE', '2026-12-02T04:59:59.999999Z'::timestamptz),
+                       ('AFTER', '2026-12-02T05:00:00.000000Z'::timestamptz)) boundary(tag, at)
+        ), receipts AS (
+          INSERT INTO referrals
+            (id, origin_id, folio, establishment_id, patient_id, origin_label_at_receipt, received_at, current_revision_id)
+          SELECT id, $1, 'SYN-MIDNIGHT-'||tag, $2, $3, $4, at, revision FROM samples
+          RETURNING id, received_at, current_revision_id
+        ), revisions AS (
+          INSERT INTO referral_revisions
+            (id, referral_id, ordinal, recorded_by, recorded_at, issue_date, requested_specialty_id, source_ref, source_received_at)
+          SELECT current_revision_id,id,1,$5,received_at,'2026-12-01',$6,'SYN-SOURCE-001',received_at
+          FROM receipts RETURNING id, referral_id, recorded_at
+        )
+        INSERT INTO referral_events
+          (id,referral_id,sequence,revision_id,actor_account_id,to_state,action,occurred_at,correlation_id)
+        SELECT gen_random_uuid(),referral_id,1,id,$5,'RECEIVED','RECEIVE',recorded_at,gen_random_uuid()
+        FROM revisions`,
+        [
+          origin.id,
+          hra.id,
+          subject.hospitalRecordId,
+          origin.label,
+          f.admission.account.id,
+          specialty.id,
+        ],
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+    const firstDay = await f.admission.get(url).expect(200);
+    expect(firstDay.body.report.referrals.values.total).toBe(7);
+    const secondDay = await f.admission.get(url.replaceAll('2026-12-01', '2026-12-02')).expect(200);
+    expect(secondDay.body.report.referrals.values.total).toBe(1);
+
+    await client.query('BEGIN');
+    try {
+      await client.query(
         `
         WITH source AS MATERIALIZED (SELECT gen_random_uuid() AS id, gen_random_uuid() AS revision, i FROM generate_series(1,10001) i)
         INSERT INTO referrals (id, origin_id, folio, establishment_id, patient_id, origin_label_at_receipt, received_at, current_revision_id)
