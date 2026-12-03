@@ -14,7 +14,12 @@ import { appointmentReport } from './appointment-report.service.js';
 import { referralReport } from './referral-report.service.js';
 import { createReportSeal } from './report-seal.js';
 import { withReportRequest } from './report-request.js';
-import type { createReportTransaction, ReportContext, ReportSql } from './report-transaction.js';
+import {
+  reportUnavailable,
+  type createReportTransaction,
+  type ReportContext,
+  type ReportSql,
+} from './report-transaction.js';
 
 const appointmentFilters = z
   .strictObject({
@@ -38,12 +43,14 @@ const referralFilters = z
   })
   .refine(({ from, to }) => (from === undefined) === (to === undefined));
 
+const maxCatalogOffset = 10_000;
+const catalogPageSize = 50;
 const catalogFilters = z.strictObject({
   offset: z
     .string()
     .regex(/^(0|[1-9]\d{0,4})$/)
     .transform(Number)
-    .refine((offset) => offset <= 10_000)
+    .refine((offset) => offset <= maxCatalogOffset)
     .optional(),
 });
 const familySchema = z.enum(['appointments', 'referrals']);
@@ -128,6 +135,7 @@ export function createReportsRouter(
       sql: ReportContext,
       grant: { establishmentId: string; generation: string },
     ) => Promise<{ data: T; evidence: ReportEvidence }>,
+    admissionError?: () => HttpError,
   ) {
     return transactions.run(
       actor.session.sessionId,
@@ -145,6 +153,7 @@ export function createReportsRouter(
         return data;
       },
       deadline,
+      admissionError,
     );
   }
   router.get(
@@ -166,21 +175,29 @@ export function createReportsRouter(
           const parsed = catalogFilters.safeParse(req.query);
           if (!parsed.success) throw badQuery();
           const offset = parsed.data.offset ?? 0;
+          // Shorten the penultimate page when a 50-row step would skip the last valid offset.
+          const pageSize =
+            offset < maxCatalogOffset
+              ? Math.min(catalogPageSize, maxCatalogOffset - offset)
+              : catalogPageSize;
           const result =
             dimension.data === 'specialty'
               ? await sql.query<{ code: string; label: string }>(
-                  'SELECT code, name AS label FROM specialties WHERE establishment_id=$1 AND is_synthetic ORDER BY code LIMIT 51 OFFSET $2',
-                  [establishmentId, offset],
+                  'SELECT code, name AS label FROM specialties WHERE establishment_id=$1 AND is_synthetic ORDER BY code LIMIT $2 OFFSET $3',
+                  [establishmentId, pageSize + 1, offset],
                 )
               : await sql.query<{ code: string; label: string }>(
-                  'SELECT code,label FROM referral_origins ORDER BY code LIMIT 51 OFFSET $1',
-                  [offset],
+                  'SELECT code,label FROM referral_origins ORDER BY code LIMIT $1 OFFSET $2',
+                  [pageSize + 1, offset],
                 );
-          const items = result.rows.slice(0, 50);
+          const items = result.rows.slice(0, pageSize);
           return {
             data: {
               items,
-              nextOffset: result.rows.length > 50 && offset < 10_000 ? offset + 50 : null,
+              nextOffset:
+                result.rows.length > pageSize && offset < maxCatalogOffset
+                  ? offset + pageSize
+                  : null,
             },
             evidence: {
               reportVariant: 'FILTER_OPTIONS',
@@ -190,6 +207,7 @@ export function createReportsRouter(
             },
           };
         },
+        reportUnavailable,
       );
       if (!context.signal.aborted) res.json(data);
     }),

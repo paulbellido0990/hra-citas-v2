@@ -21,6 +21,8 @@ const retryable = new Set(['40001', '40P01']);
 const sqlTimeout = new Set(['55P03', '57014']);
 export const reportUnavailable = () =>
   new HttpError(503, 'REPORT_UNAVAILABLE', 'No fue posible consultar el reporte.');
+const reportBusy = () =>
+  new HttpError(429, 'REPORT_BUSY', 'Hay demasiadas consultas de reportes en curso.', 1);
 
 type TerminalState =
   | 'admission'
@@ -254,13 +256,10 @@ export function createReportTransaction(pool: Pool) {
       signal: AbortSignal,
       operation: (sql: ReportContext) => Promise<T>,
       deadline = reportDeadline(),
+      admissionError = reportBusy,
     ) {
       if (active.has(sessionId) || active.size >= 4)
-        throw new ReportFailure(
-          new HttpError(429, 'REPORT_BUSY', 'Hay demasiadas consultas de reportes en curso.', 1),
-          'admission',
-          'no_lease',
-        );
+        throw new ReportFailure(admissionError(), 'admission', 'no_lease');
       active.add(sessionId);
       let attempt = runAttempt(pool, signal, deadline, operation);
       try {

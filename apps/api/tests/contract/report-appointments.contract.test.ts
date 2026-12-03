@@ -202,3 +202,52 @@ it('enforces report scope, accepted inputs, closed projections and evidence befo
     await f.dispose();
   }
 }, 60_000);
+
+it('pages from arbitrary offsets to the last usable catalog offset without losing rows', async () => {
+  const f = await createReportHttpFixture();
+  try {
+    const actor = await f.createActor('ADMISION_HRA');
+    const hra = await f.db.prisma.hraEstablishment.findFirstOrThrow();
+    await f.db.prisma.reportScope.create({
+      data: {
+        accountId: actor.id,
+        establishmentId: hra.id,
+        action: 'referrals_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
+    await f.db.pool.query(
+      `INSERT INTO referral_origins(id, code, label)
+       SELECT gen_random_uuid(), 'ZZ-TEST-' || lpad(i::text, 5, '0'), 'Origen TEST'
+       FROM generate_series(1, 10051) AS i`,
+    );
+    const options = '/api/v1/admin/reports/referrals/filters/origin';
+    const page = async (offset: number) =>
+      (
+        await request(f.app.app)
+          .get(options)
+          .set('Cookie', 'hra_sid=' + actor.session)
+          .query({ offset })
+          .expect(200)
+          .expect('Cache-Control', 'no-store')
+      ).body;
+    const before = await page(9_939);
+    const boundary = await page(9_989);
+    const terminal = await page(10_000);
+    for (const result of [before, boundary, terminal])
+      checkSuccess('/api/v1/admin/reports/{family}/filters/{dimension}', result);
+    expect(before.nextOffset).toBe(9_989);
+    expect(boundary.nextOffset).toBe(10_000);
+    expect(terminal.nextOffset).toBeNull();
+    expect([before.items.length, boundary.items.length, terminal.items.length]).toEqual([
+      50, 11, 50,
+    ]);
+    const oracle = await f.db.pool.query(
+      'SELECT code,label FROM referral_origins ORDER BY code OFFSET 9939 LIMIT 111',
+    );
+    expect([...before.items, ...boundary.items, ...terminal.items]).toEqual(oracle.rows);
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);

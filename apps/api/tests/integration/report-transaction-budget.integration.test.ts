@@ -372,6 +372,7 @@ it('records one correlated event for a blocked admission and a confirmed SQL tim
         .get('/api/v1/admin/reports/appointments')
         .set('Cookie', 'hra_sid=' + actor.session)
         .set('X-Correlation-Id', id);
+    const catalogId = randomUUID();
     const blockedId = randomUUID();
     const timeoutId = randomUUID();
     const started = performance.now();
@@ -387,7 +388,18 @@ it('records one correlated event for a blocked admission and a confirmed SQL tim
       },
       { interval: 10, timeout: 1_000 },
     );
-    const blocked = await query(blockedId).expect(429);
+    const catalog = await web
+      .get('/api/v1/admin/reports/appointments/filters/specialty')
+      .set('Cookie', 'hra_sid=' + actor.session)
+      .set('X-Correlation-Id', catalogId)
+      .expect('Cache-Control', 'no-store')
+      .expect(503);
+    expect(catalog.body).toEqual({
+      code: 'REPORT_UNAVAILABLE',
+      message: expect.any(String),
+      correlationId: catalogId,
+    });
+    const blocked = await query(blockedId).expect(429).expect('Retry-After', '1');
     expect(blocked.body.correlationId).toBe(blockedId);
     const timeout = await first;
     expect(timeout.status).toBe(503);
@@ -396,17 +408,18 @@ it('records one correlated event for a blocked admission and a confirmed SQL tim
     const responseMs = Math.round(performance.now() - started);
     expect(responseMs).toBeLessThan(8_000);
     console.info('Correlated admission and timeout responses (ms)', responseMs);
-    for (const [correlationId, outcome] of [
-      [blockedId, 'BLOCKED'],
-      [timeoutId, 'FAILED'],
+    for (const [correlationId, outcome, reasonCode] of [
+      [catalogId, 'BLOCKED', 'REPORT_UNAVAILABLE'],
+      [blockedId, 'BLOCKED', 'REPORT_BUSY'],
+      [timeoutId, 'FAILED', 'REPORT_UNAVAILABLE'],
     ]) {
       const events = await f.db.prisma.securityAuditLog.findMany({
         where: { correlationId },
-        select: { actorAccountId: true, action: true, outcome: true },
+        select: { actorAccountId: true, action: true, outcome: true, reasonCode: true },
       });
       expect
         .soft(events)
-        .toEqual([{ actorAccountId: actor.id, action: 'REPORT_QUERIED', outcome }]);
+        .toEqual([{ actorAccountId: actor.id, action: 'REPORT_QUERIED', outcome, reasonCode }]);
     }
   } finally {
     await blocker.query('ROLLBACK');
