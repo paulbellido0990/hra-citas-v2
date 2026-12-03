@@ -478,7 +478,19 @@ export async function withSpec009GenerationDatabase<T>(
     const deadline = performance.now() + 15_000;
     for (;;) {
       try {
-        await docker(['exec', containerId, 'pg_isready', '-U', 'spec009_migrator', '-d', database]);
+        // initdb's temporary server accepts Unix sockets but disables TCP.
+        // Only the final listener is a valid readiness barrier for this fixture.
+        await docker([
+          'exec',
+          containerId,
+          'pg_isready',
+          '-h',
+          '127.0.0.1',
+          '-U',
+          'spec009_migrator',
+          '-d',
+          database,
+        ]);
         break;
       } catch {
         if (performance.now() >= deadline) throw new Error('Exclusive PostgreSQL readiness failed');
