@@ -27,7 +27,10 @@ describe('SPEC-009 reproducible configuration and budgets (T005/T006)', () => {
   it('keeps the exact ratified dependency and independently pinned Compose images', () => {
     const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     expect(pkg.dependencies['@redis/client']).toBe('6.4.0');
-    const compose = readFileSync(new URL('../../../../docker/docker-compose.spec009-test.yml', import.meta.url), 'utf8');
+    const compose = readFileSync(
+      new URL('../../../../docker/docker-compose.spec009-test.yml', import.meta.url),
+      'utf8',
+    );
     for (const image of ['redis:8.12.0', 'grafana/k6:2.4.0', 'postgres:16-alpine']) {
       expect(compose).toMatch(new RegExp(`${image}@sha256:[a-f0-9]{64}`));
     }
