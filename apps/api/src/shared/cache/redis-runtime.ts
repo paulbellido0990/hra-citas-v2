@@ -1,7 +1,12 @@
-import { createClient } from '@redis/client';
+import { RedisClient } from '@redis/client';
+
+// Compile the official command surface once. createClient(options) keys its
+// factory cache by every option, so distinct slot names would rebuild it while
+// earlier slots already have their 250ms connection deadline running.
+const configuredClient = RedisClient.factory({ RESP: 3 });
 
 function createRuntimeClient(url: string, name: string) {
-  return createClient({
+  return configuredClient({
     url,
     name,
     socket: { connectTimeout: 250, reconnectStrategy: false },
