@@ -1,6 +1,58 @@
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'spec009-manifest.ps1')
 
+function Get-Spec009ProcessStamp {
+    param([Diagnostics.Process]$Process)
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        return $Process.StartTime.ToUniversalTime().Ticks.ToString()
+    }
+    # /proc field 22 is the stable boot-relative start tick. Deriving wall-clock
+    # StartTime in different .NET supervisors can introduce rounding drift.
+    $stat = [IO.File]::ReadAllText('/proc/' + $Process.Id + '/stat')
+    $fields = $stat.Substring($stat.LastIndexOf(') ') + 2) -split ' '
+    return 'linux:' + $fields[19]
+}
+
+function Invoke-Spec009Docker {
+    param([string[]]$DockerArguments)
+    # Used only with exact registered identities. Never print inspect output,
+    # which can contain container environment, or pass credentials on the CLI.
+    Assert-Spec009Arguments -ChildArguments $DockerArguments
+    Assert-Spec009Condition (@($DockerArguments | Where-Object { $_ -match '["\r\n]' }).Count -eq 0) 'SAFE_DOCKER_ARGUMENTS'
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $dockerCommandName = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'docker.exe' } else { 'docker' }
+    $info.FileName = (Get-Command $dockerCommandName -ErrorAction Stop).Source
+    $info.Arguments = ($DockerArguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.RedirectStandardInput = $true
+    $child = [Diagnostics.Process]::Start($info)
+    $child.StandardInput.Close()
+    $output = $child.StandardOutput.ReadToEndAsync()
+    $errors = $child.StandardError.ReadToEndAsync()
+    if (-not $child.WaitForExit(10000)) { $child.Kill(); throw 'SPEC009_DOCKER_TIMEOUT' }
+    if ($child.ExitCode -ne 0) { throw 'SPEC009_DOCKER_OPERATION_FAILED' }
+    $null = $errors.Result
+    return $output.Result.Trim()
+}
+
+function Get-Spec009Container {
+    param($Manifest, $Context, $Identity)
+    Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
+    Assert-Spec009Condition ($Identity.id -cmatch '^[a-f0-9]{64}$' -and $Identity.kind -in @('postgres', 'redis')) 'EXACT_CONTAINER_RECEIPT'
+    $expected = $Manifest.resources.($Identity.kind)
+    Assert-Spec009Condition ($Identity.incarnation -ceq $expected.incarnation) 'CONTAINER_INCARNATION'
+    $found = Invoke-Spec009Docker -DockerArguments @('ps', '-a', '--no-trunc', '--format', '{{.ID}}', '--filter', ('id=' + $Identity.id))
+    if (-not $found) { return $null }
+    Assert-Spec009Condition ($found -ceq $Identity.id) 'EXACT_CONTAINER_ID'
+    $info = @( (Invoke-Spec009Docker -DockerArguments @('inspect', $Identity.id)) | ConvertFrom-Json )[0]
+    Assert-Spec009Condition ($info.Id -ceq $Identity.id -and $info.Name -ceq ('/' + $expected.container) -and $info.Config.Labels.'hra.spec009.run' -ceq $Context.runId -and $info.Config.Labels.'hra.spec009.owner' -ceq $Context.owner -and $info.Config.Labels.'hra.spec009.incarnation' -ceq $Identity.incarnation) 'CONTAINER_OWNERSHIP'
+    return $info
+}
+
 function Start-Spec009BaseProcess {
     param($Manifest, $Context, [string]$Node, [string]$EntryFile)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
@@ -52,7 +104,7 @@ function Start-Spec009BaseProcess {
     try {
         $child = [Diagnostics.Process]::Start($info)
         $child.StandardInput.Close()
-        $started = $child.StartTime.ToUniversalTime().Ticks.ToString()
+        $started = Get-Spec009ProcessStamp $child
         Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_CREATED' -Data @{ incarnation=$incarnation; pid=$child.Id; started=$started; executable=[IO.Path]::GetFullPath($Node); executableDigest=(Get-FileHash -LiteralPath $Node -Algorithm SHA256).Hash.ToLowerInvariant() }
         return $child
     } catch {
@@ -72,14 +124,24 @@ function Stop-Spec009Run {
         if (-not $child) { continue }
         try {
             # PID alone is insufficient; a recycled PID is never signalled.
-            Assert-Spec009Condition ($child.StartTime.ToUniversalTime().Ticks.ToString() -ceq $identity.started -and [IO.Path]::GetFullPath($child.Path) -ieq $identity.executable -and (Get-FileHash -LiteralPath $child.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $identity.executableDigest) 'PROCESS_IDENTITY'
+            Assert-Spec009Condition ((Get-Spec009ProcessStamp $child) -ceq $identity.started -and [IO.Path]::GetFullPath($child.Path) -ieq $identity.executable -and (Get-FileHash -LiteralPath $child.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $identity.executableDigest) 'PROCESS_IDENTITY'
             $child.Kill()
             Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
         } catch { $problems += 'PROCESS_CLOSE_UNPROVEN' }
+    }
+    foreach ($event in @($events | Where-Object { $_.type -eq 'CONTAINER_CREATED' })) {
+        try {
+            $container = Get-Spec009Container -Manifest $Manifest -Context $Context -Identity $event.data
+            if ($container -and $container.State.Running) {
+                $null = Invoke-Spec009Docker -DockerArguments @('stop', '--time', '3', $event.data.id)
+                $container = Get-Spec009Container -Manifest $Manifest -Context $Context -Identity $event.data
+                Assert-Spec009Condition (-not $container.State.Running) 'CONTAINER_CLOSE_UNPROVEN'
+            }
+        } catch { $problems += 'CONTAINER_CLOSE_UNPROVEN' }
     }
     if ($problems.Count) {
         Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOP_UNPROVEN' -Data @{ reason='process identity or closure unproved' }
         throw 'SPEC009_STOP_UNPROVEN'
     }
-    Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOPPED' -Data @{ scope='Setup base processes'; sqlGuard='not applicable before Foundational' }
+    Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOPPED' -Data @{ scope='Registered base processes and exclusive containers'; sqlGuard='not applicable before guard implementation' }
 }

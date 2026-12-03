@@ -214,7 +214,7 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     const result = check();
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('BASIC_OFFLINE_PASS');
-  });
+  }, 16_000); // Includes the existing 15 s cold PowerShell process deadline, no API SLO.
 
   it.each(['hra_citas_v2', 'hra_citas_v2_ci', 'hra_test_residual_0123456789abcdef'])(
     'rejects unowned database %s',

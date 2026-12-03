@@ -143,6 +143,8 @@ async function scenario(mode: string) {
         $first = Clear-Spec009Run -Manifest $m -Context $c
         $second = Clear-Spec009Run -Manifest $m -Context $c
         if ($first.status -ne 'CUSTODY' -or $first.expiresAt -ne $second.expiresAt -or -not (Test-Path -LiteralPath $m.secretFile)) { throw 'Custody was destructive or renewed' }
+        $instant = Get-Spec009Instant $first.expiresAt
+        if ((Get-Spec009Instant $instant.UtcDateTime).UtcTicks -ne $instant.UtcTicks) { throw 'JSON DateTime conversion changed the custody instant' }
         # The base fixture has no SQL work. Its independent PID oracle proves
         # closure, resolving the artificial pending attempt before test cleanup.
         Write-Spec009Event -Manifest $m -Context $c -Type 'EVIDENCE_RECONCILED' -Data @{ attempts=@('opaque:1'); oracle='base process closure; no SQL/Redis ever provisioned' }

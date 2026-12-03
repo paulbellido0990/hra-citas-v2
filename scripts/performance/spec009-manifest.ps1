@@ -1,6 +1,15 @@
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'spec009-guards.ps1')
 
+function Get-Spec009Instant {
+    param($Value)
+    # PowerShell 7 parses JSON ISO timestamps as DateTime; Windows PowerShell
+    # preserves strings. Normalize the instant without a locale round trip.
+    if ($Value -is [DateTimeOffset]) { return $Value }
+    if ($Value -is [DateTime]) { return [DateTimeOffset]$Value.ToUniversalTime() }
+    return [DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture)
+}
+
 function Get-Spec009Digest {
     param([string]$Text)
     $sha = [Security.Cryptography.SHA256]::Create()
