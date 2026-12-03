@@ -84,7 +84,11 @@ import { createOperationRegistry } from './shared/observability/operation-regist
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
 import { createReportsRouter, reportPersistenceErrors } from './modules/reports/reports.routes.js';
 import { createReportTransaction } from './modules/reports/report-transaction.js';
-import { withReportSessionPrefilter } from './modules/reports/report-request.js';
+import {
+  auditEarlyReportExportFailure,
+  startReportRequest,
+  withReportSessionPrefilter,
+} from './modules/reports/report-request.js';
 import {
   createReportExportRouter,
   installReportExportBodyParser,
@@ -196,10 +200,13 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   const allowedOrigin = normalizeOrigin(env.WEB_BASE_URL);
 
+  const reportTransactions = createReportTransaction(db.pool);
+  const auditExportRejection = auditEarlyReportExportFailure(auditRepository, reportTransactions);
   const csrf = createCsrfProtection({
     csrfSecret: env.CSRF_SECRET,
     cookieSecure: env.COOKIE_SECURE,
     allowedOrigins: [allowedOrigin],
+    auditRejection: auditExportRejection,
     // Vincula CSRF exclusivamente a la sesión validada en PostgreSQL (nunca a cookies revocadas/forjadas).
     resolveSessionCookie: (req) => (req as AuthenticatedRequest).activeCsrfSessionId,
   });
@@ -304,7 +311,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     contactWork,
   );
   const login = new LoginService(db.prisma, sessionService, auditRepository, abuseProtection);
-  installReportExportBodyParser(app);
+  app.use('/api/v1', startReportRequest);
+  installReportExportBodyParser(app, auditExportRejection);
   app.use(express.json({ limit: '64kb' }));
   app.use(auditMalformedRegistrationJson(registration));
   app.use(auditMalformedLoginJson(login));
@@ -334,7 +342,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     }
   });
 
-  const reportTransactions = createReportTransaction(db.pool);
   // Resuelve contexto de sesión vigente en PostgreSQL antes de emitir/validar CSRF en /api/v1.
   app.use(
     '/api/v1',

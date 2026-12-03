@@ -1,6 +1,11 @@
-import express, { Router, type ErrorRequestHandler, type RequestHandler } from 'express';
+import express, {
+  Router,
+  type ErrorRequestHandler,
+  type RequestHandler,
+  type Response,
+} from 'express';
 import { z } from 'zod';
-import { HttpError, sendApiError } from '../../shared/http/errors.js';
+import { HttpError, isMalformedJsonError } from '../../shared/http/errors.js';
 import type { AuthzMiddlewareDependencies } from '../access-control/authz.middleware.js';
 import { forbiddenAccess } from '../access-control/rbac-policy.js';
 import { revalidateReportSession } from '../access-control/transactional-authz.js';
@@ -20,15 +25,29 @@ const payload = z.strictObject({
 const familyCode = z.enum(['appointments', 'referrals']);
 const invalidSeal = () =>
   new HttpError(409, 'REPORT_REVIEW_REQUIRED', 'Actualiza el reporte antes de descargar.');
-const bodyLimit: ErrorRequestHandler = (error: unknown, _req, res, next) => {
-  if (error && typeof error === 'object' && 'type' in error && error.type === 'entity.too.large') {
-    sendApiError(res, 413, 'PAYLOAD_TOO_LARGE', 'La solicitud de descarga excede el limite.');
-  } else {
-    next(error);
-  }
-};
-
-export function installReportExportBodyParser(app: express.Express) {
+export function installReportExportBodyParser(
+  app: express.Express,
+  auditRejection: (res: Response, error: HttpError) => Promise<void>,
+) {
+  const rejectedBody: ErrorRequestHandler = async (error: unknown, _req, res, next) => {
+    let rejection: HttpError | undefined;
+    if (
+      error &&
+      typeof error === 'object' &&
+      'type' in error &&
+      error.type === 'entity.too.large'
+    ) {
+      rejection = new HttpError(
+        413,
+        'PAYLOAD_TOO_LARGE',
+        'La solicitud de descarga excede el limite.',
+      );
+    } else if (isMalformedJsonError(error)) {
+      rejection = new HttpError(400, 'INVALID_JSON', 'El cuerpo JSON de la solicitud es inválido.');
+    }
+    if (rejection) await auditRejection(res, rejection);
+    next(rejection ?? error);
+  };
   const noStore: RequestHandler = (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -37,7 +56,7 @@ export function installReportExportBodyParser(app: express.Express) {
     '/api/v1/admin/reports/:family/export',
     noStore,
     express.json({ limit: '40kb' }),
-    bodyLimit,
+    rejectedBody,
   );
 }
 

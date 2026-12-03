@@ -24,18 +24,19 @@ interface ReportRequest {
 const requests = new WeakMap<Response, ReportRequest>();
 
 async function recordFailure(
-  deps: AuthzMiddlewareDependencies,
+  auditRepository: AuthzMiddlewareDependencies['auditRepository'],
   transactions: Transactions,
   context: ReportRequest,
   error: unknown,
+  actorAccountId: string | null | undefined = context.session?.accountId,
 ) {
   await transactions.recordFailure(error, context.deadline, (sql, outcome, reasonCode) =>
-    deps.auditRepository.recordPgNonSuccessInTransaction(sql, {
+    auditRepository.recordPgNonSuccessInTransaction(sql, {
       action:
         error instanceof HttpError && (error.statusCode === 401 || error.statusCode === 403)
           ? 'AUTHORIZATION_DENIED'
           : context.action,
-      actorAccountId: context.session?.accountId,
+      actorAccountId,
       targetResource: 'reports',
       correlationId: context.correlationId,
       outcome,
@@ -55,14 +56,9 @@ function reportAction(req: Request): Action | undefined {
     return 'REPORT_QUERIED';
 }
 
-export function withReportSessionPrefilter(
-  deps: AuthzMiddlewareDependencies,
-  transactions: Transactions,
-  otherwise: RequestHandler,
-): RequestHandler {
-  return async (req, res, next) => {
-    const action = reportAction(req);
-    if (!action) return otherwise(req, res, next);
+export const startReportRequest: RequestHandler = (req, res, next) => {
+  const action = reportAction(req);
+  if (action) {
     const controller = new AbortController();
     const context: ReportRequest = {
       action,
@@ -74,6 +70,31 @@ export function withReportSessionPrefilter(
     const abort = () => controller.abort();
     res.once('close', abort);
     res.once('finish', () => res.removeListener('close', abort));
+  }
+  next();
+};
+
+export function auditEarlyReportExportFailure(
+  auditRepository: AuthzMiddlewareDependencies['auditRepository'],
+  transactions: Transactions,
+) {
+  return async (res: Response, error: HttpError) => {
+    const context = requests.get(res);
+    if (context?.action === 'REPORT_EXPORTED') {
+      const actorAccountId = context.session?.live ? context.session.accountId : null;
+      await recordFailure(auditRepository, transactions, context, error, actorAccountId);
+    }
+  };
+}
+
+export function withReportSessionPrefilter(
+  deps: AuthzMiddlewareDependencies,
+  transactions: Transactions,
+  otherwise: RequestHandler,
+): RequestHandler {
+  return async (req, res, next) => {
+    const context = requests.get(res);
+    if (!context) return otherwise(req, res, next);
     try {
       const token = readCookieValue(req, deps.sessionCookieName)?.trim();
       if (token) {
@@ -84,7 +105,7 @@ export function withReportSessionPrefilter(
           (req as AuthenticatedRequest).activeCsrfSessionId = context.session.sessionId;
       }
     } catch (error) {
-      await recordFailure(deps, transactions, context, error);
+      await recordFailure(deps.auditRepository, transactions, context, error);
       if (!context.signal.aborted) throw error;
       return;
     }
@@ -112,7 +133,7 @@ export function withReportRequest(
         throw new HttpError(401, 'MFA_REQUIRED', 'Se requiere una sesión con MFA vigente.');
       await operation(req, res, { session: context.session }, context);
     } catch (error) {
-      await recordFailure(deps, transactions, context, error);
+      await recordFailure(deps.auditRepository, transactions, context, error);
       if (!context.signal.aborted) throw error;
     }
   };

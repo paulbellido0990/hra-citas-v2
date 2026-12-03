@@ -11,6 +11,90 @@ import {
 import { createReportHttpFixture } from './report-http-fixture.js';
 import { schedulingOrigin } from './scheduling-http-fixture.js';
 
+it.each(['appointments', 'referrals'])(
+  'audits early %s export rejections once',
+  async (family) => {
+    const fixture = await createReportHttpFixture();
+    try {
+      const actor = await fixture.createActor('ADMISION_HRA');
+      const endpoint = '/api/v1/admin/reports/' + family + '/export';
+      const cases = [
+        { body: '{', status: 400, code: 'INVALID_JSON', action: 'REPORT_EXPORTED', actor: null },
+        {
+          body: JSON.stringify({ seal: 'a'.repeat(42_000) }),
+          status: 413,
+          code: 'PAYLOAD_TOO_LARGE',
+          action: 'REPORT_EXPORTED',
+          actor: null,
+        },
+        {
+          body: '{}',
+          status: 403,
+          code: 'CSRF_FORBIDDEN',
+          action: 'AUTHORIZATION_DENIED',
+          actor: actor.id,
+        },
+        {
+          body: '{}',
+          status: 403,
+          code: 'CSRF_FORBIDDEN',
+          action: 'AUTHORIZATION_DENIED',
+          actor: null,
+          expireSession: true,
+        },
+      ];
+      for (const rejected of cases) {
+        if (rejected.expireSession)
+          await fixture.db.prisma.session.updateMany({
+            where: { accountId: actor.id, status: 'ACTIVE' },
+            data: { idleExpiresAt: new Date() },
+          });
+        const correlationId = randomUUID();
+        const response = await request(fixture.app.app)
+          .post(endpoint)
+          .set('Cookie', 'hra_sid=' + actor.session)
+          .set('Origin', schedulingOrigin)
+          .set('X-Correlation-Id', correlationId)
+          .type('json')
+          .send(rejected.body)
+          .expect(rejected.status);
+        expect(response.body).toEqual({
+          code: rejected.code,
+          message: expect.any(String),
+          correlationId,
+        });
+        expect(response.headers['cache-control']).toBe('no-store');
+        expect(response.headers['content-type']).toMatch(/^application\/json/);
+        expect(response.headers['content-digest']).toBeUndefined();
+        expect(response.headers['content-disposition']).toBeUndefined();
+        expect(
+          await fixture.db.prisma.securityAuditLog.findMany({
+            where: { correlationId },
+            select: {
+              action: true,
+              outcome: true,
+              reasonCode: true,
+              actorAccountId: true,
+              metadata: true,
+            },
+          }),
+        ).toEqual([
+          {
+            action: rejected.action,
+            outcome: 'DENIED',
+            reasonCode: rejected.code,
+            actorAccountId: rejected.actor,
+            metadata: { scope: 'reports' },
+          },
+        ]);
+      }
+    } finally {
+      await fixture.dispose();
+    }
+  },
+  30_000,
+);
+
 it('downloads the reviewed occupied visit after the underlying booking has been cancelled', async () => {
   const f = await createAppointmentsTestDatabase();
   try {

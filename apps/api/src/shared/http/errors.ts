@@ -49,7 +49,7 @@ export function createNotFoundHandler() {
   };
 }
 
-function isMalformedJsonError(err: unknown): boolean {
+export function isMalformedJsonError(err: unknown): boolean {
   if (!(err instanceof SyntaxError)) {
     return false;
   }
