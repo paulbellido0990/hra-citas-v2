@@ -5,7 +5,7 @@ import express, {
   type Response,
 } from 'express';
 import { z } from 'zod';
-import { HttpError, isMalformedJsonError } from '../../shared/http/errors.js';
+import { HttpError, isMalformedJsonError, jsonBodyTooLarge } from '../../shared/http/errors.js';
 import type { AuthzMiddlewareDependencies } from '../access-control/authz.middleware.js';
 import { forbiddenAccess } from '../access-control/rbac-policy.js';
 import { revalidateReportSession } from '../access-control/transactional-authz.js';
@@ -30,21 +30,9 @@ export function installReportExportBodyParser(
   auditRejection: (res: Response, error: HttpError) => Promise<void>,
 ) {
   const rejectedBody: ErrorRequestHandler = async (error: unknown, _req, res, next) => {
-    let rejection: HttpError | undefined;
-    if (
-      error &&
-      typeof error === 'object' &&
-      'type' in error &&
-      error.type === 'entity.too.large'
-    ) {
-      rejection = new HttpError(
-        413,
-        'PAYLOAD_TOO_LARGE',
-        'La solicitud de descarga excede el limite.',
-      );
-    } else if (isMalformedJsonError(error)) {
-      rejection = new HttpError(400, 'INVALID_JSON', 'El cuerpo JSON de la solicitud es inválido.');
-    }
+    const rejection = isMalformedJsonError(error)
+      ? new HttpError(400, 'INVALID_JSON', 'El cuerpo JSON de la solicitud es inválido.')
+      : jsonBodyTooLarge(error, 'La solicitud de descarga excede el limite.');
     if (rejection) await auditRejection(res, rejection);
     next(rejection ?? error);
   };

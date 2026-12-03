@@ -85,3 +85,55 @@ it('honors the report scope HTTP contract, including privacy and idempotent conf
     await f.dispose();
   }
 }, 60_000);
+
+it('returns the closed 413 response without changing scopes, revisions or idempotency', async () => {
+  const f = await createAppointmentsTestDatabase();
+  try {
+    const { app, admission } = await publishedAppointmentFixture(f);
+    const admin = await schedulingActor(app, 'ADMIN_SEGURIDAD');
+    const path = '/admin/accounts/' + admission.account.id + '/report-scopes';
+    const web = request(app.app);
+    const { cookies, csrf } = admin.syntheticHttpCredentials();
+    const before = (await admin.get(path).expect(200)).body;
+    const scope = before.actions.find(
+      (row: { action: string }) => row.action === 'appointments_read',
+    );
+    const scopes = () =>
+      f.db.prisma.reportScope.findMany({
+        where: { accountId: admission.account.id },
+        orderBy: { action: 'asc' },
+      });
+    const receipts = () =>
+      f.db.prisma.idempotencyRecord.findMany({
+        where: { actorAccountId: admin.account.id },
+        orderBy: [{ operation: 'asc' }, { idempotencyKey: 'asc' }],
+      });
+    const beforeScopes = await scopes();
+    const beforeReceipts = await receipts();
+    const correlationId = randomUUID();
+    const rejected = await web
+      .put('/api/v1' + path + '/appointments_read')
+      .set('Cookie', cookies)
+      .set('Origin', schedulingOrigin)
+      .set('X-CSRF-Token', csrf)
+      .set('X-Correlation-Id', correlationId)
+      .set('Idempotency-Key', randomUUID())
+      .type('json')
+      .send(JSON.stringify({ enabled: true, revision: scope.revision }) + ' '.repeat(66_000))
+      .expect(413)
+      .expect('Cache-Control', 'no-store')
+      .expect('X-Correlation-Id', correlationId);
+    expect(ajv.validate(contract.components.schemas.Error, rejected.body)).toBe(true);
+    expect(rejected.body).toEqual({
+      code: 'PAYLOAD_TOO_LARGE',
+      message: expect.any(String),
+      correlationId,
+    });
+    expect(rejected.headers['idempotency-replayed']).toBeUndefined();
+    expect((await admin.get(path).expect(200)).body).toEqual(before);
+    expect(await scopes()).toEqual(beforeScopes);
+    expect(await receipts()).toEqual(beforeReceipts);
+  } finally {
+    await f.dispose();
+  }
+}, 60_000);

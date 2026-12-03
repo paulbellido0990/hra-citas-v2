@@ -57,6 +57,12 @@ export function isMalformedJsonError(err: unknown): boolean {
   return candidate.status === 400 || candidate.type === 'entity.parse.failed';
 }
 
+export function jsonBodyTooLarge(error: unknown, message: string): HttpError | undefined {
+  if (error && typeof error === 'object' && 'type' in error && error.type === 'entity.too.large') {
+    return new HttpError(413, 'PAYLOAD_TOO_LARGE', message);
+  }
+}
+
 export function createErrorHandler() {
   return (err: unknown, _req: Request, res: Response, _next: NextFunction): void => {
     // Express identifies error middleware by its four parameters.

@@ -1,6 +1,6 @@
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import express, { Router, type Express } from 'express';
+import express, { Router, type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
 import { NotificationSourceRepository } from './modules/notifications/notification-source.repository.js';
@@ -73,7 +73,11 @@ import {
   createContactDeliveryPort,
   type ContactDeliveryPort,
 } from './shared/delivery/contact-delivery.js';
-import { createErrorHandler, createNotFoundHandler } from './shared/http/errors.js';
+import {
+  createErrorHandler,
+  createNotFoundHandler,
+  jsonBodyTooLarge,
+} from './shared/http/errors.js';
 import {
   CORRELATION_ID_HEADER,
   correlationMiddleware,
@@ -314,6 +318,16 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use('/api/v1', startReportRequest);
   installReportExportBodyParser(app, auditExportRejection);
   app.use(express.json({ limit: '64kb' }));
+  const reportScopeBodyErrors: ErrorRequestHandler = (error: unknown, req, res, next) => {
+    const rejection = jsonBodyTooLarge(error, 'La solicitud de concesión excede el límite.');
+    if (rejection && req.method === 'PUT' && req.path === '/') {
+      res.set('Cache-Control', 'no-store');
+      next(rejection);
+      return;
+    }
+    next(error);
+  };
+  app.use('/api/v1/admin/accounts/:accountId/report-scopes/:action', reportScopeBodyErrors);
   app.use(auditMalformedRegistrationJson(registration));
   app.use(auditMalformedLoginJson(login));
   app.use(auditMalformedRecoveryJson(recovery));
