@@ -81,7 +81,18 @@ it('T035 preserves exact SQL/off, cold and hot catalog DTOs, pagination, filters
           };
           for (const family of ['specialties', 'consultation-rooms'] as const) {
             const sql = await services[family].listActive(actor, { limit: 1 });
-            const cold = await read(0, `/catalogs/${family}?limit=1`);
+            const sourceBarrier = apis.arm('page', 0);
+            const loading = read(0, `/catalogs/${family}?limit=1`);
+            let cold: Page;
+            try {
+              await sourceBarrier.wait();
+              sourceBarrier.release();
+              cold = await loading;
+            } finally {
+              sourceBarrier.release();
+              await loading.catch(() => {});
+            }
+
             expect(cold).toEqual(sql);
             const end = performance.now() + 1600;
             let keys: string[] = [];
