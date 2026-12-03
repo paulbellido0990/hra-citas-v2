@@ -91,6 +91,24 @@ function Repair-Spec009RunGuards {
     $oid=[long]$databases[0].data.databaseOid
     $name=$Manifest.resources.postgres.database
     Assert-Spec009Condition ($name -cmatch '^hra_test_spec009_[0-9a-f]{32}$') 'EXACT_DATABASE_REQUIRED'
+    # A negative isolation test may recreate its OWN empty database, but the
+    # old application receipt must continue rejecting reuse. Teardown attests
+    # the new exact OID/catalog only; it never grants application admission.
+    $negative=@($events | Where-Object { $_.type -eq 'DATABASE_RECREATED_FOR_ISOLATION_NEGATIVE' })
+    if ($negative.Count) {
+        $rejected=@($events | Where-Object { $_.type -eq 'DATABASE_REUSE_REJECTED' })
+        $processes=@($events | Where-Object { $_.type -in @('PROCESS_INTENT','PROCESS_CREATED') })
+        Assert-Spec009Condition ($negative.Count -eq 1 -and $rejected.Count -eq 1 -and -not $processes.Count) 'NEGATIVE_TEARDOWN_SCOPE_REQUIRED'
+        $receipt=$negative[0].data
+        Assert-Spec009Condition ($receipt.database -ceq $name -and $receipt.incarnation -ceq $Manifest.resources.postgres.incarnation -and $receipt.oldDatabaseOid -ceq $databases[0].data.databaseOid -and $receipt.newDatabaseOid -cmatch '^\d+$' -and $receipt.newDatabaseOid -ne $receipt.oldDatabaseOid -and $receipt.emptyTemplate -ceq 'template0' -and $rejected[0].data.newDatabaseOid -ceq $receipt.newDatabaseOid) 'NEGATIVE_DATABASE_INCARNATION'
+        $newOid=[long]$receipt.newDatabaseOid
+        $catalog=Invoke-Spec009Docker -DockerArguments @('exec','-i',$containers[0].data.id,'psql','-X','-v','ON_ERROR_STOP=1','-U','spec009_migrator','-d','postgres','-qAt','-f','-') -InputText "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname='$name' AND oid=$newOid AND pg_get_userbyid(datdba)='spec009_migrator');"
+        Assert-Spec009Condition ($catalog -ceq 't') 'NEGATIVE_DATABASE_CATALOG_PROOF'
+        $empty=Invoke-Spec009Docker -DockerArguments $prefix -InputText "SELECT current_database()='$name' AND (SELECT oid=$newOid FROM pg_database WHERE datname=current_database()) AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','f'));"
+        Assert-Spec009Condition ($empty -ceq 't') 'NEGATIVE_DATABASE_NOT_EMPTY'
+        Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'GUARD_RUN_PROOF' -Data @{schemaPresent=$false;remaining=0;disposition='Owned empty isolation negative; application reuse rejected'}
+        return
+    }
     $scope="DO `$scope`$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND datname='$name' AND oid=$oid) THEN RAISE EXCEPTION 'DATABASE_INCARNATION_OR_ROLE'; END IF; END `$scope`$; "
     $has=Invoke-Spec009Docker -DockerArguments $prefix -InputText ($scope+"SELECT to_regclass('public.report_admission_guard') IS NOT NULL;")
     if ($has -ceq 'f') {

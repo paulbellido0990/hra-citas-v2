@@ -204,6 +204,9 @@ it('installs four physical slots, protects ownership and admits four reports glo
     await expect(
       f.client.query('SELECT spec009_bootstrap_report_guards($1::uuid)', [f.hraId]),
     ).rejects.toMatchObject({ code: '23514' });
+    // All initiating calls above have acknowledged termination; release only
+    // this repository fixture's remaining exact owner before isolated teardown.
+    expect(await releaseReportGuard(f.client, { ...owner, slot: 1 })).toBe(true);
   });
 }, 120_000);
 
