@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Client, type Pool, type PoolClient } from 'pg';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
+import { createApp } from '../../src/app.js';
+import { createDatabaseContext, type DatabaseContext } from '../../src/shared/db/prisma.js';
 import { createReadinessProbe } from '../../src/shared/observability/readiness.js';
 import { createReportHttpFixture } from './report-http-fixture.js';
 import { assertNotificationTestUrl } from './notification-fixture.js';
@@ -47,25 +49,45 @@ it('reports a saturated business pool as not ready and recovers on the next prob
 
 it('keeps liveness during a scoped PostgreSQL outage and then reconnects', async () => {
   const fixture = await createReportHttpFixture();
-  const target = assertNotificationTestUrl(fixture.db.pool.options.connectionString ?? '');
-  const name = target.pathname.slice(1);
-  target.pathname = '/postgres';
-  const maintenance = new Client({ connectionString: target.href });
-  const poolError = () => undefined;
-  fixture.db.pool.on('error', poolError);
+  let maintenance: Client | undefined;
+  let coldDb: DatabaseContext | undefined;
+  let coldApp: ReturnType<typeof createApp> | undefined;
   try {
+    const env = fixture.app.services.env;
+    await fixture.serverEnv({ DATABASE_URL: env.DATABASE_URL });
+    const target = assertNotificationTestUrl(env.DATABASE_URL);
+    const name = target.pathname.slice(1);
+    target.pathname = '/postgres';
+    maintenance = new Client({ connectionString: target.href });
     await maintenance.connect();
+    const database = (coldDb = createDatabaseContext(env.DATABASE_URL));
+    coldApp = createApp({ db: database, env, logger: fixture.app.services.logger });
     expect(name).toBe(fixture.name);
-    const web = request(fixture.app.app);
+    const web = request(coldApp.app);
     const actor = await fixture.createActor('ADMISION_HRA');
+    const establishment = await fixture.db.prisma.hraEstablishment.findFirstOrThrow();
+    await fixture.db.prisma.reportScope.create({
+      data: {
+        accountId: actor.id,
+        establishmentId: establishment.id,
+        action: 'appointments_read',
+        generation: randomUUID(),
+        updatedAt: new Date(),
+      },
+    });
     const correlationId = randomUUID();
-    await web.get('/ready').expect(200);
+    expect(database.pool.totalCount).toBe(0);
+    await web.get('/ready').expect(200, { status: 'ready' });
+    expect(database.pool.idleCount).toBe(1);
+    // Fail before disrupting the fixture if no production handler can catch the event.
+    expect(database.pool.listenerCount('error')).toBe(1);
     await maintenance.query(`ALTER DATABASE "${name}" ALLOW_CONNECTIONS false`);
     try {
       await maintenance.query(
         'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1',
         [name],
       );
+      await vi.waitFor(() => expect(database.pool.totalCount).toBe(0));
       await web.get('/health').expect(200);
       const started = performance.now();
       await web.get('/ready').expect(503, { status: 'not_ready' });
@@ -81,12 +103,26 @@ it('keeps liveness during a scoped PostgreSQL outage and then reconnects', async
       await maintenance.query(`ALTER DATABASE "${name}" ALLOW_CONNECTIONS true`);
     }
     await web.get('/ready').expect(200, { status: 'ready' });
+    await web
+      .get('/api/v1/admin/reports/appointments')
+      .set('Cookie', 'hra_sid=' + actor.session)
+      .query({ from: '2026-12-01', to: '2026-12-01' })
+      .expect(200);
+    expect(database.pool.waitingCount).toBe(0);
+    expect(database.pool.totalCount).toBe(database.pool.idleCount);
   } finally {
-    fixture.db.pool.removeListener('error', poolError);
     try {
-      await maintenance.end();
+      try {
+        await coldApp?.drainBackgroundWork();
+      } finally {
+        await coldDb?.disconnect();
+      }
     } finally {
-      await fixture.dispose();
+      try {
+        await maintenance?.end();
+      } finally {
+        await fixture.dispose();
+      }
     }
   }
 }, 60_000);
