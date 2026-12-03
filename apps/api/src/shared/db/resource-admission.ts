@@ -1,3 +1,5 @@
+import type { Client } from 'pg';
+import { randomInt } from 'node:crypto';
 import type { EventEmitter } from 'node:events';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -170,12 +172,24 @@ export class WorkToken {
 export class NotificationLease {
   private sealed = false;
   private released = false;
-  private readonly live = new Set<string>();
+  private readonly live = new Map<
+    string,
+    {
+      ended: boolean;
+      idle: boolean;
+      inFlight: number;
+      graceful: boolean;
+      failed: boolean;
+      remoteEnded: boolean;
+      identity?: BackendIdentity;
+    }
+  >();
   constructor(
     readonly kind: 'pair' | 'recovery',
     private readonly release: () => void,
+    private readonly reconcile: () => void,
   ) {}
-  bind<T extends EventEmitter>(slot: 'R' | 'P' | 'recovery', client: T): T {
+  bind<T extends Client>(slot: 'R' | 'P' | 'recovery', client: T): T {
     if (
       this.sealed ||
       this.released ||
@@ -183,12 +197,90 @@ export class NotificationLease {
       (this.kind === 'pair' ? slot === 'recovery' : slot !== 'recovery')
     )
       throw new ResourceBusy();
-    this.live.add(slot);
+    const state = {
+      ended: false,
+      idle: true,
+      inFlight: 0,
+      graceful: false,
+      failed: false,
+      remoteEnded: false,
+      identity: undefined as BackendIdentity | undefined,
+    };
+    this.live.set(slot, state);
+    const connection = (
+      client as unknown as { connection: EventEmitter & { stream: EventEmitter } }
+    ).connection;
+    connection.stream.once('end', () => {
+      state.remoteEnded = true;
+    });
+    client.on('error', () => {
+      state.failed = true;
+    });
+    connection.prependListener('readyForQuery', (message: { status: string }) => {
+      state.idle = message.status === 'I';
+      state.inFlight = Math.max(0, state.inFlight - 1);
+    });
+    const nativeQuery = client.query.bind(client);
+    client.query = ((...args: unknown[]) => {
+      state.inFlight++;
+      try {
+        return Reflect.apply(nativeQuery, client, args);
+      } catch (error) {
+        state.inFlight--;
+        throw error;
+      }
+    }) as Client['query'];
+    const nativeEnd = client.end.bind(client);
+    client.end = ((...args: unknown[]) => {
+      state.graceful = !state.ended && !state.failed && state.idle && state.inFlight === 0;
+      return Reflect.apply(nativeEnd, client, args);
+    }) as Client['end'];
+    client.once('connect', () => {
+      void client
+        .query<BackendIdentity>(
+          `SELECT pid,backend_start::text AS "backendStart",application_name AS "applicationName" FROM pg_stat_activity WHERE pid=pg_backend_pid()`,
+        )
+        .then(
+          (result) => {
+            state.identity = result.rows[0];
+            if (state.ended) this.reconcile();
+          },
+          () => {},
+        );
+    });
     client.once('end', () => {
-      this.live.delete(slot);
-      this.check();
+      state.ended = true;
+      if (
+        state.graceful &&
+        !state.failed &&
+        state.remoteEnded &&
+        state.idle &&
+        state.inFlight === 0
+      ) {
+        this.live.delete(slot);
+        this.check();
+      } else this.reconcile();
     });
     return client;
+  }
+  pendingCount() {
+    return [...this.live.values()].filter((state) => state.ended).length;
+  }
+  hasPendingProof() {
+    return [...this.live.values()].some((state) => state.ended && state.identity);
+  }
+  async reconcileClosed(verify: (identity: BackendIdentity) => Promise<boolean>) {
+    for (const [slot, state] of [...this.live]) {
+      if (!state.ended || !state.identity) continue;
+      try {
+        if (await verify(state.identity)) {
+          this.live.delete(slot);
+          this.check();
+        }
+      } catch {
+        /* Keep dedicated ownership without proof. */
+      }
+    }
   }
   seal() {
     this.sealed = true;
@@ -215,8 +307,10 @@ export class ResourceAdmission {
   private readonly tokens = new Set<WorkToken>();
   private readonly identities = new WeakMap<object, BackendIdentity>();
   private reconciling?: Promise<void>;
+  private cleanupTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
   private readonly notifications = { pair: 0, recovery: 0 };
+  private readonly notificationLeases = new Set<NotificationLease>();
   constructor(readonly options: ResourceOptions) {
     if (process.env.NODE_ENV !== 'test' || !/^24\./.test(process.versions.node))
       throw new Error('Explicit Node24 TEST required for resource admission.');
@@ -230,7 +324,9 @@ export class ResourceAdmission {
         Object.entries(this.gates).map(([kind, gate]) => [kind, gate.active]),
       ) as Record<WorkClass, number>,
       http: { active: this.http.active, waiting: this.http.waiting.length },
-      pendingCleanup: [...this.tokens].filter((token) => token.state === 'CLEANUP_PENDING').length,
+      pendingCleanup:
+        [...this.tokens].filter((token) => token.state === 'CLEANUP_PENDING').length +
+        [...this.notificationLeases].reduce((count, lease) => count + lease.pendingCount(), 0),
     };
   }
   reserveNotification(kind: 'pair' | 'recovery'): NotificationLease {
@@ -244,10 +340,19 @@ export class ResourceAdmission {
       throw new ResourceBusy();
     scope?.http?.attach();
     this.notifications[kind] = kind === 'pair' ? 2 : 1;
-    return new NotificationLease(kind, () => {
-      this.notifications[kind] = 0;
-      scope?.http?.detach();
-    });
+    const lease = new NotificationLease(
+      kind,
+      () => {
+        this.notifications[kind] = 0;
+        this.notificationLeases.delete(lease);
+        scope?.http?.detach();
+      },
+      () => {
+        void this.reconcilePending();
+      },
+    );
+    this.notificationLeases.add(lease);
+    return lease;
   }
   async acquireHttp(options: ScopeOptions = {}) {
     const release = await this.http.take(
@@ -285,7 +390,17 @@ export class ResourceAdmission {
     });
     let result: Promise<T>;
     try {
-      result = Promise.resolve(this.storage.run({ kind, ...options, tracker }, work));
+      result = Promise.resolve(
+        this.storage.run(
+          {
+            kind,
+            ...options,
+            tracker,
+            http: options.detached === false ? this.storage.getStore()?.http : undefined,
+          },
+          work,
+        ),
+      );
     } catch (error) {
       result = Promise.reject(error);
     }
@@ -378,13 +493,36 @@ export class ResourceAdmission {
           /* No proof: retain ownership. */
         }
       }
+      if (this.options.verifyClosed)
+        for (const lease of [...this.notificationLeases])
+          await lease.reconcileClosed(this.options.verifyClosed);
     })().finally(() => {
       this.reconciling = undefined;
+      if (
+        !this.closed &&
+        !this.cleanupTimer &&
+        this.options.verifyClosed &&
+        ([...this.tokens].some(
+          (token) => token.state === 'CLEANUP_PENDING' && token.localClosed && token.identity,
+        ) ||
+          [...this.notificationLeases].some((lease) => lease.hasPendingProof()))
+      ) {
+        this.cleanupTimer = setTimeout(
+          () => {
+            this.cleanupTimer = undefined;
+            void this.reconcilePending();
+          },
+          randomInt(250, 1001),
+        );
+        this.cleanupTimer.unref();
+      }
     });
     return this.reconciling;
   }
   close() {
     this.closed = true;
+    clearTimeout(this.cleanupTimer);
+    this.cleanupTimer = undefined;
     this.http.close();
     for (const gate of Object.values(this.gates)) gate.close();
   }

@@ -14,7 +14,7 @@ function Get-Spec009ProcessStamp {
 }
 
 function Invoke-Spec009Docker {
-    param([string[]]$DockerArguments)
+    param([string[]]$DockerArguments, [string]$InputText)
     # Used only with exact registered identities. Never print inspect output,
     # which can contain container environment, or pass credentials on the CLI.
     Assert-Spec009Arguments -ChildArguments $DockerArguments
@@ -29,7 +29,9 @@ function Invoke-Spec009Docker {
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.RedirectStandardInput = $true
+    if ($InputText) { Assert-Spec009Condition ([Text.Encoding]::UTF8.GetByteCount($InputText) -le 4096) 'BOUNDED_CHILD_INPUT_REQUIRED' }
     $child = [Diagnostics.Process]::Start($info)
+    if ($InputText) { $child.StandardInput.Write($InputText) }
     $child.StandardInput.Close()
     $output = $child.StandardOutput.ReadToEndAsync()
     $errors = $child.StandardError.ReadToEndAsync()
@@ -156,13 +158,21 @@ function Stop-Spec009Run {
     foreach ($event in @($events | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
         $identity = $event.data
         $child = Get-Process -Id $identity.pid -ErrorAction SilentlyContinue
-        if (-not $child) { continue }
+        if (-not $child -or $child.HasExited) { continue }
         try {
             # PID alone is insufficient; a recycled PID is never signalled.
             Assert-Spec009Condition ((Get-Spec009ProcessStamp $child) -ceq $identity.started -and [IO.Path]::GetFullPath($child.Path) -ieq $identity.executable -and (Get-FileHash -LiteralPath $child.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $identity.executableDigest) 'PROCESS_IDENTITY'
             $child.Kill()
             Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
         } catch { $problems += 'PROCESS_CLOSE_UNPROVEN' }
+    }
+    # Durable reconciliation is best effort and never delays process/container
+    # Stop indefinitely. Failure preserves evidence and blocks destructive Clean.
+    try {
+        . (Join-Path $PSScriptRoot 'spec009-guard-supervisor.ps1')
+        Repair-Spec009RunGuards -Manifest $Manifest -Context $Context
+    } catch {
+        Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'EVIDENCE_PENDING' -Data @{attempts=@('guard-owner-proof');reason='DURABLE_GUARD_UNRECONCILED'}
     }
     foreach ($event in @($events | Where-Object { $_.type -eq 'CONTAINER_CREATED' })) {
         try {
@@ -178,5 +188,5 @@ function Stop-Spec009Run {
         Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOP_UNPROVEN' -Data @{ reason='process identity or closure unproved' }
         throw 'SPEC009_STOP_UNPROVEN'
     }
-    Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOPPED' -Data @{ scope='Registered base processes and exclusive containers'; sqlGuard='not applicable before guard implementation' }
+    Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOPPED' -Data @{ scope='Registered base processes and exclusive containers'; sqlGuard='durable proof or retained custody; independent of Stop' }
 }

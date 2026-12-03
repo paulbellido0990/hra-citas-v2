@@ -22,6 +22,8 @@ type Entry = {
   timer: ReturnType<typeof setTimeout>;
   terminal: boolean;
   releaseOwner?: () => void;
+  clean: Promise<void>;
+  resolveClean: () => void;
 };
 
 /** Exactly one SQL control operation in flight. A failed/expired entry remains
@@ -76,6 +78,10 @@ export class IndependentChannel {
       resolve = yes;
       reject = no;
     });
+    let resolveClean!: () => void;
+    const clean = new Promise<void>((resolve) => {
+      resolveClean = resolve;
+    });
     const entry: Entry = {
       kind,
       key,
@@ -88,6 +94,8 @@ export class IndependentChannel {
       timer: undefined as unknown as ReturnType<typeof setTimeout>,
       terminal: false,
       releaseOwner,
+      clean,
+      resolveClean,
     };
     entry.timer = setTimeout(
       () => {
@@ -102,6 +110,9 @@ export class IndependentChannel {
     this.queues[kind].push(entry);
     this.pump();
     return promise;
+  }
+  whenClean(kind: Kind, key: string): Promise<void> {
+    return this.entries[kind].get(key)?.clean ?? Promise.resolve();
   }
   private reject(entry: Entry, error: unknown) {
     if (entry.terminal) return;
@@ -161,6 +172,7 @@ export class IndependentChannel {
     this.entries[entry.kind].delete(entry.key);
     entry.releaseOwner?.();
     entry.releaseOwner = undefined;
+    entry.resolveClean();
     const index = this.queues[entry.kind].indexOf(entry);
     if (index >= 0) this.queues[entry.kind].splice(index, 1);
     if (this.active === entry) {

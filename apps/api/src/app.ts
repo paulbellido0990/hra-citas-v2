@@ -497,6 +497,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       await readiness.close();
       await notificationWorker.stop();
       await contactWork.drain();
+      await reportTransactions.close();
     },
   };
 }

@@ -143,3 +143,73 @@ it('bounds the recovery service shared by worker and route-requested recovery to
     }
   });
 }, 120000);
+
+it('does not replace a dedicated pair after local end while PostgreSQL still executes its old resource transaction', async () => {
+  await withSpec009GenerationDatabase(async (f) => {
+    let allowProof = false;
+    const db = createDatabaseContext(f.connection, {
+      resources: {
+        runId: f.runId,
+        instanceId: randomUUID(),
+        verifyClosed: async (identity) => {
+          if (!allowProof) return false;
+          return (
+            (
+              await f.client.query(
+                'SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND backend_start=$2::timestamptz AND application_name=$3',
+                [identity.pid, identity.backendStart, identity.applicationName],
+              )
+            ).rowCount === 0
+          );
+        },
+      },
+    });
+    const r = await NotificationResourceSession.open(f.connection, db.resources);
+    let replacement: NotificationResourceSession | undefined;
+    const work = r.client.query('SELECT pg_sleep(10)').catch(() => {});
+    try {
+      const deadline = performance.now() + 1000;
+      while (true) {
+        const observed = await f.client.query(
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid=$1 AND wait_event='PgSleep'`,
+          [r.pid],
+        );
+        if (observed.rows[0].n === 1) break;
+        if (performance.now() > deadline) throw new Error('Dedicated SQL barrier absent');
+        await yieldTurn();
+      }
+      await r.client.end();
+      await r.close();
+      await work;
+      expect(
+        (
+          await f.client.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid=$1', [
+            r.pid,
+          ])
+        ).rows[0].n,
+      ).toBe(1);
+      expect(db.resources!.snapshot().notifications.pair).toBe(2);
+      await expect(
+        NotificationResourceSession.open(f.connection, db.resources).then((value) => {
+          replacement = value;
+        }),
+      ).rejects.toMatchObject({ code: 'RESOURCE_CAPACITY' });
+      allowProof = true;
+      await db.resources!.reconcilePending();
+      const closureDeadline = performance.now() + 4000;
+      while (db.resources!.snapshot().notifications.pair) {
+        if (performance.now() > closureDeadline)
+          throw new Error('Dedicated backend closure unproven');
+        await yieldTurn();
+      }
+      replacement = await NotificationResourceSession.open(f.connection, db.resources);
+    } finally {
+      allowProof = true;
+      await work;
+      await replacement?.close();
+      await r.close();
+      await db.resources!.reconcilePending();
+      await db.disconnect();
+    }
+  });
+}, 120000);

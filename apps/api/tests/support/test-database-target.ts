@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -140,6 +141,22 @@ export async function withSpec009GenerationDatabase<T>(
     manifestPath: string;
     runId: string;
     bootstrap: (establishmentId: string) => Promise<string>;
+    guardOwner: (
+      action: 'start' | 'stop' | 'repair',
+      instanceId?: string,
+    ) => Promise<{ instanceId: string; pid: number; status: string; guardToken?: string }>;
+    pausePostgres: (paused: boolean) => Promise<void>;
+    restartGuardSupervisor: () => Promise<void>;
+    custodyAndResumeGuard: () => Promise<{
+      status: string;
+      originalExpiry: string;
+      repeatedExpiry: string;
+      remaining: number;
+    }>;
+    proveBackendClosed: (
+      instanceId: string,
+      identity: { pid: number; backendStart: string; applicationName: string },
+    ) => Promise<boolean>;
     stopAndObserve: () => Promise<boolean>;
     redis?: RedisRuntime;
     provisionAttempt: number;
@@ -761,6 +778,142 @@ export async function withSpec009GenerationDatabase<T>(
         );
         return result === 'STOPPED';
       },
+      custodyAndResumeGuard: async () => {
+        await guard();
+        await verifyContainer();
+        return JSON.parse(
+          await ps(`
+          Stop-Spec009Run -Manifest $m -Context $c
+          $first=Clear-Spec009Run -Manifest $m -Context $c
+          Assert-Spec009Condition ($first.status -ceq 'CUSTODY') 'REAL_CUSTODY_REQUIRED'
+          $again=Clear-Spec009Run -Manifest $m -Context $c
+          Assert-Spec009Condition ($again.status -ceq 'CUSTODY' -and $again.expiresAt -ceq $first.expiresAt) 'ORIGINAL_CUSTODY_REQUIRED'
+          $events=@(Get-Spec009Events -Manifest $m -Context $c)
+          $identity=@($events | Where-Object { $_.type -eq 'CONTAINER_CREATED' -and $_.data.kind -eq 'postgres' })[0].data
+          $container=Get-Spec009Container -Manifest $m -Context $c -Identity $identity
+          Assert-Spec009Condition (-not $container.State.Running) 'OWNED_CONTAINER_NOT_STOPPED'
+          $null=Invoke-Spec009Docker -DockerArguments @('start',$identity.id)
+          Write-Spec009Event -Manifest $m -Context $c -Type 'CONTAINER_STARTED' -Data @{id=$identity.id;incarnation=$identity.incarnation;reason='Resume durable custody test'}
+          $clock=[Diagnostics.Stopwatch]::StartNew();$ready=$false
+          while (-not $ready -and $clock.ElapsedMilliseconds -lt 5000) {
+            try { $null=Invoke-Spec009Docker -DockerArguments @('exec',$identity.id,'pg_isready','-h','127.0.0.1','-U','spec009_migrator','-d',$m.resources.postgres.database);$ready=$true }
+            catch { [Threading.Thread]::Sleep(50) }
+          }
+          Assert-Spec009Condition $ready 'OWNED_POSTGRES_RESUME_FAILED'
+          . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-guard-supervisor.ps1')
+          Repair-Spec009RunGuards -Manifest $m -Context $c
+          $sql="SELECT count(*) FROM report_admission_guard WHERE owner_run_id='$($c.runId)'::uuid"
+          $remaining=Invoke-Spec009Docker -DockerArguments @('exec','-i',$identity.id,'psql','-X','-v','ON_ERROR_STOP=1','-U','spec009_migrator','-d',$m.resources.postgres.database,'-qAt','-f','-') -InputText $sql
+          Assert-Spec009Condition ($remaining -ceq '0') 'GUARD_CUSTODY_NOT_RECONCILED'
+          @{status='RECONCILED';originalExpiry=$first.expiresAt;repeatedExpiry=$again.expiresAt;remaining=0}|ConvertTo-Json -Compress
+        `),
+        );
+      },
+      proveBackendClosed: async (instanceId, identity) => {
+        await guard();
+        await verifyContainer();
+        const output = await ps(
+          `
+          . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-guard-supervisor.ps1')
+          if (Test-Spec009BackendClosed -Manifest $m -Context $c -InstanceId $p.instanceId -BackendPid $p.identity.pid -BackendStart $p.identity.backendStart -ApplicationName $p.identity.applicationName) { 'CLOSED' } else { 'PENDING' }
+        `,
+          { instanceId, identity },
+        );
+        return output === 'CLOSED';
+      },
+      restartGuardSupervisor: async () => {
+        const crashed = worker;
+        if (crashed)
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error('Owned supervisor crash exit deadline exceeded')),
+              5000,
+            );
+            crashed.once('exit', () => {
+              clearTimeout(timer);
+              resolve();
+            });
+            crashed.kill();
+          });
+        await guard();
+      },
+      pausePostgres: async (paused) => {
+        await guard();
+        await verifyContainer();
+        await docker([paused ? 'pause' : 'unpause', containerId!]);
+      },
+      guardOwner: async (action, instanceId) => {
+        await guard();
+        await verifyContainer();
+        const entryName = `guard-owner-${randomUUID()}.mjs`,
+          readyName = `guard-ready-${randomUUID()}.json`,
+          releaseName = `guard-registration-${randomUUID()}.json`;
+        const ownerSource = `
+          import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+          import {setTimeout as delay} from 'node:timers/promises';
+          import {createDatabaseContext} from ${JSON.stringify(pathToFileURL(path.join(repo, 'apps/api/dist/shared/db/prisma.js')).href)};
+          import {ReportAdmissionGuardService} from ${JSON.stringify(pathToFileURL(path.join(repo, 'apps/api/dist/modules/reports/report-admission-guard.service.js')).href)};
+          const runId=process.env.SPEC009_RUN_ID,instanceId=process.env.SPEC009_INSTANCE_ID;
+          const registration=${JSON.stringify(path.join(root, releaseName))};
+          const started=performance.now();
+          while(!existsSync(registration) && performance.now()-started<5000) await delay(10);
+          if(readFileSync(registration,'utf8')!==instanceId) throw new Error('Guard owner registration absent');
+          const {connection}=JSON.parse(readFileSync(${JSON.stringify(secretFile)},'utf8'));
+          const db=createDatabaseContext(connection,{resources:{runId,instanceId}});
+          const guard=new ReportAdmissionGuardService(db.pool,db.resources,db.independent);
+          const held=await guard.acquire(${JSON.stringify(randomUUID())},performance.now()+8000,new AbortController().signal);
+          writeFileSync(${JSON.stringify(path.join(root, readyName))},JSON.stringify({runId,instanceId,pid:process.pid,guardToken:held.token}),{mode:0o600});
+          setInterval(()=>{},1000);
+        `;
+        const output = await ps(
+          `
+          if ($p.action -eq 'start') {
+            $entry=Join-Path $m.runDirectory $p.entryName
+            $ready=Join-Path $m.runDirectory $p.readyName
+            $release=Join-Path $m.runDirectory $p.releaseName
+            Assert-Spec009ExternalPath -Path $entry -RepositoryRoot $c.repositoryRoot -RunDirectory $m.runDirectory
+            Assert-Spec009ExternalPath -Path $ready -RepositoryRoot $c.repositoryRoot -RunDirectory $m.runDirectory
+            [IO.File]::WriteAllText($entry,$p.ownerSource)
+            $child=Start-Spec009BaseProcess -Manifest $m -Context $c -Node $p.node -EntryFile $entry
+            $receipt=@(Get-Spec009Events -Manifest $m -Context $c | Where-Object { $_.type -eq 'PROCESS_CREATED' -and $_.data.pid -eq $child.Id })[-1].data
+            Assert-Spec009ExternalPath -Path $release -RepositoryRoot $c.repositoryRoot -RunDirectory $m.runDirectory
+            [IO.File]::WriteAllText($release,$receipt.incarnation)
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            while (-not (Test-Path -LiteralPath $ready)) {
+              Assert-Spec009Condition (-not $child.HasExited -and $clock.ElapsedMilliseconds -lt 5000) 'GUARD_RUNTIME_BOOT_FAILED'
+              [Threading.Thread]::Sleep(10)
+            }
+            $ack=[IO.File]::ReadAllText($ready)|ConvertFrom-Json
+            Assert-Spec009Condition ($ack.runId -ceq $c.runId -and $ack.instanceId -ceq $receipt.incarnation -and $ack.pid -eq $child.Id) 'GUARD_RUNTIME_INCARNATION'
+            @{instanceId=$receipt.incarnation;pid=$child.Id;status='STARTED';guardToken=$ack.guardToken} | ConvertTo-Json -Compress
+          } elseif ($p.action -eq 'stop') {
+            $receipt=@(Get-Spec009Events -Manifest $m -Context $c | Where-Object { $_.type -eq 'PROCESS_CREATED' -and $_.data.incarnation -ceq $p.instanceId })
+            Assert-Spec009Condition ($receipt.Count -eq 1) 'EXACT_PROCESS_RECEIPT_REQUIRED'
+            $identity=$receipt[0].data
+            $child=Get-Process -Id $identity.pid -ErrorAction SilentlyContinue
+            if ($child -and -not $child.HasExited) {
+              Assert-Spec009Condition ((Get-Spec009ProcessStamp $child) -ceq $identity.started -and [IO.Path]::GetFullPath($child.Path) -ieq $identity.executable) 'PROCESS_IDENTITY'
+              $child.Kill(); Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
+            }
+            @{instanceId=$p.instanceId;pid=$identity.pid;status='STOPPED'} | ConvertTo-Json -Compress
+          } else {
+            . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-guard-supervisor.ps1')
+            $result=Repair-Spec009GuardOwner -Manifest $m -Context $c -InstanceId $p.instanceId -MaintenanceRole 'spec009_migrator'
+            @{instanceId=$p.instanceId;pid=0;status=$result.status} | ConvertTo-Json -Compress
+          }
+        `,
+          {
+            action,
+            instanceId,
+            node: process.execPath,
+            entryName,
+            readyName,
+            releaseName,
+            ownerSource,
+          },
+        );
+        return JSON.parse(output);
+      },
       bootstrap: async (establishmentId) => {
         await guard();
         await verifyContainer();
@@ -885,8 +1038,8 @@ export async function withSpec009GenerationDatabase<T>(
             },
           );
         }
-        // Stop is independent of failed assertions/migrations and does not connect
-        // to PostgreSQL. Clean is exact-ID/owner/incarnation and evidence aware.
+        // Stop survives failed assertions/migrations; durable SQL reconciliation is
+        // best effort and preserves custody if the owned server is unavailable. Clean is exact-ID/owner/incarnation and evidence aware.
         await ps('Stop-Spec009Run -Manifest $m -Context $c');
         additionalClients.clear(); // Container stop proves closure even if the control socket failed.
         await ps(
