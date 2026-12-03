@@ -38,6 +38,13 @@ export function readCookieValue(req: Request, cookieName: string): string | unde
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+const minimizedAuthorizationAudits = new WeakSet<Request>();
+
+export const minimizeAuthorizationAudit: RequestHandler = (req, _res, next) => {
+  minimizedAuthorizationAudits.add(req);
+  next();
+};
+
 async function auditAuthzDenial(
   auditRepository: AuditRepository,
   req: Request,
@@ -55,7 +62,7 @@ async function auditAuthzDenial(
     outcome: AuditOutcome.DENIED,
     actorAccountId: input.actorAccountId ?? null,
     reasonCode: input.reasonCode,
-    ipAddress: req.ip ?? null,
+    ipAddress: minimizedAuthorizationAudits.has(req) ? null : (req.ip ?? null),
     correlationId: resolveCorrelationId(),
     metadata: {
       scope: 'rbac',

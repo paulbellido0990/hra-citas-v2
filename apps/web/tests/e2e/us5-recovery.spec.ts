@@ -6,6 +6,10 @@ import { expect, test } from '@playwright/test';
 import { argon2id, hash } from 'argon2';
 import dotenv from 'dotenv';
 import { Client } from 'pg';
+import {
+  testMaintenanceUrl,
+  verifyCreatedTestDatabase,
+} from '../../../api/tests/support/test-database-target.js';
 
 const root = path.resolve(import.meta.dirname, '../../../..');
 dotenv.config({ path: path.join(root, '.env') });
@@ -30,9 +34,7 @@ let created = false;
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.beforeAll(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  url.searchParams.delete('schema');
-  url.pathname = '/postgres';
+  const url = testMaintenanceUrl(process.env.DATABASE_URL, '5433');
   admin = new Client({ connectionString: url.href });
   await admin.connect();
   await admin.query(`CREATE DATABASE "${databaseName}"`);
@@ -42,11 +44,13 @@ test.beforeAll(async () => {
     ...process.env,
     DATABASE_URL: url.href,
     NODE_ENV: 'development',
+    REPORT_SEAL_KEY: randomBytes(32).toString('hex'),
     API_HOST: '127.0.0.1',
     API_PORT: '4004',
     COOKIE_SECURE: 'false',
     WEB_BASE_URL: 'http://127.0.0.1:5173',
   };
+  await verifyCreatedTestDatabase(url, env.DATABASE_URL);
   execFileSync(
     process.execPath,
     [path.join(root, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],

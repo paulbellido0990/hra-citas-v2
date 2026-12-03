@@ -2,6 +2,9 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { getEnv } from '../../config/env.js';
 import { PrismaClient } from '../../generated/prisma/client.js';
+import { createLogger } from '../observability/logger.js';
+
+const poolLogger = createLogger();
 
 export interface DatabaseContext {
   pool: Pool;
@@ -10,7 +13,11 @@ export interface DatabaseContext {
 }
 
 export function createDatabaseContext(connectionString: string): DatabaseContext {
-  const pool = new Pool({ connectionString });
+  const pool = new Pool({ connectionString, connectionTimeoutMillis: 1_000 });
+  // Readiness can release a client into the pool before Prisma connects.
+  pool.on('error', () => {
+    poolLogger.warn({ event: 'pg_idle_client_error' }, 'Se perdió un cliente ocioso del pool.');
+  });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
 

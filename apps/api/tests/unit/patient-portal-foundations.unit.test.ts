@@ -8,6 +8,7 @@ import { parseEnv } from '../../src/config/env.js';
 import { sanitizeAuditMetadata } from '../../src/modules/audit/audit.repository.js';
 import { correlationMiddleware } from '../../src/shared/observability/correlation.js';
 import { createHttpLogger, createLogger } from '../../src/shared/observability/logger.js';
+import { createOperationRegistry } from '../../src/shared/observability/operation-registry.js';
 import { buildAbusePoliciesFromEnv } from '../../src/shared/security/abuse-protection.js';
 
 function createMemoryLogStream() {
@@ -80,13 +81,15 @@ describe('SPEC-006 foundational RBAC, logger privacy and anti-abuse config (T004
 
     const app = express();
     app.use(correlationMiddleware);
-    app.use(createHttpLogger(logger));
+    app.use((req, res, next) => httpLogger(req, res, next));
     app.get('/api/v1/admin/hospital-records/:id', (_req, res) => {
       res.status(400).json({ ok: false });
     });
     app.get('/api/v1/hospital-records/:id', (_req, res) => {
       res.status(400).json({ ok: false });
     });
+    const registry = createOperationRegistry([{ router: app.router, prefix: '' }]);
+    const httpLogger = createHttpLogger(logger, registry.resolve);
 
     await request(app).get('/api/v1/admin/hospital-records/90008888').expect(400);
     await request(app).get('/api/v1/hospital-records/SECRET-SEGMENT-123').expect(400);
@@ -106,8 +109,8 @@ describe('SPEC-006 foundational RBAC, logger privacy and anti-abuse config (T004
       expect(output).not.toContain(secret);
     }
     expect(output).toContain('non-sensitive-metric-42');
-    expect(output).toContain('"/api/v1/admin/hospital-records"');
-    expect(output).toContain('"/api/v1/hospital-records"');
+    expect(output).toContain('"API.V1.ADMIN.HOSPITAL-RECORDS.PARAM-ID"');
+    expect(output).toContain('"API.V1.HOSPITAL-RECORDS.PARAM-ID"');
   });
 
   it('configures hospital_record_lookup policy reusing ABUSE_REGISTER_* and allows patient_portal audit metadata', () => {

@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import type { Client, PoolClient } from 'pg';
 import {
   AccountStatus,
   AuditOutcome,
   AuthLevel,
   EstablishmentOperationalStatus,
   MfaStatus,
+  ReportScopeAction,
   RoleCode,
   type AuditAction,
   type Prisma,
@@ -33,6 +33,7 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
       'referrals',
       'patient_portal',
       'notifications',
+      'reports',
     ])
     .optional(),
   attempt: z.number().int().min(1).max(1000).optional(),
@@ -70,6 +71,25 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   policyBeforeId: z.uuid().optional(),
   policyAfterId: z.uuid().optional(),
   idempotencyReplayed: z.boolean().optional(),
+  reportVariant: z
+    .enum([
+      'CAPABILITIES',
+      'SCOPE_VIEW',
+      'FILTER_OPTIONS',
+      'REPORT',
+      'ACTION_CATALOG',
+      'SCOPE_REPLAY',
+    ])
+    .optional(),
+  reportFamily: z.enum(['appointments', 'referrals']).optional(),
+  reportDimension: z.enum(['specialty', 'origin']).optional(),
+  reportAction: z.enum(ReportScopeAction).optional(),
+  reportMutation: z.enum(['CHANGED', 'NO_OP']).optional(),
+  reportCount: z.number().int().min(0).max(50_000).optional(),
+  reportFilterFields: z
+    .array(z.enum(['from', 'to', 'specialty', 'state', 'modality', 'origin']))
+    .max(6)
+    .optional(),
   lookupKind: z.enum(['SYNTHETIC_DNI', 'HRA_HISTORY_CODE', 'RECORD_ID', 'CORRECTIONS']).optional(),
   consentGranted: z.boolean().optional(),
   sisStatusAfter: z
@@ -145,17 +165,31 @@ function resolveRequiredCorrelationId(explicit?: string): string {
 export class AuditRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  /** Dedicated pg transactions used by notification P/R; caller owns commit/rollback. */
+  /** The caller owns the pg transaction and its commit or rollback. */
   async recordPgSuccessInTransaction(
-    tx: Client | PoolClient,
+    tx: { query: (text: string, params: unknown[]) => Promise<unknown> },
     input: AuditSuccessInput,
+  ): Promise<void> {
+    await this.recordPgEvent(tx, { ...input, outcome: AuditOutcome.SUCCESS });
+  }
+
+  async recordPgNonSuccessInTransaction(
+    tx: { query: (text: string, params: unknown[]) => Promise<unknown> },
+    input: AuditNonSuccessInput,
+  ): Promise<void> {
+    await this.recordPgEvent(tx, input);
+  }
+
+  private async recordPgEvent(
+    tx: { query: (text: string, params: unknown[]) => Promise<unknown> },
+    input: AuditEventInput,
   ): Promise<void> {
     const correlationId = resolveRequiredCorrelationId(input.correlationId);
     const metadata = sanitizeAuditMetadata(input.metadata);
     await tx.query(
       `INSERT INTO security_audit_logs
       (id,occurred_at,correlation_id,actor_account_id,action,target_resource,target_id,outcome,reason_code,ip_address,metadata)
-      VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,'SUCCESS',$7,$8,$9::jsonb)`,
+      VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$10,$7,$8,$9::jsonb)`,
       [
         randomUUID(),
         correlationId,
@@ -166,6 +200,7 @@ export class AuditRepository {
         input.reasonCode ?? null,
         input.ipAddress ?? null,
         JSON.stringify(metadata),
+        input.outcome,
       ],
     );
   }

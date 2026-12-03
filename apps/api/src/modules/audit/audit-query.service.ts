@@ -1,6 +1,6 @@
 import {
   Prisma,
-  type AuditAction,
+  AuditAction,
   type AuditOutcome,
   type PrismaClient,
 } from '../../generated/prisma/client.js';
@@ -52,6 +52,22 @@ export class AuditQueryService {
     private readonly audit: AuditRepository,
     private readonly clock: () => Date,
   ) {}
+
+  actionCatalog(actor: AccessActor) {
+    return this.prisma.$transaction(async (tx) => {
+      await authorizeInTransaction(tx, actor, READ_SECURITY_AUDIT, this.clock, {
+        requireMfa: true,
+      });
+      const actions = Object.values(AuditAction).sort();
+      await this.audit.recordSuccessInTransaction(tx, {
+        action: 'AUDIT_LOG_QUERIED',
+        targetResource: READ_SECURITY_AUDIT.resource,
+        actorAccountId: actor.session.accountId,
+        metadata: { scope: 'audit', reportVariant: 'ACTION_CATALOG', resultCount: actions.length },
+      });
+      return { actions };
+    });
+  }
 
   query(actor: AccessActor, filters: AuditQueryFilters) {
     return this.prisma.$transaction(async (tx) => {

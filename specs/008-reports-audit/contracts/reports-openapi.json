@@ -1,0 +1,2044 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "HRA Citas V2 — SPEC-008",
+    "version": "0.1.0",
+    "description": "Contrato documental proyectado. Auditoría existente conserva su contrato. Ver modelo y research para corte, privacidad y límites. The authorized web origin may read X-Correlation-Id, Retry-After and Idempotency-Replayed. CSRF uses existing cookie/session binding. Confirm each request and response against the closed schemas. Catalog offsets start at 0 and advance by at most 50; null means no next page."
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Contrato existente independiente de PostgreSQL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["ok"]
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": ["hra-citas-v2-api"]
+                    }
+                  },
+                  "required": ["status", "service"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "ready",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Persistencia accesible.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["ready"]
+                    }
+                  },
+                  "required": ["status"]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Persistencia no disponible. Máximo cinco segundos.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["not_ready"]
+                    }
+                  },
+                  "required": ["status"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/capabilities": {
+      "get": {
+        "operationId": "reportsCapabilities",
+        "description": "MFA y sesión vigente. Acciones propias bajo ámbito HRA.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Resultado autorizado.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "appointments_read",
+                          "appointments_export",
+                          "referrals_read",
+                          "referrals_export",
+                          "diagnostics_read"
+                        ]
+                      },
+                      "maxItems": 5
+                    }
+                  },
+                  "required": ["actions"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/{family}/filters/{dimension}": {
+      "get": {
+        "operationId": "reportFilterOptions",
+        "description": "MFA y lectura de la familia. Especialidad en ambas familias, origen solo en referencias. Catálogo sintético paginado y ordenado por código.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["appointments", "referrals"]
+            }
+          },
+          {
+            "name": "dimension",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["specialty", "origin"]
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resultado autorizado.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "label": {
+                            "type": "string",
+                            "maxLength": 120
+                          }
+                        },
+                        "required": ["code", "label"]
+                      },
+                      "maxItems": 50
+                    },
+                    "nextOffset": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["items", "nextOffset"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/appointments": {
+      "get": {
+        "operationId": "reportAppointments",
+        "description": "MFA y appointments_read. Sello disponible con appointments_export vigente. Filtros efectivos por universo.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Primer día local inclusivo. Máximo 31 días. Omitir ambos límites para el día local actual."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Último día local inclusivo. Ambos límites requeridos si llega uno."
+          },
+          {
+            "name": "specialty",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["CONFIRMED", "CANCELLED", "ATTENDED", "NO_SHOW"]
+            }
+          },
+          {
+            "name": "modality",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["SIS", "PARTICULAR", "REFERRED"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resultado autorizado.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "report": {
+                      "$ref": "#/components/schemas/Appointments"
+                    },
+                    "exportSeal": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 32768,
+                          "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["report", "exportSeal"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/referrals": {
+      "get": {
+        "operationId": "reportReferrals",
+        "description": "MFA y referrals_read. Sello disponible con referrals_export vigente. Cohorte por recepción HRA.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Primer día local inclusivo. Máximo 31 días. Omitir ambos límites para el día local actual."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Último día local inclusivo. Ambos límites requeridos si llega uno."
+          },
+          {
+            "name": "specialty",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["RECEIVED", "IN_REVIEW", "OBSERVED", "ACCEPTED", "REJECTED", "CLOSED"]
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resultado autorizado.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "report": {
+                      "$ref": "#/components/schemas/Referrals"
+                    },
+                    "exportSeal": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 32768,
+                          "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["report", "exportSeal"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/{family}/export": {
+      "post": {
+        "operationId": "reportExport",
+        "description": "MFA, CSRF, lectura y exportación de la familia. Validar sello, actor, sesión, ámbito y generaciones. Entrada hasta 40 KiB. CORS expone encabezados de verificación al origen autorizado. Expose Content-Length, Content-Digest and Content-Disposition to the configured web origin. Use Cache-Control: no-store, no-transform for CSV.",
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["appointments", "referrals"]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "seal": {
+                    "type": "string",
+                    "maxLength": 32768,
+                    "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+                  }
+                },
+                "required": ["seal"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "CSV completo con BOM UTF-8. Verificar tamaño y digest antes de guardar.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store, no-transform"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Content-Length": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65536
+                }
+              },
+              "Content-Digest": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^sha-256=:[A-Za-z0-9+/]{43}=:$"
+                }
+              },
+              "Content-Disposition": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "attachment; filename=\"hra-demo-appointments.csv\"",
+                    "attachment; filename=\"hra-demo-referrals.csv\""
+                  ]
+                }
+              }
+            },
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/{accountId}/report-scopes": {
+      "get": {
+        "operationId": "reportScopes",
+        "description": "MFA, role_assignment:manage, HRA y cuenta objetivo distinta. Sin generaciones.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resultado autorizado.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "appointments_read",
+                              "appointments_export",
+                              "referrals_read",
+                              "referrals_export",
+                              "diagnostics_read"
+                            ]
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "revision": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{43}$",
+                            "description": "Opaque revision of the current scope view."
+                          }
+                        },
+                        "required": ["action", "enabled", "revision"]
+                      },
+                      "maxItems": 5
+                    }
+                  },
+                  "required": ["actions"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404Target"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/{accountId}/report-scopes/{action}": {
+      "put": {
+        "operationId": "setReportScope",
+        "description": "MFA, CSRF, role_assignment:manage y cuenta objetivo distinta. Mantener idempotencia del flujo administrativo y evidencia previa a éxito. A successful response confirms the historical command. GET provides the current revision and effective state.",
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "appointments_read",
+                "appointments_export",
+                "referrals_read",
+                "referrals_export",
+                "diagnostics_read"
+              ]
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "pattern": "^[!-~]{16,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "description": "Opaque revision of the current scope view."
+                  }
+                },
+                "required": ["enabled", "revision"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Historical confirmation of the requested command. Read current permissions with GET.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Idempotency-Replayed": {
+                "description": "Present only for an equivalent historical receipt after current authorization.",
+                "schema": {
+                  "type": "string",
+                  "const": "true"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "appointments_read",
+                        "appointments_export",
+                        "referrals_read",
+                        "referrals_export",
+                        "diagnostics_read"
+                      ]
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["action", "enabled"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "description": "IDEMPOTENCY_CONFLICT for changed intent with the same live key; REPORT_SCOPE_STALE for an outdated revision; ACCOUNT_STATE_CONFLICT for ineligible activation.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "IDEMPOTENCY_CONFLICT",
+                            "REPORT_SCOPE_STALE",
+                            "ACCOUNT_STATE_CONFLICT"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404Target"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit-logs/actions": {
+      "get": {
+        "operationId": "auditActionCatalog",
+        "description": "MFA y security_audit:read. Valores vigentes del catálogo único del servidor.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Resultado autorizado.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Z][A-Z0-9_]+$",
+                        "maxLength": 80
+                      },
+                      "maxItems": 256
+                    }
+                  },
+                  "required": ["actions"]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/observability/metrics": {
+      "get": {
+        "operationId": "observabilityMetrics",
+        "description": "MFA y diagnostics_read. Ventana actual de una instancia. Tasas porcentuales y percentiles según research.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Resultado autorizado.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Metrics"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "hra_sid"
+      },
+      "csrf": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token"
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "VALIDATION_ERROR o INVALID_REPORT_SEAL.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "UNAUTHENTICATED o MFA_REQUIRED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "FORBIDDEN o rechazo CSRF.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "REPORT_REVIEW_REQUIRED o conflicto administrativo.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "PAYLOAD_TOO_LARGE.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error422": {
+        "description": "REPORT_LIMIT_EXCEEDED. Reducir el período o los filtros.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "REPORT_BUSY. Reintentar cuando haya capacidad.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "Retry-After": {
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error500": {
+        "description": "INTERNAL_SERVER_ERROR.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "SERVICE_UNAVAILABLE. Sin resultado parcial.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error404Target": {
+        "description": "NOT_FOUND. Generic missing account response after manager authorization and HRA scope checks. Unauthorized callers receive 401/403 without target information.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "properties": {
+                    "code": {
+                      "const": "NOT_FOUND"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "correlationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": ["code", "message", "correlationId"]
+      },
+      "Appointments": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "type": "string",
+            "enum": ["appointments"]
+          },
+          "cut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "zone": {
+            "type": "string",
+            "enum": ["America/Lima"]
+          },
+          "period": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date"
+              },
+              "to": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "required": ["from", "to"]
+          },
+          "demo": {
+            "type": "string",
+            "enum": ["DEMO — datos sintéticos HRA"]
+          },
+          "requestedFilters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "specialty": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "state": {
+                "type": "string",
+                "enum": ["CONFIRMED", "CANCELLED", "ATTENDED", "NO_SHOW"]
+              },
+              "modality": {
+                "type": "string",
+                "enum": ["SIS", "PARTICULAR", "REFERRED"]
+              }
+            },
+            "required": []
+          },
+          "appointments": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dateBasis": {
+                "type": "string",
+                "enum": ["LAST_ASSIGNMENT_DATE"]
+              },
+              "effectiveFilters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "specialty": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": ["CONFIRMED", "CANCELLED", "ATTENDED", "NO_SHOW"]
+                  },
+                  "modality": {
+                    "type": "string",
+                    "enum": ["SIS", "PARTICULAR", "REFERRED"]
+                  }
+                },
+                "required": []
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "states": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "CONFIRMED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "CANCELLED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "ATTENDED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "NO_SHOW": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": ["CONFIRMED", "CANCELLED", "ATTENDED", "NO_SHOW"]
+                  },
+                  "visibleTotal": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "openImpacted": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["states", "visibleTotal", "openImpacted"]
+              }
+            },
+            "required": ["dateBasis", "effectiveFilters", "values"]
+          },
+          "cancellations": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dateBasis": {
+                "type": "string",
+                "enum": ["LAST_ASSIGNMENT_DATE"]
+              },
+              "effectiveFilters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "specialty": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "modality": {
+                    "type": "string",
+                    "enum": ["SIS", "PARTICULAR", "REFERRED"]
+                  }
+                },
+                "required": []
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "cancelled": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "baseTotal": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "rate": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["cancelled", "baseTotal", "rate"]
+              }
+            },
+            "required": ["dateBasis", "effectiveFilters", "values"]
+          },
+          "capacity": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dateBasis": {
+                "type": "string",
+                "enum": ["SLOT_START_DATE"]
+              },
+              "effectiveFilters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "specialty": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                },
+                "required": []
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "eligible": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "occupied": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "free": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "occupiedOutsideEligible": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "rate": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["eligible", "occupied", "free", "occupiedOutsideEligible", "rate"]
+              }
+            },
+            "required": ["dateBasis", "effectiveFilters", "values"]
+          },
+          "rescheduling": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dateBasis": {
+                "type": "string",
+                "enum": ["EVENT_RECORDED_AT"]
+              },
+              "effectiveFilters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "specialty": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  }
+                },
+                "required": []
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "events": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["events"]
+              }
+            },
+            "required": ["dateBasis", "effectiveFilters", "values"]
+          }
+        },
+        "required": [
+          "family",
+          "cut",
+          "zone",
+          "period",
+          "demo",
+          "requestedFilters",
+          "appointments",
+          "cancellations",
+          "capacity",
+          "rescheduling"
+        ]
+      },
+      "Referrals": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "type": "string",
+            "enum": ["referrals"]
+          },
+          "cut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "zone": {
+            "type": "string",
+            "enum": ["America/Lima"]
+          },
+          "period": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date"
+              },
+              "to": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "required": ["from", "to"]
+          },
+          "demo": {
+            "type": "string",
+            "enum": ["DEMO — datos sintéticos HRA"]
+          },
+          "referralNotice": {
+            "type": "string",
+            "enum": ["Referencias simuladas — sin conexión a REFCON"]
+          },
+          "requestedFilters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "specialty": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "origin": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "state": {
+                "type": "string",
+                "enum": ["RECEIVED", "IN_REVIEW", "OBSERVED", "ACCEPTED", "REJECTED", "CLOSED"]
+              }
+            },
+            "required": []
+          },
+          "referrals": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "dateBasis": {
+                "type": "string",
+                "enum": ["REFERRAL_RECEIVED_AT"]
+              },
+              "effectiveFilters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "specialty": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "origin": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": ["RECEIVED", "IN_REVIEW", "OBSERVED", "ACCEPTED", "REJECTED", "CLOSED"]
+                  }
+                },
+                "required": []
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "states": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "RECEIVED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "IN_REVIEW": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "OBSERVED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "ACCEPTED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "REJECTED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "CLOSED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "RECEIVED",
+                      "IN_REVIEW",
+                      "OBSERVED",
+                      "ACCEPTED",
+                      "REJECTED",
+                      "CLOSED"
+                    ]
+                  },
+                  "historicallyScheduledReferrals": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "historicallyCommittedAppointments": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "activeConfirmedReferrals": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "pendingReferrals": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "inconsistentReferrals": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "attempts": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "PENDING": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "COMMITTED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "NOT_COMMITTED": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": ["PENDING", "COMMITTED", "NOT_COMMITTED"]
+                  }
+                },
+                "required": [
+                  "total",
+                  "states",
+                  "historicallyScheduledReferrals",
+                  "historicallyCommittedAppointments",
+                  "activeConfirmedReferrals",
+                  "pendingReferrals",
+                  "inconsistentReferrals",
+                  "attempts"
+                ]
+              }
+            },
+            "required": ["dateBasis", "effectiveFilters", "values"]
+          }
+        },
+        "required": [
+          "family",
+          "cut",
+          "zone",
+          "period",
+          "demo",
+          "referralNotice",
+          "requestedFilters",
+          "referrals"
+        ]
+      },
+      "Metrics": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "instance": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "windowStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "windowEnd": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "type": "string",
+                  "maxLength": 80,
+                  "pattern": "^[A-Z][A-Z0-9_.-]+$"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "OTHER"]
+                },
+                "completed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "success": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "expected": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "technicalFailures": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "technicalFailureRate": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p50Ms": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "p95Ms": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "latencyCensored": {
+                  "type": "boolean"
+                },
+                "saturated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "operation",
+                "method",
+                "completed",
+                "success",
+                "expected",
+                "technicalFailures",
+                "technicalFailureRate",
+                "p50Ms",
+                "p95Ms",
+                "latencyCensored",
+                "saturated"
+              ]
+            },
+            "maxItems": 128
+          }
+        },
+        "required": ["instance", "startedAt", "windowStart", "windowEnd", "cut", "series"]
+      }
+    }
+  }
+}

@@ -123,6 +123,10 @@ enum AuditAction {
   NOTIFICATION_OUTCOME_UNKNOWN
   NOTIFICATION_RECOVERY_REQUESTED
   NOTIFICATION_RECOVERY_RESOLVED
+  REPORT_QUERIED
+  REPORT_EXPORTED
+  REPORT_SCOPE_CHANGED
+  OBSERVABILITY_QUERIED
 }
 
 enum HospitalRecordDataSource {
@@ -156,6 +160,7 @@ enum AuditOutcome {
 }
 
 model DigitalAccount {
+  reportScopes            ReportScope[]
   recordedReferralReturns ReferralReturn[]
   referralAttempts        ReferralSchedulingAttempt[]
   referralRevisions       ReferralRevision[]
@@ -396,6 +401,7 @@ model SyntheticOutbox {
 }
 
 model HraEstablishment {
+  reportScopes       ReportScope[]
   referrals          Referral[]
   referralScopes     ReferralScope[]
   schedulingPolicies SchedulingPolicyRevision[]
@@ -1401,6 +1407,28 @@ model NotificationEvidence {
 
   @@index([notificationId, occurredAt, id], map: "notification_evidence_history")
   @@map("notification_evidence")
+}
+
+enum ReportScopeAction {
+  appointments_read
+  appointments_export
+  referrals_read
+  referrals_export
+  diagnostics_read
+}
+
+model ReportScope {
+  accountId       String            @map("account_id") @db.Uuid
+  establishmentId String            @map("establishment_id") @db.Uuid
+  action          ReportScopeAction
+  generation      String            @db.Uuid
+  updatedAt       DateTime          @map("updated_at") @db.Timestamptz(6)
+  revokedAt       DateTime?         @map("revoked_at") @db.Timestamptz(6)
+  account         DigitalAccount    @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  establishment   HraEstablishment  @relation(fields: [establishmentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([accountId, establishmentId, action])
+  @@map("report_scopes")
 }
 
 model NotificationScope {

@@ -1,6 +1,6 @@
 import { doubleCsrf } from 'csrf-csrf';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { resolveCorrelationId } from '../observability/correlation.js';
+import { HttpError, sendApiError } from '../http/errors.js';
 import { generateOpaqueToken, hashOpaqueToken } from './tokens.js';
 
 export const CSRF_HEADER_NAME = 'x-csrf-token';
@@ -30,6 +30,7 @@ export interface CsrfProtectionConfig {
    * Defaults to reading the HttpOnly session cookie (__Host-hra_sid / hra_sid).
    */
   resolveSessionCookie?: (req: Request) => string | undefined;
+  auditRejection?: (res: Response, error: HttpError) => Promise<void>;
 }
 
 export interface CsrfProtectionBundle {
@@ -37,7 +38,12 @@ export interface CsrfProtectionBundle {
   issueCsrfToken: (req: Request, res: Response) => string;
   originAndFetchMetadataMiddleware: RequestHandler;
   csrfProtectionMiddleware: RequestHandler;
-  csrfErrorHandler: (err: unknown, req: Request, res: Response, next: NextFunction) => void;
+  csrfErrorHandler: (
+    err: unknown,
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => Promise<void>;
 }
 
 function readCookie(req: Request, name: string): string | undefined {
@@ -131,7 +137,13 @@ export function createCsrfProtection(config: CsrfProtectionConfig): CsrfProtecti
     return generateCsrfToken(req, res, { overwrite: true });
   };
 
-  const originAndFetchMetadataMiddleware: RequestHandler = (req, res, next) => {
+  async function reject(res: Response, message: string) {
+    const error = new HttpError(403, 'CSRF_FORBIDDEN', message);
+    await config.auditRejection?.(res, error);
+    if (!res.destroyed) sendApiError(res, error.statusCode, error.code, error.message);
+  }
+
+  const originAndFetchMetadataMiddleware: RequestHandler = async (req, res, next) => {
     if (SAFE_HTTP_METHODS.has(req.method.toUpperCase())) {
       next();
       return;
@@ -139,11 +151,7 @@ export function createCsrfProtection(config: CsrfProtectionConfig): CsrfProtecti
 
     const secFetchSite = req.header('sec-fetch-site')?.trim().toLowerCase();
     if (secFetchSite && !ALLOWED_FETCH_SITES.has(secFetchSite)) {
-      res.status(403).json({
-        code: 'CSRF_FORBIDDEN',
-        message: 'Solicitud bloqueada por política de origen (Sec-Fetch-Site).',
-        correlationId: resolveCorrelationId(),
-      });
+      await reject(res, 'Solicitud bloqueada por política de origen (Sec-Fetch-Site).');
       return;
     }
 
@@ -151,11 +159,7 @@ export function createCsrfProtection(config: CsrfProtectionConfig): CsrfProtecti
     if (originHeader) {
       const normalized = normalizeOrigin(originHeader);
       if (!normalized || !allowedOriginSet.has(normalized)) {
-        res.status(403).json({
-          code: 'CSRF_FORBIDDEN',
-          message: 'Solicitud bloqueada por origen no autorizado.',
-          correlationId: resolveCorrelationId(),
-        });
+        await reject(res, 'Solicitud bloqueada por origen no autorizado.');
         return;
       }
     } else {
@@ -163,11 +167,7 @@ export function createCsrfProtection(config: CsrfProtectionConfig): CsrfProtecti
       if (refererHeader) {
         const normalizedReferer = normalizeOrigin(refererHeader);
         if (!normalizedReferer || !allowedOriginSet.has(normalizedReferer)) {
-          res.status(403).json({
-            code: 'CSRF_FORBIDDEN',
-            message: 'Solicitud bloqueada por origen Referer no autorizado.',
-            correlationId: resolveCorrelationId(),
-          });
+          await reject(res, 'Solicitud bloqueada por origen Referer no autorizado.');
           return;
         }
       }
@@ -176,7 +176,7 @@ export function createCsrfProtection(config: CsrfProtectionConfig): CsrfProtecti
     next();
   };
 
-  const csrfProtectionMiddleware: RequestHandler = (req, res, next) => {
+  const csrfProtectionMiddleware: RequestHandler = async (req, res, next) => {
     if (SAFE_HTTP_METHODS.has(req.method.toUpperCase())) {
       next();
       return;
@@ -185,31 +185,23 @@ export function createCsrfProtection(config: CsrfProtectionConfig): CsrfProtecti
     const activeSessionToken = readActiveSessionToken(req);
     const preAuthToken = readCookie(req, cookieNames.preAuthCookieName);
     if (!activeSessionToken && !preAuthToken) {
-      res.status(403).json({
-        code: 'CSRF_FORBIDDEN',
-        message: 'Contexto CSRF ausente o inválido.',
-        correlationId: resolveCorrelationId(),
-      });
+      await reject(res, 'Contexto CSRF ausente o inválido.');
       return;
     }
 
-    originAndFetchMetadataMiddleware(req, res, () => {
+    await originAndFetchMetadataMiddleware(req, res, () => {
       doubleCsrfProtection(req, res, next);
     });
   };
 
-  const csrfErrorHandler = (
+  const csrfErrorHandler = async (
     err: unknown,
     _req: Request,
     res: Response,
     next: NextFunction,
-  ): void => {
+  ): Promise<void> => {
     if (err === invalidCsrfTokenError) {
-      res.status(403).json({
-        code: 'CSRF_FORBIDDEN',
-        message: 'Token CSRF ausente, inválido o perteneciente a otro contexto de sesión.',
-        correlationId: resolveCorrelationId(),
-      });
+      await reject(res, 'Token CSRF ausente, inválido o perteneciente a otro contexto de sesión.');
       return;
     }
     next(err);

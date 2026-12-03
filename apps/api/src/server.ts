@@ -2,7 +2,7 @@ import type { Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { sweepAppointmentImpacts } from './modules/appointments/appointment-impact-sweep.js';
 import { createApp, type CreateAppOptions } from './app.js';
-import { getEnv } from './config/env.js';
+import { getEnv, requireReportSealConfiguration } from './config/env.js';
 import { disconnectDatabase, getDatabaseContext } from './shared/db/prisma.js';
 import { createLogger } from './shared/observability/logger.js';
 
@@ -13,6 +13,7 @@ export interface StartedServer {
 
 export function startServer(options?: CreateAppOptions): StartedServer {
   const env = options?.env ?? getEnv();
+  requireReportSealConfiguration(env);
   const logger = options?.logger ?? createLogger();
   const db = options?.db ?? getDatabaseContext();
   const { app, services, drainBackgroundWork } = createApp({

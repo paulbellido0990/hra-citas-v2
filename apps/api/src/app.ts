@@ -1,6 +1,6 @@
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import express, { Router, type Express } from 'express';
+import express, { Router, type ErrorRequestHandler, type Express } from 'express';
 import helmet from 'helmet';
 import type { Logger } from 'pino';
 import { NotificationSourceRepository } from './modules/notifications/notification-source.repository.js';
@@ -31,6 +31,8 @@ import {
 } from './modules/access-control/authz.middleware.js';
 import { createAdminAccountsRouter } from './modules/access-control/admin-accounts.routes.js';
 import { AccountAdminService } from './modules/access-control/account-admin.service.js';
+import { createReadinessProbe } from './shared/observability/readiness.js';
+import { createReportCapabilitiesRouter } from './modules/reports/report-capabilities.routes.js';
 import { createHospitalRecordAdminRouter } from './modules/hospital-records/hospital-record-admin.routes.js';
 import { HospitalRecordAdminService } from './modules/hospital-records/hospital-record-admin.service.js';
 import { createHospitalRecordsRouter } from './modules/hospital-records/hospital-records.routes.js';
@@ -71,12 +73,31 @@ import {
   createContactDeliveryPort,
   type ContactDeliveryPort,
 } from './shared/delivery/contact-delivery.js';
-import { createErrorHandler, createNotFoundHandler } from './shared/http/errors.js';
+import {
+  createErrorHandler,
+  createNotFoundHandler,
+  jsonBodyTooLarge,
+} from './shared/http/errors.js';
 import {
   CORRELATION_ID_HEADER,
   correlationMiddleware,
 } from './shared/observability/correlation.js';
 import { createHttpLogger, createLogger } from './shared/observability/logger.js';
+import { createMetrics } from './shared/observability/metrics.js';
+import { createOperationRegistry } from './shared/observability/operation-registry.js';
+import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
+import { createReportsRouter, reportPersistenceErrors } from './modules/reports/reports.routes.js';
+import { createReportTransaction } from './modules/reports/report-transaction.js';
+import {
+  auditEarlyReportExportFailure,
+  startReportRequest,
+  withReportSessionPrefilter,
+} from './modules/reports/report-request.js';
+import {
+  createReportExportRouter,
+  installReportExportBodyParser,
+} from './modules/reports/report-export.routes.js';
+import { requireReportSealConfiguration } from './config/env.js';
 import {
   createPostgresAbuseProtectionStore,
   type AbuseProtectionStore,
@@ -112,6 +133,7 @@ export interface CreateAppOptions {
 }
 
 export interface CreatedApp {
+  metrics: ReturnType<typeof createMetrics>;
   app: Express;
   services: AppServices;
   drainBackgroundWork: () => Promise<void>;
@@ -123,6 +145,7 @@ function normalizeOrigin(rawUrl: string): string {
 
 export function createApp(options: CreateAppOptions): CreatedApp {
   const { env, db } = options;
+  requireReportSealConfiguration(env);
   const logger = options.logger ?? createLogger();
   const auditRepository = new AuditRepository(db.prisma);
   const notificationSource = new NotificationSourceRepository(
@@ -181,10 +204,13 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   const allowedOrigin = normalizeOrigin(env.WEB_BASE_URL);
 
+  const reportTransactions = createReportTransaction(db.pool);
+  const auditExportRejection = auditEarlyReportExportFailure(auditRepository, reportTransactions);
   const csrf = createCsrfProtection({
     csrfSecret: env.CSRF_SECRET,
     cookieSecure: env.COOKIE_SECURE,
     allowedOrigins: [allowedOrigin],
+    auditRejection: auditExportRejection,
     // Vincula CSRF exclusivamente a la sesión validada en PostgreSQL (nunca a cookies revocadas/forjadas).
     resolveSessionCookie: (req) => (req as AuthenticatedRequest).activeCsrfSessionId,
   });
@@ -213,6 +239,9 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   };
 
   const app = express();
+  app.use((req, res, next) => metrics.middleware(req, res, next));
+  app.use(correlationMiddleware);
+  app.use((req, res, next) => httpLogger(req, res, next));
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY);
 
@@ -246,13 +275,27 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', CSRF_HEADER_NAME, CORRELATION_ID_HEADER, 'Idempotency-Key'],
-      exposedHeaders: [CORRELATION_ID_HEADER, 'Retry-After', 'Idempotency-Replayed'],
+      exposedHeaders: [
+        CORRELATION_ID_HEADER,
+        'Retry-After',
+        'Idempotency-Replayed',
+        'Content-Length',
+        'Content-Digest',
+        'Content-Disposition',
+      ],
     }),
   );
 
-  app.use(correlationMiddleware);
-  app.use(createHttpLogger(logger));
   app.use(cookieParser());
+  const protectedReports = [
+    '/api/v1/admin/reports',
+    '/api/v1/admin/observability',
+    '/api/v1/admin/audit-logs/actions',
+  ];
+  app.use(protectedReports, (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   const contactWork = new DeferredContactWork(logger);
   const registration = new RegistrationService(
     env,
@@ -272,25 +315,58 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     contactWork,
   );
   const login = new LoginService(db.prisma, sessionService, auditRepository, abuseProtection);
+  app.use('/api/v1', startReportRequest);
+  installReportExportBodyParser(app, auditExportRejection);
   app.use(express.json({ limit: '64kb' }));
+  const reportScopeBodyErrors: ErrorRequestHandler = (error: unknown, req, res, next) => {
+    const rejection = jsonBodyTooLarge(error, 'La solicitud de concesión excede el límite.');
+    if (rejection && req.method === 'PUT' && req.path === '/') {
+      res.set('Cache-Control', 'no-store');
+      next(rejection);
+      return;
+    }
+    next(error);
+  };
+  app.use('/api/v1/admin/accounts/:accountId/report-scopes/:action', reportScopeBodyErrors);
   app.use(auditMalformedRegistrationJson(registration));
   app.use(auditMalformedLoginJson(login));
   app.use(auditMalformedRecoveryJson(recovery));
 
+  const readiness = createReadinessProbe(db.pool);
   app.get('/health', (_req, res) => {
     res.status(200).json({
       status: 'ok',
       service: 'hra-citas-v2-api',
     });
   });
+  app.get('/ready', async (_req, res) => {
+    const signal = new AbortController();
+    const cancel = () => signal.abort();
+    res.once('close', cancel);
+    try {
+      const available = await readiness.check(signal.signal);
+      if (!signal.signal.aborted) {
+        res
+          .set('Cache-Control', 'no-store')
+          .status(available ? 200 : 503)
+          .json({ status: available ? 'ready' : 'not_ready' });
+      }
+    } finally {
+      res.removeListener('close', cancel);
+    }
+  });
 
   // Resuelve contexto de sesión vigente en PostgreSQL antes de emitir/validar CSRF en /api/v1.
   app.use(
     '/api/v1',
-    createActiveSessionContextMiddleware({
-      sessionService,
-      sessionCookieName: csrf.cookieNames.sessionCookieName,
-    }),
+    withReportSessionPrefilter(
+      authzDeps,
+      reportTransactions,
+      createActiveSessionContextMiddleware({
+        sessionService,
+        sessionCookieName: csrf.cookieNames.sessionCookieName,
+      }),
+    ),
   );
 
   const apiRouter = Router();
@@ -308,6 +384,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       '/patient-portal',
       '/admin/hospital-records',
       '/admin/notifications',
+      '/admin/accounts/:accountId/report-scopes',
     ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
@@ -370,6 +447,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     createPatientPortalRouter(notificationConsentService, patientPortalSummaryService, authzDeps),
   );
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
+  apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
+  apiRouter.use(createDiagnosticsRouter(authzDeps, clock, () => metrics.snapshot()));
+  apiRouter.use(createReportsRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
+  apiRouter.use(createReportExportRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
   const consultationRoomService = new ConsultationRoomService(db.prisma, auditRepository, clock);
@@ -387,16 +468,30 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     options.mountApiRoutes(apiRouter, services);
   }
 
-  app.use('/api/v1', apiRouter);
+  const prefix = '/api/v1';
+  app.use(prefix, apiRouter);
+  const registry = createOperationRegistry([
+    { router: app.router, prefix: '' },
+    { router: apiRouter, prefix },
+  ]);
+  const metrics = createMetrics(registry);
+  const httpLogger = createHttpLogger(logger, registry.resolve);
 
+  app.use((_req, res, next) => {
+    registry.markUnmatched(res);
+    next();
+  });
   app.use(createNotFoundHandler());
   app.use(csrf.csrfErrorHandler);
-  app.use(createErrorHandler(logger));
+  app.use(protectedReports, reportPersistenceErrors);
+  app.use(createErrorHandler());
 
   return {
     app,
     services,
+    metrics,
     drainBackgroundWork: async () => {
+      await readiness.close();
       await notificationWorker.stop();
       await contactWork.drain();
     },

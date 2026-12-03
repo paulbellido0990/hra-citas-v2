@@ -72,7 +72,8 @@ test.beforeAll(async () => {
     `
     INSERT INTO security_audit_logs(id,correlation_id,occurred_at,action,target_resource,outcome,reason_code)
     VALUES (gen_random_uuid(),$1,now(),'LOGIN_FAILED','session','DENIED','SYNTHETIC_LATEST'),
-      (gen_random_uuid(),$1,now()-interval '1 minute','LOGIN_FAILED','session','DENIED','SYNTHETIC_PREVIOUS')
+      (gen_random_uuid(),$1,now()-interval '1 minute','LOGIN_FAILED','session','DENIED','SYNTHETIC_PREVIOUS'),
+      (gen_random_uuid(),$1,now()-interval '2 minutes','REPORT_QUERIED','reports','SUCCESS','SYNTHETIC_REPORT')
   `,
     [correlation],
   );
@@ -140,6 +141,7 @@ test('requires verified MFA, searches by correlation and paginates the accessibl
     await page.getByRole('link', { name: 'Bitácora de auditoría' }).click();
     await page.getByLabel('Identificador de correlación').fill(correlation);
     await page.getByLabel('Resultados por página').fill('1');
+    await page.locator('select[name=action]').selectOption('LOGIN_FAILED');
     await page.getByRole('button', { name: 'Buscar eventos' }).click();
     await expect(page.getByText('SYNTHETIC_LATEST')).toBeVisible();
     expect((await new AxeBuilder({ page }).withTags(tags).analyze()).violations).toEqual([]);
@@ -147,13 +149,20 @@ test('requires verified MFA, searches by correlation and paginates the accessibl
     await expect(page.getByText('SYNTHETIC_PREVIOUS')).toBeVisible();
     await expect(page.getByText('SYNTHETIC_LATEST')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Página siguiente' })).toHaveCount(0);
+    await page.locator('select[name=action]').selectOption('REPORT_QUERIED', { timeout: 5_000 });
+    await page.getByRole('button', { name: 'Buscar eventos' }).click();
+    await expect(page.getByText('SYNTHETIC_REPORT')).toBeVisible();
+    await expect(page.getByText('SYNTHETIC_LATEST')).toHaveCount(0);
     await page.getByLabel('Identificador de correlación').fill(randomUUID());
     await page.getByRole('button', { name: 'Buscar eventos' }).click();
     await expect(page.getByText('No se encontraron eventos')).toBeVisible();
     const read = await database.query(
-      "SELECT count(*)::int AS total FROM security_audit_logs WHERE action='AUDIT_LOG_QUERIED' AND outcome='SUCCESS'",
+      `SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE metadata->>'reportVariant'='ACTION_CATALOG')::int AS catalog
+        FROM security_audit_logs WHERE action='AUDIT_LOG_QUERIED' AND outcome='SUCCESS'`,
     );
     expect(read.rows[0]?.total).toBeGreaterThanOrEqual(3);
+    expect(read.rows[0]?.catalog).toBeGreaterThanOrEqual(1);
   } finally {
     await restricted.close();
   }
