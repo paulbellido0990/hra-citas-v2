@@ -35,7 +35,17 @@ services:
     image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
     container_name: spec009-${SPEC009_RUN_ID:?}-redis
     # Mounted config carries AUTH outside the repository/CLI/process listing.
-    command: ['redis-server', '/run/secrets/redis_config']
+    command:
+      - redis-server
+      - /run/secrets/redis_config
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --maxclients
+      - '32'
+      - --databases
+      - '1'
     ports:
       - '127.0.0.1:${SPEC009_REDIS_PORT:?}:6379'
     secrets:
