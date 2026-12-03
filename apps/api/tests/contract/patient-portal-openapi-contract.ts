@@ -138,10 +138,22 @@ export function verifyPatientPortalContract() {
     Object.keys(portalContract.components.parameters).length +
     Object.keys(portalContract.components.schemas).length +
     Object.keys(portalContract.components.responses).length;
-  expect(componentCount).toBe(37);
+  // SPEC009 adds exactly one error response; retain all 37 base components.
+  expect(portalContract.components.responses.AdmissionUnavailable).toBeDefined();
+  expect(componentCount).toBe(37 + 1);
+  const admission = portalContract.components.responses.AdmissionUnavailable!;
+  expect(admission.headers?.['Cache-Control']).toBeDefined();
+  expect(admission.headers?.['X-Correlation-Id']).toBeDefined();
+  expect(admission.headers?.['Retry-After']).toBeDefined();
+  for (const operation of operations) {
+    expect(operation.responses['503']).toEqual({
+      $ref: '#/components/responses/AdmissionUnavailable',
+    });
+  }
 
   const refs = new Set(portalContractText.match(/#\/components\/[A-Za-z]+\/[A-Za-z0-9_]+/g) ?? []);
-  expect(refs.size).toBe(36);
+  expect(refs.has('#/components/responses/AdmissionUnavailable')).toBe(true);
+  expect(refs.size).toBe(36 + 1);
   for (const ref of refs) {
     expect(resolve({ $ref: ref })).toBeDefined();
   }
