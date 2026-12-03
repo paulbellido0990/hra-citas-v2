@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Preflight', 'Provision', 'Start', 'Run', 'Reconcile', 'Collect', 'Stop', 'Clean')][string]$Mode,
     [Parameter(Mandatory)][string]$Manifest,
-    [ValidateSet('Basic', 'Volume', 'Intensive', 'Ready')][string]$Stage = 'Basic'
+    [ValidateSet('Basic', 'Volume', 'Intensive', 'Ready')][string]$Stage = 'Basic',
+    [ValidateSet(1,2)][int]$Instances = 1
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'spec009-finalization.ps1')
@@ -28,7 +29,9 @@ switch ($Mode) {
     }
     'Start' {
         try {
-            Start-Spec009BaseProcess -Manifest $run -Context $context -Node $run.setup.node -EntryFile $run.setup.entry | Out-Null
+            if ($Instances -eq 2) {
+                Start-Spec009TwoApis -Manifest $run -Context $context -PlanPath (Join-Path $run.runDirectory 'apis-plan.json')
+            } else { Start-Spec009BaseProcess -Manifest $run -Context $context -Node $run.setup.node -EntryFile $run.setup.entry | Out-Null }
         } catch { Stop-Spec009Run -Manifest $run -Context $context; throw }
     }
     'Stop' { Stop-Spec009Run -Manifest $run -Context $context }

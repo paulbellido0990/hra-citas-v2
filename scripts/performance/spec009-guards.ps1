@@ -84,6 +84,14 @@ function Assert-Spec009Manifest {
         Assert-Spec009Condition ($http.runId -ceq $Context.runId -and $http.owner -ceq $Context.owner -and $http.exclusive -ceq $true -and (Test-Spec009Uuid $http.incarnation)) 'HTTP_RESOURCE_OWNER'
         Assert-Spec009Condition ($http.host -ceq '127.0.0.1' -and $http.port -is [ValueType] -and $http.port -ge 49152 -and $http.port -le 65535 -and [int]$http.port -eq $http.port -and $http.port -notin $ports) 'HTTP_EXCLUSIVE_LOOPBACK_PORT'
     }
+    if ($Manifest.resources.PSObject.Properties['apis']) {
+        Assert-Spec009Condition ($Manifest.topology.instances -eq 2 -and @($Manifest.resources.apis).Count -eq 2 -and -not $Manifest.resources.PSObject.Properties['http']) 'TWO_API_TOPOLOGY'
+        foreach ($api in $Manifest.resources.apis) {
+            Assert-Spec009Condition ($api.runId -ceq $Context.runId -and $api.owner -ceq $Context.owner -and $api.exclusive -ceq $true -and (Test-Spec009Uuid $api.incarnation)) 'API_RESOURCE_OWNER'
+            Assert-Spec009Condition ($api.host -ceq '127.0.0.1' -and $api.port -is [ValueType] -and $api.port -ge 49152 -and $api.port -le 65535 -and [int]$api.port -eq $api.port -and $api.port -notin $ports) 'API_EXCLUSIVE_LOOPBACK_PORT'
+            $ports += $api.port
+        }
+    }
     Assert-Spec009Condition ($ports[0] -ne $ports[1]) 'DISTINCT_PORTS'
     $database = 'hra_test_spec009_' + $Context.runId.Replace('-', '')
     Assert-Spec009Condition ($Manifest.resources.postgres.database -ceq $database -and $Manifest.resources.redis.database -ceq 0) 'EXACT_DATABASE'

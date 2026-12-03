@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createServer, type Server } from 'node:net';
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -139,6 +139,15 @@ export async function withSpec009GenerationDatabase<T>(
     migrate: (baseline: boolean | 21) => Promise<void>;
     connection: string;
     manifestPath: string;
+    apiTargets?: {
+      host: string;
+      port: number;
+      incarnation: string;
+      runId: string;
+      owner: string;
+    }[];
+    redisUrl: string;
+    supervise: (script: string, extra?: Record<string, unknown>) => Promise<string>;
     httpTarget?: { host: string; port: number; incarnation: string; runId: string; owner: string };
     runId: string;
     bootstrap: (establishmentId: string) => Promise<string>;
@@ -170,6 +179,7 @@ export async function withSpec009GenerationDatabase<T>(
     omitCreationReceiptsForRecoveryTest?: boolean;
     redis?: boolean;
     http?: boolean;
+    twoApis?: boolean;
     injectPortConflictForRecoveryTest?: boolean;
     retryFrom?: { attempt: number; runId: string; directory: string };
   } = {},
@@ -213,16 +223,19 @@ export async function withSpec009GenerationDatabase<T>(
       throw new Error('Cannot verify host ephemeral port range');
     ephemeralRange = [range[0]!, range[1]!];
   }
+  if (options.http && options.twoApis) throw new Error('Distinct fixture topology required');
+  const lastOffset = options.twoApis ? 3 : options.http ? 2 : 1;
   const candidates = Array.from({ length: 65000 - 49152 }, (_, i) => 49152 + i).filter(
     (candidate) =>
       (!ephemeralRange ||
         candidate > ephemeralRange[1] ||
-        candidate + (options.http ? 2 : 1) < ephemeralRange[0]) &&
+        candidate + lastOffset < ephemeralRange[0]) &&
       !reservedRanges.some(
         ([start, end]) =>
           (candidate >= start && candidate <= end) ||
           (candidate + 1 >= start && candidate + 1 <= end) ||
-          (options.http === true && candidate + 2 >= start && candidate + 2 <= end),
+          (lastOffset >= 2 && candidate + 2 >= start && candidate + 2 <= end) ||
+          (lastOffset >= 3 && candidate + 3 >= start && candidate + 3 <= end),
       ),
   );
   if (candidates.length === 0) throw new Error('No permitted TEST port outside host reservations');
@@ -255,6 +268,7 @@ export async function withSpec009GenerationDatabase<T>(
         image,
         port,
         httpPort: options.http ? port + 2 : null,
+        apiPorts: options.twoApis ? [port + 2, port + 3] : [],
         maxConnections: 80,
         memory: 512 * 1024 * 1024,
         redis: options.redis
@@ -273,6 +287,18 @@ export async function withSpec009GenerationDatabase<T>(
     environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
     closure: { retentionDays: 7, stopIndependentOfAccept: true, preservePendingEvidence: true },
     resources: {
+      ...(options.twoApis
+        ? {
+            apis: [2, 3].map((offset) => ({
+              host: '127.0.0.1',
+              port: port + offset,
+              incarnation: randomUUID(),
+              exclusive: true,
+              owner,
+              runId,
+            })),
+          }
+        : {}),
       ...(options.http
         ? {
             http: {
@@ -314,10 +340,12 @@ export async function withSpec009GenerationDatabase<T>(
       k6: '2.4.0',
     },
     topology: {
-      instances: 0,
-      scope: options.http
-        ? 'HTTP contract in current test process; not I1 or capacity'
-        : 'Migration fixture; no API or capacity campaign',
+      instances: options.twoApis ? 2 : 0,
+      scope: options.twoApis
+        ? 'Two real compiled APIs, cache off; not a capacity campaign'
+        : options.http
+          ? 'HTTP contract in current test process; not I1 or capacity'
+          : 'Migration fixture; no API or capacity campaign',
     },
     phases: ['migration'],
     windows: { scope: 'not an ACCEPT' },
@@ -788,6 +816,9 @@ export async function withSpec009GenerationDatabase<T>(
       connection,
       manifestPath: path.join(root, 'manifest.json'),
       httpTarget: manifest.resources.http,
+      apiTargets: manifest.resources.apis,
+      redisUrl,
+      supervise: ps,
       runId,
       redis: redisRuntime,
       provisionAttempt,
@@ -1097,6 +1128,11 @@ export async function withSpec009GenerationDatabase<T>(
           "$clean=Clear-Spec009Run -Manifest $m -Context $c; Assert-Spec009Condition ($clean.status -ceq 'CLEAN') 'FIXTURE_CLEANUP_UNPROVEN'",
         );
         writeFileSync(passwordFile, '', { mode: 0o600 });
+        if (options.twoApis)
+          for (const index of [0, 1]) {
+            const file = path.join(root, `api-${index}.private.json`);
+            if (existsSync(file)) writeFileSync(file, '', { mode: 0o600 });
+          }
         if (options.redis) writeFileSync(redisConfigFile, '', { mode: 0o600 });
       } else {
         // No Docker operation precedes initialized=true. A rejected offline

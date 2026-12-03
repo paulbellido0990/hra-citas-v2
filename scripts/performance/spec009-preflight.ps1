@@ -10,6 +10,7 @@ function Test-Spec009Basic {
     Assert-Spec009Condition ($Facts.cpuCount -ge 1 -and $Facts.memoryBytes -gt 0 -and $Facts.requiredDiskBytes -gt 0 -and $Facts.freeDiskBytes -ge $Facts.requiredDiskBytes) 'BASIC_CAPACITY'
     $ports=@($Manifest.resources.postgres.port, $Manifest.resources.redis.port)
     if ($Manifest.resources.PSObject.Properties['http']) { $ports+=$Manifest.resources.http.port }
+    if ($Manifest.resources.PSObject.Properties['apis']) { $ports+=@($Manifest.resources.apis | ForEach-Object { $_.port }) }
     foreach ($port in $ports) {
         Assert-Spec009Condition ($port -notin $Facts.occupiedPorts) 'PORT_OCCUPIED'
     }

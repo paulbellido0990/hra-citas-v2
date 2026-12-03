@@ -148,6 +148,30 @@ function Resolve-Spec009ResourceIntents {
     }
 }
 
+function Assert-Spec009ProcessIdentity {
+    param($Child, $Identity)
+    Assert-Spec009Condition ((Get-Spec009ProcessStamp $Child) -ceq $Identity.started -and [IO.Path]::GetFullPath($Child.Path) -ieq $Identity.executable -and (Get-FileHash -LiteralPath $Child.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $Identity.executableDigest) 'PROCESS_IDENTITY'
+}
+
+function Stop-Spec009Processes {
+    param($Manifest, $Context)
+    Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
+    $events=@(Get-Spec009Events -Manifest $Manifest -Context $Context)
+    $problems=@()
+    foreach ($event in @($events | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
+        $identity = $event.data
+        $child = Get-Process -Id $identity.pid -ErrorAction SilentlyContinue
+        if (-not $child -or $child.HasExited) { continue }
+        try {
+            # PID alone is insufficient; a recycled PID is never signalled.
+            Assert-Spec009ProcessIdentity -Child $child -Identity $identity
+            $child.Kill()
+            Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
+        } catch { $problems += 'PROCESS_CLOSE_UNPROVEN' }
+    }
+    Assert-Spec009Condition ($problems.Count -eq 0) 'PROCESS_CLOSE_UNPROVEN'
+}
+
 function Stop-Spec009Run {
     param($Manifest, $Context)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
@@ -155,17 +179,7 @@ function Stop-Spec009Run {
     try { Resolve-Spec009ResourceIntents -Manifest $Manifest -Context $Context }
     catch { $problems += 'RESOURCE_RECEIPT_UNPROVEN' }
     $events = @(Get-Spec009Events -Manifest $Manifest -Context $Context)
-    foreach ($event in @($events | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
-        $identity = $event.data
-        $child = Get-Process -Id $identity.pid -ErrorAction SilentlyContinue
-        if (-not $child -or $child.HasExited) { continue }
-        try {
-            # PID alone is insufficient; a recycled PID is never signalled.
-            Assert-Spec009Condition ((Get-Spec009ProcessStamp $child) -ceq $identity.started -and [IO.Path]::GetFullPath($child.Path) -ieq $identity.executable -and (Get-FileHash -LiteralPath $child.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $identity.executableDigest) 'PROCESS_IDENTITY'
-            $child.Kill()
-            Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
-        } catch { $problems += 'PROCESS_CLOSE_UNPROVEN' }
-    }
+    try { Stop-Spec009Processes -Manifest $Manifest -Context $Context } catch { $problems += 'PROCESS_CLOSE_UNPROVEN' }
     # Durable reconciliation is best effort and never delays process/container
     # Stop indefinitely. Failure preserves evidence and blocks destructive Clean.
     try {
@@ -189,4 +203,79 @@ function Stop-Spec009Run {
         throw 'SPEC009_STOP_UNPROVEN'
     }
     Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOPPED' -Data @{ scope='Registered base processes and exclusive containers'; sqlGuard='durable proof or retained custody; independent of Stop' }
+}
+
+# Plan bytes are sealed by an append-only receipt before Start. Every child
+# repeats the frozen-manifest, build inventory and endpoint checks independently.
+function Start-Spec009TwoApis {
+    param($Manifest, $Context, [string]$PlanPath)
+    Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
+    Assert-Spec009ExternalPath -Path $PlanPath -RepositoryRoot $Context.repositoryRoot -RunDirectory $Manifest.runDirectory
+    $receipts=@(Get-Spec009Events -Manifest $Manifest -Context $Context | Where-Object { $_.type -eq 'API_PLAN' })
+    Assert-Spec009Condition ($receipts.Count -eq 1 -and $receipts[0].data.path -ceq $PlanPath -and $receipts[0].data.digest -ceq (Get-FileHash -LiteralPath $PlanPath -Algorithm SHA256).Hash.ToLowerInvariant()) 'SEALED_API_PLAN'
+    $plan=[IO.File]::ReadAllText($PlanPath)|ConvertFrom-Json
+    Assert-Spec009Condition (@($plan.instances).Count -eq 2 -and @($Manifest.resources.apis).Count -eq 2) 'TWO_API_TOPOLOGY'
+    $acks=@()
+    try {
+        for ($i=0; $i -lt 2; $i++) {
+            Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
+            $api=$plan.instances[$i];$target=$Manifest.resources.apis[$i]
+            foreach ($file in @($plan.inventoryPath,$api.entry,$api.ready,$api.registration,$api.privateConfig)) {
+                Assert-Spec009ExternalPath -Path $file -RepositoryRoot $Context.repositoryRoot -RunDirectory $Manifest.runDirectory
+            }
+            Assert-Spec009Condition ($api.host -ceq $target.host -and $api.port -eq $target.port -and $api.entryDigest -ceq (Get-FileHash -LiteralPath $api.entry -Algorithm SHA256).Hash.ToLowerInvariant()) 'API_ENTRY_OR_ENDPOINT'
+            Assert-Spec009Condition ($plan.buildRoot -ceq [IO.Path]::GetFullPath((Join-Path $Context.repositoryRoot 'apps/api/dist'))) 'COMPILED_BUILD_REQUIRED'
+            Assert-Spec009Condition ($plan.buildDigest -ceq (Get-FileHash -LiteralPath $plan.inventoryPath -Algorithm SHA256).Hash.ToLowerInvariant()) 'BUILD_INVENTORY_DIGEST'
+            $inventory=[IO.File]::ReadAllText($plan.inventoryPath)|ConvertFrom-Json
+            $actual=@(Get-ChildItem -LiteralPath $plan.buildRoot -Recurse -File)
+            Assert-Spec009Condition ($actual.Count -eq $inventory.Count -and @($actual | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 }).Count -eq 0) 'BUILD_INVENTORY_COUNT'
+            foreach ($item in $inventory) {
+                Assert-Spec009Condition ($item.path -notmatch '(^/|\\|(^|/)\.\.(/|$))') 'BUILD_RELATIVE_PATH'
+                $buildFile=[IO.Path]::GetFullPath((Join-Path $plan.buildRoot $item.path))
+                Assert-Spec009Condition ($buildFile.StartsWith($plan.buildRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -and (Get-FileHash -LiteralPath $buildFile -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $item.sha256) 'BUILD_CHANGED'
+            }
+            # A pre-start SQL attestation belongs to this exclusive Provision,
+            # and each actual API repeats the 67+4 SELECT before listening.
+            $bootstrap=@(Get-Spec009Events -Manifest $Manifest -Context $Context | Where-Object { $_.type -eq 'API_BOOTSTRAP' })
+            Assert-Spec009Condition ($bootstrap.Count -eq 1 -and $bootstrap[0].data.generations -eq 67 -and $bootstrap[0].data.guards -eq 4) 'EXPLICIT_API_BOOTSTRAP'
+            Assert-Spec009Condition ($api.privateDigest -ceq (Get-FileHash -LiteralPath $api.privateConfig -Algorithm SHA256).Hash.ToLowerInvariant()) 'API_PRIVATE_CONFIGURATION_CHANGED'
+            Assert-Spec009Condition (Test-Spec009Uuid $plan.establishmentId) 'API_HRA_REQUIRED'
+            $events=@(Get-Spec009Events -Manifest $Manifest -Context $Context)
+            $pg=@($events | Where-Object { $_.type -eq 'CONTAINER_CREATED' -and $_.data.kind -eq 'postgres' })
+            $db=@($events | Where-Object { $_.type -eq 'DATABASE_CREATED' })
+            $redis=@($events | Where-Object { $_.type -eq 'CONTAINER_CREATED' -and $_.data.kind -eq 'redis' })
+            Assert-Spec009Condition ($pg.Count -eq 1 -and $db.Count -eq 1 -and $redis.Count -eq 1) 'API_DEPENDENCY_RECEIPTS'
+            foreach ($dependency in @($pg[0].data,$redis[0].data)) {
+                $container=Get-Spec009Container -Manifest $Manifest -Context $Context -Identity $dependency
+                Assert-Spec009Condition ($container -and $container.State.Running -and -not $container.State.Paused) 'API_DEPENDENCY_UNAVAILABLE'
+            }
+            $oid=[long]$db[0].data.databaseOid;$systemId=[string]$db[0].data.systemIdentifier
+            Assert-Spec009Condition ($systemId -cmatch '^\d+$') 'API_SERVER_IDENTITY'
+            $database=$Manifest.resources.postgres.database;$cluster='spec009-'+$Manifest.resources.postgres.incarnation
+            $hra=$plan.establishmentId
+            $sql="BEGIN; SET LOCAL statement_timeout='750ms'; SELECT current_database()='$database' AND current_user='spec009_migrator' AND (SELECT oid=$oid AND pg_get_userbyid(datdba)='spec009_migrator' FROM pg_database WHERE datname=current_database()) AND (SELECT system_identifier::text='$systemId' FROM pg_control_system()) AND current_setting('cluster_name')='$cluster' AND current_setting('max_connections')='80' AND (SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole FROM pg_roles WHERE rolname='spec009_api') AND NOT has_table_privilege('spec009_api','cache_generations','UPDATE') AND NOT has_table_privilege('spec009_api','report_admission_guard','DELETE') AND (SELECT count(*)=67 FROM cache_generations WHERE establishment_id='$hra'::uuid) AND (SELECT count(*)=4 FROM report_admission_guard WHERE establishment_id='$hra'::uuid); COMMIT;"
+            $lock=[IO.File]::Open((Join-Path $Manifest.runDirectory 'maintenance.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+            try { $proof=Invoke-Spec009Docker -DockerArguments @('exec','-i',$pg[0].data.id,'psql','-X','-v','ON_ERROR_STOP=1','-U','spec009_migrator','-d',$database,'-qAt','-f','-') -InputText $sql }
+            finally { $lock.Dispose() }
+            Assert-Spec009Condition ($proof -ceq 't') 'API_DATABASE_IDENTITY_OR_BOOTSTRAP'
+            Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'API_START_CHECK' -Data @{slot=$i;port=$api.port;buildDigest=$plan.buildDigest}
+            $child=Start-Spec009BaseProcess -Manifest $Manifest -Context $Context -Node $plan.node -EntryFile $api.entry
+            $identity=@(Get-Spec009Events -Manifest $Manifest -Context $Context | Where-Object { $_.type -eq 'PROCESS_CREATED' -and $_.data.pid -eq $child.Id })[-1].data
+            [IO.File]::WriteAllText($api.registration,$identity.incarnation)
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            while (-not (Test-Path -LiteralPath $api.ready)) {
+                Assert-Spec009Condition (-not $child.HasExited -and $clock.ElapsedMilliseconds -lt 8000) 'API_BOOT_FAILED'
+                [Threading.Thread]::Sleep(10)
+            }
+            $ack=[IO.File]::ReadAllText($api.ready)|ConvertFrom-Json
+            Assert-Spec009Condition ($ack.runId -ceq $Context.runId -and $ack.instanceId -ceq $identity.incarnation -and $ack.pid -eq $child.Id -and $ack.port -eq $api.port -and $ack.host -ceq $api.host -and $ack.buildDigest -ceq $plan.buildDigest -and $ack.configurationProof -ceq $plan.configurationProof -and $ack.node -cmatch '^24\.' -and $ack.bootstrap.generations -eq 67 -and $ack.bootstrap.guards -eq 4) 'API_HANDSHAKE'
+            Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'API_READY' -Data $ack
+            $acks+=$ack
+        }
+        ConvertTo-Json -InputObject @($acks) -Depth 8 -Compress
+    } catch {
+        Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'API_START_FAILED' -Data @{ready=$acks.Count;reason='Startup or handshake failed'}
+        Stop-Spec009Processes -Manifest $Manifest -Context $Context
+        throw
+    }
 }
