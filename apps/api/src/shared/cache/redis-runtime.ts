@@ -151,6 +151,10 @@ export class RedisRuntime {
   }
   private finish(slot: Slot, job: Job, error?: Error, value?: unknown) {
     if (job.done) return;
+    if (!error && performance.now() >= job.deadline) {
+      this.failSlot(slot, 'REDIS_DEADLINE');
+      return;
+    }
     job.done = true;
     clearTimeout(job.timer);
     slot.active.delete(job);

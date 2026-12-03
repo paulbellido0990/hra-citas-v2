@@ -8,6 +8,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Client } from 'pg';
+import type { RedisRuntime } from '../../src/shared/cache/redis-runtime.js';
 
 // Receipt of a successful Provision, held outside the measured manifest. Caller
 // supplies the independently expected run/owner, not values inferred from a URL.
@@ -115,6 +116,8 @@ const repo = path.resolve(import.meta.dirname, '../../../..');
 const migrations = path.join(repo, 'apps/api/prisma/migrations');
 const image =
   'postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d';
+const redisImage =
+  'redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed';
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
 const historical = readdirSync(migrations).filter((name) => /^00(?:0[1-9]|1\d|2[01])_/.test(name));
 const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -137,11 +140,12 @@ export async function withSpec009GenerationDatabase<T>(
     runId: string;
     bootstrap: (establishmentId: string) => Promise<string>;
     stopAndObserve: () => Promise<boolean>;
+    redis?: RedisRuntime;
     connect: () => Promise<Client>;
     verifyTarget: (target: string | undefined) => Promise<string>;
     recreateForIsolationTest: () => Promise<void>;
   }) => Promise<T>,
-  options: { omitCreationReceiptsForRecoveryTest?: boolean } = {},
+  options: { omitCreationReceiptsForRecoveryTest?: boolean; redis?: boolean } = {},
 ) {
   if (process.env.NODE_ENV !== 'test' || !/^24\.\d+\.\d+$/.test(process.versions.node))
     throw new Error('Explicit TEST on Node24 required');
@@ -180,9 +184,18 @@ export async function withSpec009GenerationDatabase<T>(
   const secretFile = path.join(root, 'credentials.json'),
     passwordFile = path.join(root, 'pg-password');
   const password = randomBytes(32).toString('base64url');
+  const redisPassword = options.redis ? randomBytes(32).toString('base64url') : '';
+  const redisUrl = options.redis ? `redis://default:${redisPassword}@127.0.0.1:${port + 1}/0` : '';
+  const redisConfigFile = path.join(root, 'redis.conf');
   const connection = `postgresql://spec009_migrator:${password}@127.0.0.1:${port}/${database}`;
   writeFileSync(secretFile, JSON.stringify({ connection }), { mode: 0o600 });
   writeFileSync(passwordFile, password, { mode: 0o600 });
+  if (options.redis)
+    writeFileSync(
+      redisConfigFile,
+      `bind 0.0.0.0\nport 6379\nprotected-mode yes\nrequirepass ${redisPassword}\nmaxmemory 256mb\nmaxmemory-policy allkeys-lru\nmaxclients 32\ndatabases 1\nappendonly no\nsave ""\n`,
+      { mode: 0o600 },
+    );
   const context = { runId, owner, repositoryRoot: repo };
   const manifest = {
     manifestVersion: 1,
@@ -190,7 +203,21 @@ export async function withSpec009GenerationDatabase<T>(
     owner,
     codeSha: (await execute('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim(),
     configurationSha: digest(
-      JSON.stringify({ image, port, maxConnections: 80, memory: 512 * 1024 * 1024 }),
+      JSON.stringify({
+        image,
+        port,
+        maxConnections: 80,
+        memory: 512 * 1024 * 1024,
+        redis: options.redis
+          ? {
+              image: redisImage,
+              port: port + 1,
+              maxmemory: 268435456,
+              maxclients: 32,
+              containerMemory: 536870912,
+            }
+          : null,
+      }),
     ),
     runDirectory: root,
     secretFile,
@@ -400,6 +427,7 @@ export async function withSpec009GenerationDatabase<T>(
   };
   let containerId: string | undefined;
   let client: Client | undefined;
+  let redisRuntime: RedisRuntime | undefined;
   const additionalClients = new Set<Client>();
   let initialized = false;
   try {
@@ -535,6 +563,74 @@ export async function withSpec009GenerationDatabase<T>(
     await verifyContainer();
     await client.connect();
     await client.query('CREATE ROLE spec009_api NOLOGIN');
+    if (options.redis) {
+      const resource = manifest.resources.redis;
+      await event('CONTAINER_INTENT', {
+        name: resource.container,
+        incarnation: resource.incarnation,
+        kind: 'redis',
+      });
+      const redisId = await docker([
+        'create',
+        '--pull=missing',
+        '--name',
+        resource.container,
+        '--label',
+        `hra.spec009.run=${runId}`,
+        '--label',
+        `hra.spec009.owner=${owner}`,
+        '--label',
+        `hra.spec009.incarnation=${resource.incarnation}`,
+        '--memory',
+        '512m',
+        '--cpus',
+        '1',
+        '-p',
+        `127.0.0.1:${resource.port}:6379`,
+        '--mount',
+        `type=bind,source=${redisConfigFile},target=/run/secrets/redis.conf,readonly`,
+        '--tmpfs',
+        '/data:rw,noexec,nosuid,size=16m',
+        '--entrypoint',
+        '/bin/sh',
+        redisImage,
+        '-c',
+        'cp /run/secrets/redis.conf /tmp/spec009-redis.conf && chown redis:redis /tmp/spec009-redis.conf && chmod 600 /tmp/spec009-redis.conf && exec /usr/local/bin/docker-entrypoint.sh redis-server /tmp/spec009-redis.conf',
+      ]);
+      if (!/^[a-f0-9]{64}$/.test(redisId)) throw new Error('No exact Redis container receipt');
+      const identity = { id: redisId, kind: 'redis', incarnation: resource.incarnation };
+      await event('CONTAINER_CREATED', identity);
+      await ps(
+        `
+        $resource=Get-Spec009Container -Manifest $m -Context $c -Identity $p.identity
+        Assert-Spec009Condition (@($resource.Mounts | Where-Object { $_.Type -eq 'volume' }).Count -eq 0) 'NO_ANONYMOUS_REDIS_VOLUME'
+        Assert-Spec009Condition ($resource.HostConfig.Memory -eq 536870912) 'EXACT_REDIS_CONTAINER_MEMORY'
+      `,
+        {
+          identity,
+        },
+      );
+      await docker(['start', redisId]);
+      const { RedisRuntime } = await import('../../src/shared/cache/redis-runtime.js');
+      redisRuntime = new RedisRuntime({ url: redisUrl, runId, owner });
+      await redisRuntime.start();
+      const readyDeadline = performance.now() + 15000;
+      while (redisRuntime.snapshot().ready !== 5) {
+        if (performance.now() >= readyDeadline) throw new Error('Exclusive Redis readiness failed');
+        await delay(10);
+      }
+      const info = String(await redisRuntime.command(['INFO', 'server']));
+      const version = /^redis_version:([^\r\n]+)/m.exec(info)?.[1];
+      const serverRunId = /^run_id:([a-f0-9]{40})/m.exec(info)?.[1];
+      if (version !== '8.12.0' || !serverRunId)
+        throw new Error('Unexpected exclusive Redis server identity');
+      await event('REDIS_READY', {
+        incarnation: resource.incarnation,
+        serverRunId,
+        version,
+        clients: 5,
+      });
+    }
     const migrate = async (baseline: boolean | 21) => {
       await guard();
       await verifyContainer();
@@ -599,6 +695,7 @@ export async function withSpec009GenerationDatabase<T>(
       connection,
       manifestPath: path.join(root, 'manifest.json'),
       runId,
+      redis: redisRuntime,
       stopAndObserve: async () => {
         const result = await ps(
           `
@@ -700,6 +797,7 @@ export async function withSpec009GenerationDatabase<T>(
     });
   } finally {
     try {
+      await redisRuntime?.close();
       await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
       await client?.end().catch(() => {});
       if (initialized) {
@@ -730,6 +828,7 @@ export async function withSpec009GenerationDatabase<T>(
         additionalClients.clear(); // Container stop proves closure even if the control socket failed.
         await ps('Clear-Spec009Run -Manifest $m -Context $c | Out-Null');
         writeFileSync(passwordFile, '', { mode: 0o600 });
+        if (options.redis) writeFileSync(redisConfigFile, '', { mode: 0o600 });
       }
       for (const name of historical)
         assert.equal(
