@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { createServer, type Server } from 'node:net';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -141,12 +142,19 @@ export async function withSpec009GenerationDatabase<T>(
     bootstrap: (establishmentId: string) => Promise<string>;
     stopAndObserve: () => Promise<boolean>;
     redis?: RedisRuntime;
+    provisionAttempt: number;
+    retryFrom?: { attempt: number; runId: string; directory: string };
     connect: () => Promise<Client>;
     verifyTarget: (target: string | undefined) => Promise<string>;
     recreateForIsolationTest: () => Promise<void>;
   }) => Promise<T>,
-  options: { omitCreationReceiptsForRecoveryTest?: boolean; redis?: boolean } = {},
-) {
+  options: {
+    omitCreationReceiptsForRecoveryTest?: boolean;
+    redis?: boolean;
+    injectPortConflictForRecoveryTest?: boolean;
+    retryFrom?: { attempt: number; runId: string; directory: string };
+  } = {},
+): Promise<T> {
   if (process.env.NODE_ENV !== 'test' || !/^24\.\d+\.\d+$/.test(process.versions.node))
     throw new Error('Explicit TEST on Node24 required');
   const runId = randomUUID(),
@@ -154,6 +162,16 @@ export async function withSpec009GenerationDatabase<T>(
     hraId = randomUUID();
   const owner = 'spec009-generation-tests';
   const root = path.join(os.tmpdir(), `spec009-${runId}`);
+  const relativeRoot = path.relative(repo, root);
+  if (
+    !path.isAbsolute(root) ||
+    relativeRoot === '' ||
+    (!relativeRoot.startsWith('..' + path.sep) && !path.isAbsolute(relativeRoot))
+  )
+    throw new Error('External exclusive TEST root required before writes');
+  const provisionAttempt = options.retryFrom?.attempt ?? 0;
+  if (!Number.isInteger(provisionAttempt) || provisionAttempt < 0 || provisionAttempt > 2)
+    throw new Error('Bounded TEST provision attempts required');
   mkdirSync(root, { mode: 0o700 });
   const database = `hra_test_spec009_${runId.replaceAll('-', '')}`;
   const reservedRanges: [number, number][] = [];
@@ -166,19 +184,27 @@ export async function withSpec009GenerationDatabase<T>(
       if (match) reservedRanges.push([Number(match[1]), Number(match[2])]);
     }
   }
-  const firstCandidate = randomInt(49152, 65000);
-  const port = Array.from(
-    { length: 65000 - 49152 },
-    (_, i) => 49152 + ((firstCandidate - 49152 + i) % (65000 - 49152)),
-  ).find(
+  let ephemeralRange: [number, number] | undefined;
+  if (process.platform === 'linux') {
+    const range = readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8')
+      .trim()
+      .split(/\s+/)
+      .map(Number);
+    if (range.length !== 2 || !range.every(Number.isInteger))
+      throw new Error('Cannot verify host ephemeral port range');
+    ephemeralRange = [range[0]!, range[1]!];
+  }
+  const candidates = Array.from({ length: 65000 - 49152 }, (_, i) => 49152 + i).filter(
     (candidate) =>
+      (!ephemeralRange || candidate > ephemeralRange[1] || candidate + 1 < ephemeralRange[0]) &&
       !reservedRanges.some(
         ([start, end]) =>
           (candidate >= start && candidate <= end) ||
           (candidate + 1 >= start && candidate + 1 <= end),
       ),
   );
-  if (port === undefined) throw new Error('No permitted TEST port outside host reservations');
+  if (candidates.length === 0) throw new Error('No permitted TEST port outside host reservations');
+  const port = candidates[randomInt(0, candidates.length)]!;
   const containerName = `spec009-${runId}-pg`,
     volumeName = `spec009-${runId}-pgdata`;
   const secretFile = path.join(root, 'credentials.json'),
@@ -422,7 +448,13 @@ export async function withSpec009GenerationDatabase<T>(
         .replaceAll(connection, '[TEST_URL]')
         .slice(0, 1000);
       await event('DOCKER_COMMAND_FAILED', { operation: args[0], detail });
-      throw new Error(`Exclusive TEST Docker operation failed: ${detail}`);
+      throw Object.assign(new Error(`Exclusive TEST Docker operation failed: ${detail}`), {
+        code:
+          args[0] === 'start' &&
+          /failed to bind host port.+address already in use|ports are not available/s.test(detail)
+            ? 'SPEC009_TEST_PORT_COLLISION'
+            : undefined,
+      });
     }
   };
   let containerId: string | undefined;
@@ -430,6 +462,9 @@ export async function withSpec009GenerationDatabase<T>(
   let redisRuntime: RedisRuntime | undefined;
   const additionalClients = new Set<Client>();
   let initialized = false;
+  let workStarted = false,
+    retryProvision = false;
+  let portBlocker: Server | undefined;
   try {
     await ps(
       `
@@ -439,7 +474,9 @@ export async function withSpec009GenerationDatabase<T>(
         $rule=New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
         $acl.SetAccessRule($rule); Set-Acl -LiteralPath $m.runDirectory -AclObject $acl
       }
-      $facts=[pscustomobject]@{freeDiskBytes=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($m.runDirectory))).AvailableFreeSpace;requiredDiskBytes=536870912;cpuCount=[Environment]::ProcessorCount;memoryBytes=$p.memoryBytes;occupiedPorts=(@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()|ForEach-Object Port)+@($p.reservedPorts))}
+      $network=[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+      $usedPorts=@($network.GetActiveTcpListeners()|ForEach-Object Port)+@($network.GetActiveTcpConnections()|ForEach-Object { $_.LocalEndPoint.Port })
+      $facts=[pscustomobject]@{freeDiskBytes=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($m.runDirectory))).AvailableFreeSpace;requiredDiskBytes=536870912;cpuCount=[Environment]::ProcessorCount;memoryBytes=$p.memoryBytes;occupiedPorts=(@($usedPorts)+@($p.reservedPorts))}
       Test-Spec009Basic -Manifest $m -Context $c -Facts $facts | Out-Null
       Initialize-Spec009Manifest -Manifest $m -Context $c
     `,
@@ -451,6 +488,12 @@ export async function withSpec009GenerationDatabase<T>(
       },
     );
     initialized = true;
+    if (options.retryFrom)
+      await event('PROVISION_RETRY_FROM', {
+        previousRunId: options.retryFrom.runId,
+        previousDirectory: options.retryFrom.directory,
+        attempt: provisionAttempt,
+      });
     const labels = [
       '--label',
       `hra.spec009.run=${runId}`,
@@ -502,6 +545,14 @@ export async function withSpec009GenerationDatabase<T>(
       });
     };
     await verifyContainer();
+    if (options.injectPortConflictForRecoveryTest) {
+      portBlocker = createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve, reject) => {
+        portBlocker!.once('error', reject);
+        portBlocker!.listen(port, '127.0.0.1', () => resolve());
+      });
+      await event('TEST_PORT_CONFLICT_INJECTED', { port, pid: process.pid });
+    }
     await docker(['start', containerId]);
     const deadline = performance.now() + 15_000;
     for (;;) {
@@ -688,6 +739,7 @@ export async function withSpec009GenerationDatabase<T>(
         throw new Error('Exclusive TEST migration command failed (credentials redacted)');
       }
     };
+    workStarted = true;
     return await work({
       client,
       hraId,
@@ -696,6 +748,8 @@ export async function withSpec009GenerationDatabase<T>(
       manifestPath: path.join(root, 'manifest.json'),
       runId,
       redis: redisRuntime,
+      provisionAttempt,
+      retryFrom: options.retryFrom,
       stopAndObserve: async () => {
         const result = await ps(
           `
@@ -795,8 +849,17 @@ export async function withSpec009GenerationDatabase<T>(
         return next;
       },
     });
+  } catch (error) {
+    const portConflict =
+      (error as { code?: string })?.code === 'SPEC009_TEST_PORT_COLLISION' ||
+      (error instanceof Error && error.message.includes('SPEC009_PORT_OCCUPIED'));
+    if (!workStarted && portConflict && provisionAttempt < 2) {
+      retryProvision = true;
+      if (initialized) await event('PROVISION_RETRY_PORT_CONFLICT', { attempt: provisionAttempt });
+    } else throw error;
   } finally {
     try {
+      if (portBlocker) await new Promise<void>((resolve) => portBlocker!.close(() => resolve()));
       await redisRuntime?.close();
       await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
       await client?.end().catch(() => {});
@@ -826,7 +889,15 @@ export async function withSpec009GenerationDatabase<T>(
         // to PostgreSQL. Clean is exact-ID/owner/incarnation and evidence aware.
         await ps('Stop-Spec009Run -Manifest $m -Context $c');
         additionalClients.clear(); // Container stop proves closure even if the control socket failed.
-        await ps('Clear-Spec009Run -Manifest $m -Context $c | Out-Null');
+        await ps(
+          "$clean=Clear-Spec009Run -Manifest $m -Context $c; Assert-Spec009Condition ($clean.status -ceq 'CLEAN') 'FIXTURE_CLEANUP_UNPROVEN'",
+        );
+        writeFileSync(passwordFile, '', { mode: 0o600 });
+        if (options.redis) writeFileSync(redisConfigFile, '', { mode: 0o600 });
+      } else {
+        // No Docker operation precedes initialized=true. A rejected offline
+        // preflight therefore permits wiping only this attempt's raw secrets.
+        writeFileSync(secretFile, '', { mode: 0o600 });
         writeFileSync(passwordFile, '', { mode: 0o600 });
         if (options.redis) writeFileSync(redisConfigFile, '', { mode: 0o600 });
       }
@@ -839,4 +910,11 @@ export async function withSpec009GenerationDatabase<T>(
       await closeSupervisor();
     }
   }
+  if (retryProvision)
+    return withSpec009GenerationDatabase(work, {
+      ...options,
+      injectPortConflictForRecoveryTest: false,
+      retryFrom: { attempt: provisionAttempt + 1, runId, directory: root },
+    });
+  throw new Error('Exclusive TEST provision did not produce a result');
 }

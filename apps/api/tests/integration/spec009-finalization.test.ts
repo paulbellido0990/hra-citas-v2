@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
@@ -271,3 +271,34 @@ it('recovers exact Docker intents when creation succeeded before the supervisor 
     { omitCreationReceiptsForRecoveryTest: true },
   );
 }, 90_000);
+
+it('finalizes a real port-conflicted provision before creating a fresh run and calls work only once', async () => {
+  let calls = 0;
+  await withSpec009GenerationDatabase(
+    async (fixture) => {
+      calls++;
+      expect(fixture.provisionAttempt).toBe(1);
+      expect(fixture.retryFrom?.runId).not.toBe(fixture.runId);
+      const previous = JSON.parse(
+        readFileSync(path.join(fixture.retryFrom!.directory, 'manifest.json'), 'utf8'),
+      );
+      expect(previous.runId).toBe(fixture.retryFrom!.runId);
+      const events = readFileSync(
+        path.join(fixture.retryFrom!.directory, 'operations.ndjson'),
+        'utf8',
+      )
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(JSON.parse(line).payload));
+      expect(events.some((event) => event.type === 'CONTAINER_REMOVED')).toBe(true);
+      expect(events.some((event) => event.type === 'VOLUME_REMOVED')).toBe(true);
+      expect(events.some((event) => event.type === 'CLEAN_ELIGIBLE')).toBe(true);
+      expect(existsSync(previous.secretFile)).toBe(false);
+      expect((await fixture.client.query('SELECT current_database() AS name')).rows[0].name).toBe(
+        `hra_test_spec009_${fixture.runId.replaceAll('-', '')}`,
+      );
+    },
+    { injectPortConflictForRecoveryTest: true },
+  );
+  expect(calls).toBe(1);
+}, 90000);
