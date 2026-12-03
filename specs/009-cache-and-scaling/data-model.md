@@ -1,6 +1,6 @@
 # SPEC-009 — Modelo de datos e invalidación
 
-Diseño Phase 1; no es migración ni cambio al esquema ejecutable. [Spec](spec.md), [decisiones R1–R10](research.md) y [contratos](contracts/cache-performance.md) gobiernan nombres y límites.
+Diseño Phase 1 remediado el 03/12/2026 sobre Clarify 42533a2; no es migración ni cambio al esquema ejecutable. [Spec](spec.md), [decisiones R1–R10](research.md) y [contratos](contracts/cache-performance.md) gobiernan nombres y límites.
 
 ## 1. Consultas reales y elegibilidad
 
@@ -31,7 +31,7 @@ Relación técnica propuesta cache_generations, aditiva posterior a 0020:
 | generation | bigint positivo, inicial 1, incrementado SQL; decimal string fuera de PostgreSQL | No Number JS ni generación local |
 | updated_at | timestamptz del cambio | Observabilidad interna, sin datos del actor/paciente |
 
-PK (establishment_id, family, shard), 67 filas/HRA: 2 catálogos + 1 control + 64 shards. Sembrar filas en migración técnica antes de habilitar lectores; no crear filas perezosamente con upserts por solicitud. Rol API no borra filas ni resetea generaciones. Si faltan filas, bypass caché y diagnóstico seguro; una restauración TEST exige runId nuevo y namespace exclusivo. Mantener checksums de 0001–0020 y compatibilidad de datos; índices de esta PK no constituyen una optimización especulativa.
+PK (establishment_id, family, shard), 67 filas/HRA: 2 catálogos + 1 control + 64 shards. Backfill en migración para HRA existentes y bootstrap técnico de instalación limpia descrito en §5, siempre antes de habilitar lectores; no crear filas perezosamente con upserts por solicitud. Rol API no borra filas ni resetea generaciones. Si faltan filas, bypass caché y diagnóstico seguro; una restauración TEST exige runId nuevo y namespace exclusivo. Mantener checksums de 0001–0020 y compatibilidad de datos; índices de esta PK no constituyen una optimización especulativa.
 
 Shard = primer entero unsigned de 32 bits del MD5 del UUID de schedule en su representación canónica minúscula, módulo 64. Definir mismo algoritmo en SQL/test/adaptador; usar entero unsigned en ambos. Movimiento de cita ordena y actualiza ambos shards distintos una vez por statement. Lectura de availability inicialmente valida los 64 shards + control en un statement de gate, incluso con filtros: evita inventar un índice de scopes que omita agendas nuevas. No almacena ese vector localmente entre solicitudes. Su costo y amplitud de invalidación son riesgos medibles; solo se afina granularidad después de evidencia y sin perder nuevos candidatos.
 
@@ -76,20 +76,75 @@ Clave: hra:spec009:{runId}:v1:{family}:{vectorDigest}:{queryDigest}. runId es UU
 | payload | Proyección DTO cerrada según contrato de familia; para offer no almacenar asOf de respuesta como dato actual |
 | payloadBytes | Tamaño UTF-8 verificado; envelope completo ≤ 65536 bytes |
 
-Validar estructura, tipos, cardinalidad del array conforme al limit original, integridad de total/cursor/zone, máximos de longitud y campos permitidos antes de deserializar/devolver. No permitir propiedades adicionales sensibles. Entrada corrupta/antigua/oversize → miss + borrado best effort acotado, nunca un 200 inventado. No compression ni serialización binaria nueva. Envelope vacío válido máximo 5 s y fronteras completas.
+Validar estructura, tipos, cardinalidad del array conforme al limit original, integridad de total/cursor/zone, máximos de longitud y campos permitidos antes de deserializar/devolver. No permitir propiedades adicionales sensibles. Entrada corrupta/antigua/oversize → miss + borrado best effort solo auxiliar acotado, nunca un 200 inventado. No compression ni serialización binaria nueva. Envelope vacío válido máximo 5 s y fronteras completas.
 
-Al publicar, recheck vector y vigencia; si cambiaron, descartar. SET solo bajo clave del vector capturado. Publicación Lua incorpora cuota DBSIZE ≤ 4096 y tamaño, además de compare-token si se obtuvo lock de recarga. No existe alias mutable current o generación guardada solo en Redis. SET tardío desconocido no puede poblar vector vigente; quedan residuos inaccesibles hasta TTL/evicción. Límite 4096 incluye envelopes/locks; memoria máxima física 256 MiB y RSS reservado 512 MiB; allkeys-lru puede convertir cualquier resultado en miss seguro.
+Al publicar, recheck vector y vigencia; si cambiaron, descartar. SET solo bajo clave del vector capturado. Publicación Lua incorpora cuota DBSIZE ≤ 4096 y tamaño, además de compare-token obligatorio de lock de publicación auxiliar. NX no coordina ni impide recargas SQL entre APIs; protocolo y plazos en R5. No existe alias mutable current o generación guardada solo en Redis. SET tardío desconocido no puede poblar vector vigente; quedan residuos inaccesibles hasta TTL/evicción. Límite 4096 incluye envelopes/locks; memoria máxima física 256 MiB y RSS reservado 512 MiB; allkeys-lru puede convertir cualquier resultado en miss seguro.
 
 ## 5. Estado de servicio y admisión
 
-NORMAL → DEGRADED al primer timeout/transporte; no offline queue. DEGRADED → RECOVERING tras sonda satisfactoria; tres sondas y control de lectura/renovación coherente → NORMAL. Cualquier fallo vuelve a DEGRADED; cierre → CLOSED bloqueando admisión, drain máximo 250 ms de Redis y destroy restante. Ninguna transición cambia verdad durable ni resultados de commit.
+NORMAL → DEGRADED al primer timeout/transporte; no offline queue. DEGRADED → RECOVERING tras sonda satisfactoria; tres sondas y lectura/renovación coherente → NORMAL. Otro fallo vuelve a DEGRADED; cierre → CLOSED, drain Redis máximo 250 ms y destroy restante. Ninguna transición cambia verdad durable o resultado de commit.
 
-WorkToken es permiso efímero local por clase de trabajo/lease, sin identidad de usuario en métricas. Se mantiene hasta terminar cleanup del lease, no solo hasta enviar HTTP. ReportGuard global usa locks transaccionales PostgreSQL sobre cuatro slots y guard opaco de sesión; se libera automáticamente al cerrar transacción. NotificationLease reserva par R+P antes de abrir clientes y conserva identidad xid/fence, sin reconexión automática.
+WorkToken es permiso local por trabajo/lease, retenido hasta cleanup efectivo, no solo HTTP terminado. NotificationLease reserva R+P antes de abrir y conserva xid/fence. R5/R6 son fuente de cotas; no nuevas conexiones/pools. El ReportGuard transaccional del diseño original queda sustituido por la entidad técnica durable siguiente; no se cambian modelos de negocio/sesión/notificación.
 
-Los valores únicos de recursos están en research.md R5/R6; configuración válida debe probar suma global y reservas. No hay nuevos modelos persistentes de sesión, negocio, notificación o reporte.
+**ReportAdmissionGuard — campos canónicos de 0022.** Una fila por slot global del HRA; la ocupación no pertenece a un pool ni a un run distinto de cuatro slots.
+
+| Campo | Tipo y restricción física | Semántica |
+| --- | --- | --- |
+| establishment_id | UUID NOT NULL, FK hra_establishment sin borrado en cascada | Parte de PK; HRA sintético autorizado |
+| slot | smallint NOT NULL, CHECK 1–4 | PK (establishment_id, slot); exactamente cuatro filas precreadas/HRA |
+| token | UUID nullable, UNIQUE parcial cuando no nulo | Token aleatorio nuevo por petición; propiedad completa, no por retry |
+| session_digest | text nullable, CHECK 64 hex minúsculos cuando ocupado; UNIQUE parcial (establishment_id, session_digest) | SHA-256 de JSON array UTF-8 sin espacios ["spec009-report-session-v1", HRA UUID minúsculo, UUID minúsculo estable de fila sessions] |
+| owner_run_id | UUID nullable | Recurso TEST propietario; no particiona el límite global |
+| owner_instance_id | UUID nullable | Encarnación de arranque API, distinta incluso si se reutiliza PID |
+| acquired_at | timestamptz nullable | Adquisición UTC; nunca fecha de expiración |
+| updated_at | timestamptz NOT NULL | Última transición técnica |
+
+CHECK conjunto: token/session_digest/owner_run_id/owner_instance_id/acquired_at son TODOS NULL (LIBRE) o TODOS NOT NULL (OCUPADO); no estados parciales. Cantidad protegida por PK, CHECK slot y cuatro filas iniciales; rol API no inserta ni borra slots. Acceso de modificación limitado a operaciones técnicas de adquisición/liberación condicionadas, sin UPDATE arbitrario de propietario. No FK al token cookie ni secreto HMAC de arranque: la misma sesión conserva digest tras rotación de cookie/secretos/reinicio. Colisión de digest rechaza conservadoramente, nunca permite concurrencia adicional. No PII, actor clínico, SQL crudo o credenciales.
+
+Migración 0022 inicializa slots de HRA existentes. En instalación limpia con HRA creado por seed después de migrar, el bootstrap explícito con rol de migración inicializa generaciones/slots antes de Start; no upsert perezoso de API. Fuente real: 0002 crea la tabla, synthetic.seed.ts crea HRA después por upsert. Todo camino de Provision/seed/SQL TEST que cree HRA debe ejecutar y verificar ese bootstrap antes de permitir lectores; su ausencia falla cerrado. Bootstrap repetido nunca resetea generaciones ni guard ocupado; filas incompletas o discordantes bloquean inicio y exigen reparación técnica autorizada. Se elige paso explícito de bootstrap en el harness, en lugar de añadir otro trigger sobre establecimiento; singleton y prohibición de lectores previos limitan ese camino. Validar 67 generaciones y cuatro slots exactos. Ausencia/corrupción de estructura o inicialización rechaza admisión y bloquea Ready del laboratorio hasta corregirla mediante operación TEST autorizada.
+
+**Transiciones durables y atómicas.** LIBRE → OCUPADO en transacción breve: try-lock transaccional del digest estable, comprobar sesión ya ocupada, seleccionar slot libre FOR UPDATE SKIP LOCKED, establecer todos los campos y confirmar. Restricciones únicas físicas son la defensa final; lock try fallido o sin slot devuelve admisión propia de la ruta, sin espera de dominio ni conexión mantenida. OCUPADO → LIBRE por CAS de HRA+slot+token+run+encarnación, limpiando todos los campos de propiedad juntos; solo con cierre probado. Nunca OCUPADO(A) → OCUPADO(B) por overwrite. Edad, TTL, heartbeat, COMMIT/ROLLBACK del reporte y abort/fin HTTP no liberan propiedad.
+
+**Estado local acotado por intento.** Reservar antes de claim una entrada, máximo cuatro/API incluidas incertidumbres. ACQUIRE_PENDING → HELD → WORK (eventual RETRY, mismo token) → CLEANUP_PENDING → RELEASE_PENDING → RECONCILED. La entrada conserva token, slot si conocido, digest, owner, todos los intentos/checkouts y sus identidades backend (PID+backend_start+application_name de encarnación), prueba de cleanup, deadline original y próximo intento de reparación. No PIDs como única prueba ni eviction del tracker para admitir más. R6 define canal equitativo A,R,A,C y recuperación de los siete casos, incluida verificación por mantenimiento del cierre incierto del propio canal independiente; ninguna reparación reabre SQL de reporte. Fallos/ACK incierto conservan la entrada, deduplicada, hasta reconciliar.
+
+Ausencia de token solo concluye una adquisición fallida si ya se sabe que su transacción iniciadora no puede confirmar después. Release tardío usa CAS y no puede liberar una propiedad posterior. En cleanup de descarte, socket local cerrado no prueba backend terminado: conservar guard mientras falte la prueba de cierre remoto. En cierre normal, COMMIT/ROLLBACK confirmado y cliente ocioso devuelto liquidan ese intento. Supervisor muerto/inaccesible no autoriza una liberación por edad.
+
+**Migraciones y constraints como incremento.** 0001–0020 conservan bytes/checksums; 0021 generaciones; 0022 guard; 0023/siguiente libre solo si optimización medida lo necesita. Cada provisional solo TEST recreable, sin editar historial de migración. Definitiva desde limpio y upgrade poblado (0020→0021 y 0021→0022), validando datos, restricciones, privilegios y checksums antes del commit lógico; después solo aditivas. No SQL ejecutable en este documento.
 
 ## 6. Evidencia y estados de operación
 
-PerfilRun: SHA de código/configuración, runId, topología, recursos, fases y ventanas; manifiesto inmutable antes de prueba. Intento: actor sintético opaco en artefacto TEST restringido, ordinal, operación, instancia, tiempos, resultado excluyente, correlación, hash de idempotencia y referencia al recibo. No volcar cookies, tokens, CSRF o passwords.
+El manifiesto medido de PerfilRun es inmutable antes de Run; el inventario de procesos/recursos, avances y custodia se registra aparte como eventos operacionales append-only. Datos sintéticos restringidos, sin cookies/tokens/CSRF/passwords en evidencia publicable. La tabla fija nombres canónicos para implementación posterior, no crea otra base de datos.
 
-El ledger del generador y el oráculo SQL son fuentes independientes; distinguir intención emitida, respuesta recibida y confirmación durable. Resultado incierto no se reclasifica como éxito sin conciliación. Reintentos emitidos son intentos distintos y un único resultado durable. Datos de laboratorio tienen acceso restringido, retención máxima inicial 7 días y eliminación exclusiva del run una vez conservado informe agregado; nunca subir credenciales ni artefactos sin sanitizar al repo.
+| Campo de PerfilRun | Tipo/restricción |
+| --- | --- |
+| runId | UUID exclusivo por corrida y namespace TEST; no reutilizar tras restauración |
+| codeSha | SHA Git de 40 hex; revisión medida |
+| configurationSha | SHA-256 de configuración no secreta canónica; 64 hex |
+| topology | Una o dos APIs con UUID de encarnación y endpoints propios verificados |
+| resources | Presupuestos declarados R5/R6, hardware/host generador/servicio y recursos propietarios; sin URLs con contraseña |
+| phases | Secuencia predeclarada de calentamiento/progresión/medida/descenso/drenaje y semilla de pausas |
+| windows | Inicio/corte UTC predeclarados, inicio inclusivo y corte exclusivo; ventana C ≥ 1800 s y muestra de ≥ 2000 activos |
+| clock | Fuente/resolución y evidencia de calibración UTC frente a cronómetro supervisor; discontinuidad invalida evidencia temporal |
+
+| Campo de Intento | Tipo/restricción |
+| --- | --- |
+| attemptId | Identidad única (runId, actorOpaque, ordinal positivo); collector deduplica igualdad y rechaza contenido discordante |
+| operationId | Identificador estático OpenAPI y categoría frecuente/propia/mutación; no URL arbitraria ni ID de paciente |
+| instanceId | UUID de encarnación del destino previsto, cotejado con inventario de arranque; no confundir con VU |
+| emittedAtUtc | Timestamp capturado inmediatamente antes del despacho; EMIT durable en colector restringido |
+| finishedAtUtc | Timestamp de respuesta completa/abandono, nullable mientras en vuelo; FIN no redefine cohorte |
+| elapsedObservedMs | Duración completa observada ≥ 0; si falta FIN conservar cota observada y censura, sin muestra exitosa inventada |
+| operationalOutcome | Nullable mientras en vuelo; al FIN/abandono un resultado observado excluyente: SUCCESS, CONFLICT, SECURITY_DENIED, ABUSE, SATURATION, TECHNICAL_FAILURE, TIMEOUT, INTERRUPTED, INCOMPLETE o UNCERTAIN |
+| httpOutcome | Nullable mientras en vuelo; estado HTTP o ausencia y completitud de transporte; parcial200 no es SUCCESS |
+| durableOutcome | NOT_APPLICABLE, UNRESOLVED, CONFIRMED, NOT_CONFIRMED o INTEGRITY_VIOLATION; reconciliación independiente append-only |
+| acceptanceClass | Nullable mientras en vuelo; SUCCESS, LEGITIMATE_CONFLICT, T, S o OUTSIDE_C; T/S excluyentes para intentos legítimos |
+| legitimacy | Evidencia de intención/credenciales/permisos y causa fixture/servicio/prueba deliberada; no inferirla del HTTP |
+| correlationId | Correlación validada del intento; sin secretos |
+| idempotencyDigest | Hash de intención/reintento cuando corresponda, no clave cruda secreta |
+| receiptRef | Referencia TEST restringida al recibo durable cuando corresponda, sin volcar datos protegidos |
+
+EMIT, FIN y RECONCILE son eventos separados por attemptId. Mientras esté en vuelo, operationalOutcome, decisión de completitud HTTP y acceptanceClass pueden estar pendientes/nulas; no se presume fallo solo por haber emitido. durableOutcome UNRESOLVED no equivale a UNCERTAIN observado. FIN/abandono fija la observación; si falta FIN al vencer drenaje, registrar INTERRUPTED/UNCERTAIN y T con censura. Una conciliación favorable posterior no lo rebaja. Un retry HTTP público añade ordinal; retry interno del mismo intento conserva identidad. Cohorte por emittedAtUtc en [inicio,corte); respuesta posterior queda dentro. Sin FIN tras drenaje: conservar intento/censura/T, no excluirlo. No usar timestamp final http_req_* para seleccionar cohorte, http_req_failed para calcular T/S ni SharedArray como contador mutable.
+
+N de mezcla cuenta todos los F/P/M emitidos; L identifica intentos legítimos según evidencia predeclarada y oráculo, sin retirarlos por defectos del servicio. Seguridad deliberada va en fase separada; fixture inválido que impide actividad invalida corrida, no salva aceptación cambiando denominadores. S = rechazo inesperado de saturación; el mismo intento no integra T. T conserva los demás fallos ratificados, incluidos incorrectos401/403 y parcial200. Una conciliación favorable modifica durableOutcome, nunca borra T/S observado; una invalidez descubierta por oráculo puede añadir fallo antes desconocido. Acceso indebido/duplicación/pérdida impiden aceptar independientemente de tasa.
+
+**Finalización y custodia.** Resultado ACCEPT, integridad y finalización son dimensiones distintas: detenido/limpio/custodia/fallo de cierre no equivalen a aprobado. Custodia mínima registra custodio, runId/identidades/ubicación, motivo, intentos pendientes, condición de disposición y vencimiento original de siete días. Stop sigue siendo ejecutable; Clean rechaza destrucción de evidencia necesaria. Escalar antes del vencimiento cualquier conflicto al propietario; reintento no renueva retención. Nunca publicar secretos ni afirmar cierre completo con custodia incompatible. Procedimiento ejecutable futuro en quickstart §7, sin ampliar retención por decisión técnica.
