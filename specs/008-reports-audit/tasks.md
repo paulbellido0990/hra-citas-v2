@@ -335,3 +335,12 @@ Dentro de cada fase respetar las dependencias declaradas en las tareas. Los camb
 ## Notes
 
 El registro de cada comprobación distingue ejecución automatizada de evidencia humana. Un fallo real bloquea el incremento afectado y se documenta con correlación o evidencia sintética. Los límites y políticas de R1–R5 tienen como fuente [research.md](research.md), las restricciones de campos se interpretan en [data-model.md](data-model.md) y las proyecciones completas en [OpenAPI](contracts/reports-openapi.json).
+
+
+## Phase 10: Convergence
+
+- [ ] T063 Cerrar la auditoría de rechazos de exportación que se resuelven en el parser JSON o en la protección CSRF antes del controlador. Conservar correlación, metadatos mínimos, presupuesto de la operación y respuestas contratadas. Agregar pruebas de regresión que comprueben evidencia y ausencia de entrega protegida. CV-008-01, HIGH, FR-011, SC-007, R1/R4, T035/T045 (partial).
+- [ ] T064 Gestionar errores de clientes ociosos del pool compartido desde su creación, antes de la primera conexión Prisma. Verificar que una sonda satisfactoria en frío seguida de pérdida de persistencia conserva health y permite recuperar readiness, usando el contexto real y sin añadir un listener en la prueba para suplir al producto. CV-008-02, HIGH, FR-014, AC-002, SC-006, R5, T018/T019 (partial).
+- [ ] T065 Asociar programáticamente los errores de validación de fechas a los controles afectados en ambos tableros. Conservar el foco del aviso y comprobar la asociación tras un rango inválido y su corrección. CV-008-03, HIGH, FR-018, AC-020, SC-010, T055/T056 (partial).
+- [ ] T066 Ajustar la admisión y el último offset de reportFilterOptions al contrato vigente. Acreditar una respuesta documentada bajo contención y que nextOffset es utilizable y nunca supera 10000, con correlación, evidencia y una prueba de frontera. CV-008-04, MEDIUM, FR-008/011, R1, reportFilterOptions, T033/T036/T058 (contradicts).
+- [ ] T067 Preservar el 413 contractual del PUT de concesiones cuando el parser rechaza un cuerpo sobredimensionado. Comprobar el JSON de error cerrado, no-store, correlación y ausencia de mutación. CV-008-05, MEDIUM, R4, setReportScope, T006/T008/T058 (contradicts).
