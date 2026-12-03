@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export type WorkClass = 'foreground' | 'background' | 'report' | 'independent' | 'readiness';
@@ -166,6 +167,41 @@ export class WorkToken {
 
 /** SQL permits account for work through confirmed cleanup. A local socket end
  * merely enables an independent proof; it never releases a discarded lease. */
+export class NotificationLease {
+  private sealed = false;
+  private released = false;
+  private readonly live = new Set<string>();
+  constructor(
+    readonly kind: 'pair' | 'recovery',
+    private readonly release: () => void,
+  ) {}
+  bind<T extends EventEmitter>(slot: 'R' | 'P' | 'recovery', client: T): T {
+    if (
+      this.sealed ||
+      this.released ||
+      this.live.has(slot) ||
+      (this.kind === 'pair' ? slot === 'recovery' : slot !== 'recovery')
+    )
+      throw new ResourceBusy();
+    this.live.add(slot);
+    client.once('end', () => {
+      this.live.delete(slot);
+      this.check();
+    });
+    return client;
+  }
+  seal() {
+    this.sealed = true;
+    this.check();
+  }
+  private check() {
+    if (this.sealed && this.live.size === 0 && !this.released) {
+      this.released = true;
+      this.release();
+    }
+  }
+}
+
 export class ResourceAdmission {
   private readonly storage = new AsyncLocalStorage<Scope>();
   private readonly http = new Gate(256, 128);
@@ -179,6 +215,8 @@ export class ResourceAdmission {
   private readonly tokens = new Set<WorkToken>();
   private readonly identities = new WeakMap<object, BackendIdentity>();
   private reconciling?: Promise<void>;
+  private closed = false;
+  private readonly notifications = { pair: 0, recovery: 0 };
   constructor(readonly options: ResourceOptions) {
     if (process.env.NODE_ENV !== 'test' || !/^24\./.test(process.versions.node))
       throw new Error('Explicit Node24 TEST required for resource admission.');
@@ -187,12 +225,29 @@ export class ResourceAdmission {
   }
   snapshot() {
     return {
+      notifications: { ...this.notifications },
       sql: Object.fromEntries(
         Object.entries(this.gates).map(([kind, gate]) => [kind, gate.active]),
       ) as Record<WorkClass, number>,
       http: { active: this.http.active, waiting: this.http.waiting.length },
       pendingCleanup: [...this.tokens].filter((token) => token.state === 'CLEANUP_PENDING').length,
     };
+  }
+  reserveNotification(kind: 'pair' | 'recovery'): NotificationLease {
+    const scope = this.storage.getStore();
+    if (
+      this.closed ||
+      scope?.kind === 'independent' ||
+      [...(scope?.tracker.tokens ?? [])].some((token) => token.state === 'HELD') ||
+      this.notifications[kind] !== 0
+    )
+      throw new ResourceBusy();
+    scope?.http?.attach();
+    this.notifications[kind] = kind === 'pair' ? 2 : 1;
+    return new NotificationLease(kind, () => {
+      this.notifications[kind] = 0;
+      scope?.http?.detach();
+    });
   }
   async acquireHttp(options: ScopeOptions = {}) {
     const release = await this.http.take(
@@ -329,6 +384,7 @@ export class ResourceAdmission {
     return this.reconciling;
   }
   close() {
+    this.closed = true;
     this.http.close();
     for (const gate of Object.values(this.gates)) gate.close();
   }

@@ -168,6 +168,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const notificationAttempts = new NotificationAttemptService(
     env.DATABASE_URL,
     notificationEvidence,
+    undefined,
+    db.resources,
   );
   const notificationCaptures = new DemoMailCaptureRepository(
     env.CSRF_SECRET,
@@ -177,6 +179,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const notificationRecovery = new NotificationRecoveryService(
     env.DATABASE_URL,
     notificationEvidence,
+    undefined,
+    db.resources,
   );
   const notificationDispatch = new NotificationDispatchService(
     db.prisma,

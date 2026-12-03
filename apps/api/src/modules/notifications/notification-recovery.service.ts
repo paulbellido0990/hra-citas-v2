@@ -1,3 +1,4 @@
+import type { ResourceAdmission } from '../../shared/db/resource-admission.js';
 import { Client } from 'pg';
 import type { NotificationReason, NotificationState } from '../../generated/prisma/client.js';
 import { acquirePgEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
@@ -23,6 +24,7 @@ export class NotificationRecoveryService {
     private readonly connectionString: string,
     private readonly evidence: NotificationEvidenceRepository,
     private readonly test?: TestOptions,
+    private readonly resources?: ResourceAdmission,
   ) {
     if (test) {
       const url = new URL(test.url);
@@ -37,13 +39,18 @@ export class NotificationRecoveryService {
   }
 
   async recover(notificationId: string): Promise<RecoveryOutcome> {
+    const lease = this.resources?.reserveNotification('recovery');
     const c = new Client({
       connectionString: this.connectionString,
       connectionTimeoutMillis: 1000,
+      ...(this.resources
+        ? { application_name: `spec009-notify:${this.resources.options.instanceId}` }
+        : {}),
     });
+    lease?.bind('recovery', c);
     c.on('error', () => {});
-    await c.connect();
     try {
+      await c.connect();
       const clockExpr = this.test?.useResourceClock ? 'spec007_test_now()' : 'clock_timestamp()';
       if (this.test) {
         const db = await c.query<{ name: string }>('SELECT current_database() AS name');
@@ -419,6 +426,7 @@ export class NotificationRecoveryService {
       await c.query('ROLLBACK').catch(() => {});
       throw error;
     } finally {
+      lease?.seal();
       await c.end().catch(() => {});
     }
   }
