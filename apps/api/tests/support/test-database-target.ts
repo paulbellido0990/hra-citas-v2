@@ -135,10 +135,12 @@ export async function withSpec009GenerationDatabase<T>(
     manifestPath: string;
     runId: string;
     bootstrap: (establishmentId: string) => Promise<string>;
+    stopAndObserve: () => Promise<boolean>;
     connect: () => Promise<Client>;
     verifyTarget: (target: string | undefined) => Promise<string>;
     recreateForIsolationTest: () => Promise<void>;
   }) => Promise<T>,
+  options: { omitCreationReceiptsForRecoveryTest?: boolean } = {},
 ) {
   if (process.env.NODE_ENV !== 'test' || !/^24\.\d+\.\d+$/.test(process.versions.node))
     throw new Error('Explicit TEST on Node24 required');
@@ -343,7 +345,8 @@ export async function withSpec009GenerationDatabase<T>(
     ];
     await event('VOLUME_INTENT', { name: volumeName, incarnation });
     await docker(['volume', 'create', ...labels, volumeName]);
-    await event('VOLUME_CREATED', { name: volumeName, incarnation });
+    if (!options.omitCreationReceiptsForRecoveryTest)
+      await event('VOLUME_CREATED', { name: volumeName, incarnation });
     await event('CONTAINER_INTENT', { name: containerName, incarnation, kind: 'postgres' });
     containerId = await docker([
       'create',
@@ -375,7 +378,8 @@ export async function withSpec009GenerationDatabase<T>(
       `cluster_name=spec009-${incarnation}`,
     ]);
     if (!/^[a-f0-9]{64}$/.test(containerId)) throw new Error('No exact Docker container receipt');
-    await event('CONTAINER_CREATED', { id: containerId, kind: 'postgres', incarnation });
+    if (!options.omitCreationReceiptsForRecoveryTest)
+      await event('CONTAINER_CREATED', { id: containerId, kind: 'postgres', incarnation });
     const verifyContainer = async () => {
       await ps('Get-Spec009Container -Manifest $m -Context $c -Identity $p.identity | Out-Null', {
         identity: { id: containerId, kind: 'postgres', incarnation },
@@ -424,6 +428,9 @@ export async function withSpec009GenerationDatabase<T>(
     const url = new URL(connection);
     await verifyCreatedTestDatabase(url, connection, proof);
     client = new Client({ connectionString: connection, connectionTimeoutMillis: 1000 });
+    // Idle transport failures are observed by the fixture's subsequent queries
+    // or explicit Stop proof, including intentional server shutdown in I4.
+    client.on('error', () => {});
     await guard();
     await verifyContainer();
     await client.connect();
@@ -489,6 +496,17 @@ export async function withSpec009GenerationDatabase<T>(
       connection,
       manifestPath: path.join(root, 'manifest.json'),
       runId,
+      stopAndObserve: async () => {
+        const result = await ps(
+          `
+          Stop-Spec009Run -Manifest $m -Context $c
+          $resource=Get-Spec009Container -Manifest $m -Context $c -Identity $p.identity
+          if ($resource -and $resource.State.Running) { 'RUNNING' } else { 'STOPPED' }
+        `,
+          { identity: { id: containerId, kind: 'postgres', incarnation } },
+        );
+        return result === 'STOPPED';
+      },
       bootstrap: async (establishmentId) => {
         await guard();
         await verifyContainer();
@@ -581,6 +599,27 @@ export async function withSpec009GenerationDatabase<T>(
     await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
     await client?.end().catch(() => {});
     if (initialized) {
+      if (options.omitCreationReceiptsForRecoveryTest) {
+        // Safety rollback independent of the assertion under test. Reconcile
+        // only the concrete receipts still held by this live fixture if the
+        // tested supervisor did not recover them itself. No evidence rewrite.
+        await ps(
+          `
+          $events=@(Get-Spec009Events -Manifest $m -Context $c)
+          if (-not @($events | Where-Object { $_.type -eq 'VOLUME_CREATED' }).Count) {
+            Write-Spec009Event -Manifest $m -Context $c -Type 'VOLUME_CREATED' -Data $p.volume
+          }
+          if ($p.container.id -and -not @($events | Where-Object { $_.type -eq 'CONTAINER_CREATED' }).Count) {
+            $null=Get-Spec009Container -Manifest $m -Context $c -Identity $p.container
+            Write-Spec009Event -Manifest $m -Context $c -Type 'CONTAINER_CREATED' -Data $p.container
+          }
+        `,
+          {
+            volume: { name: volumeName, incarnation },
+            container: { id: containerId, kind: 'postgres', incarnation },
+          },
+        );
+      }
       // Stop is independent of failed assertions/migrations and does not connect
       // to PostgreSQL. Clean is exact-ID/owner/incarnation and evidence aware.
       await ps('Stop-Spec009Run -Manifest $m -Context $c');

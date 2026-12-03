@@ -113,11 +113,46 @@ function Start-Spec009BaseProcess {
     }
 }
 
-function Stop-Spec009Run {
+function Resolve-Spec009ResourceIntents {
     param($Manifest, $Context)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
     $events = @(Get-Spec009Events -Manifest $Manifest -Context $Context)
+    # A durable intent precedes creation. Lost ACK/supervisor death can leave a
+    # resource without CREATED. Resolve only that exact name, then prove every
+    # owner/incarnation label before appending its recovered receipt.
+    foreach ($intent in @($events | Where-Object { $_.type -eq 'CONTAINER_INTENT' })) {
+        $identity = $intent.data
+        $expected = $Manifest.resources.($identity.kind)
+        Assert-Spec009Condition ($identity.kind -in @('postgres','redis') -and $identity.name -ceq $expected.container -and $identity.incarnation -ceq $expected.incarnation) 'EXACT_CONTAINER_INTENT'
+        $registered = @($events | Where-Object { $_.type -eq 'CONTAINER_CREATED' -and $_.data.incarnation -ceq $identity.incarnation })
+        if ($registered.Count) { continue }
+        $found = Invoke-Spec009Docker -DockerArguments @('ps','-a','--no-trunc','--format','{{.ID}}','--filter',('name=^/' + $identity.name + '$'))
+        if (-not $found) { continue }
+        $receipt = [pscustomobject]@{id=$found;kind=$identity.kind;incarnation=$identity.incarnation;recovered=$true}
+        $null = Get-Spec009Container -Manifest $Manifest -Context $Context -Identity $receipt
+        Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'CONTAINER_CREATED' -Data $receipt
+    }
+    foreach ($intent in @($events | Where-Object { $_.type -eq 'VOLUME_INTENT' })) {
+        $identity = $intent.data
+        Assert-Spec009Condition ($identity.name -ceq ('spec009-' + $Context.runId + '-pgdata') -and $identity.incarnation -ceq $Manifest.resources.postgres.incarnation) 'EXACT_VOLUME_INTENT'
+        $registered = @($events | Where-Object { $_.type -eq 'VOLUME_CREATED' -and $_.data.name -ceq $identity.name })
+        if ($registered.Count) { continue }
+        $found = Invoke-Spec009Docker -DockerArguments @('volume','ls','--format','{{.Name}}','--filter',('name=^' + $identity.name + '$'))
+        if (-not $found) { continue }
+        Assert-Spec009Condition ($found -ceq $identity.name) 'EXACT_VOLUME_NAME'
+        $volume = @((Invoke-Spec009Docker -DockerArguments @('volume','inspect',$identity.name)) | ConvertFrom-Json)[0]
+        Assert-Spec009Condition ($volume.Name -ceq $identity.name -and $volume.Labels.'hra.spec009.run' -ceq $Context.runId -and $volume.Labels.'hra.spec009.owner' -ceq $Context.owner -and $volume.Labels.'hra.spec009.incarnation' -ceq $identity.incarnation) 'VOLUME_OWNERSHIP'
+        Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'VOLUME_CREATED' -Data @{name=$identity.name;incarnation=$identity.incarnation;recovered=$true}
+    }
+}
+
+function Stop-Spec009Run {
+    param($Manifest, $Context)
+    Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
     $problems = @()
+    try { Resolve-Spec009ResourceIntents -Manifest $Manifest -Context $Context }
+    catch { $problems += 'RESOURCE_RECEIPT_UNPROVEN' }
+    $events = @(Get-Spec009Events -Manifest $Manifest -Context $Context)
     foreach ($event in @($events | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
         $identity = $event.data
         $child = Get-Process -Id $identity.pid -ErrorAction SilentlyContinue

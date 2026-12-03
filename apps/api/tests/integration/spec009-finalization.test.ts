@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
+import { withSpec009GenerationDatabase } from '../support/test-database-target.js';
 
 const repo = path.resolve(import.meta.dirname, '../../../..');
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
@@ -250,3 +251,23 @@ describe('SPEC-009 causal early finalization, Setup only (T007–T009)', () => {
     'failed-mode',
   ])('%s', (mode) => scenario(mode), 30_000);
 });
+
+it('recovers exact Docker intents when creation succeeded before the supervisor could register receipts', async () => {
+  await withSpec009GenerationDatabase(
+    async (fixture) => {
+      expect(await fixture.stopAndObserve()).toBe(true);
+      const events = readFileSync(
+        path.join(path.dirname(fixture.manifestPath), 'operations.ndjson'),
+        'utf8',
+      )
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(JSON.parse(line).payload));
+      expect(events.filter((event) => event.type === 'CONTAINER_CREATED')).toHaveLength(1);
+      expect(events.filter((event) => event.type === 'VOLUME_CREATED')).toHaveLength(1);
+      expect(events.find((event) => event.type === 'CONTAINER_CREATED').data.recovered).toBe(true);
+      expect(events.find((event) => event.type === 'VOLUME_CREATED').data.recovered).toBe(true);
+    },
+    { omitCreationReceiptsForRecoveryTest: true },
+  );
+}, 90_000);
