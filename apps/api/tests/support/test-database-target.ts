@@ -115,7 +115,7 @@ const migrations = path.join(repo, 'apps/api/prisma/migrations');
 const image =
   'postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d';
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
-const historical = readdirSync(migrations).filter((name) => /^00(?:0[1-9]|1\d|20)_/.test(name));
+const historical = readdirSync(migrations).filter((name) => /^00(?:0[1-9]|1\d|2[01])_/.test(name));
 const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const checksums = Object.fromEntries(
   historical.map((name) => [
@@ -130,7 +130,7 @@ export async function withSpec009GenerationDatabase<T>(
   work: (fixture: {
     client: Client;
     hraId: string;
-    migrate: (baseline: boolean) => Promise<void>;
+    migrate: (baseline: boolean | 21) => Promise<void>;
     connection: string;
     manifestPath: string;
     runId: string;
@@ -428,23 +428,29 @@ export async function withSpec009GenerationDatabase<T>(
     await verifyContainer();
     await client.connect();
     await client.query('CREATE ROLE spec009_api NOLOGIN');
-    const migrate = async (baseline: boolean) => {
+    const migrate = async (baseline: boolean | 21) => {
       await guard();
       await verifyContainer();
       await verifyCreatedTestDatabase(url, connection, proof);
-      const configPath = path.join(root, baseline ? 'baseline.config.ts' : 'current.config.ts');
-      const migrationPath = baseline ? path.join(root, 'baseline/migrations') : migrations;
-      const schemaPath = baseline
-        ? path.join(root, 'baseline/schema.prisma')
+      const cut = baseline === true ? 20 : baseline === 21 ? 21 : undefined;
+      const configPath = path.join(root, cut ? `cut-${cut}.config.ts` : 'current.config.ts');
+      const migrationPath = cut ? path.join(root, `cut-${cut}/migrations`) : migrations;
+      const schemaPath = cut
+        ? path.join(root, `cut-${cut}/schema.prisma`)
         : path.join(repo, 'apps/api/prisma/schema.prisma');
-      if (baseline) {
+      if (cut) {
         mkdirSync(path.dirname(schemaPath), { recursive: true });
         writeFileSync(
           schemaPath,
-          (await execute('git', ['show', 'main:apps/api/prisma/schema.prisma'], { cwd: repo }))
-            .stdout,
+          (
+            await execute(
+              'git',
+              ['show', `${cut === 20 ? 'main' : 'a12f21a'}:apps/api/prisma/schema.prisma`],
+              { cwd: repo },
+            )
+          ).stdout,
         );
-        for (const name of historical)
+        for (const name of historical.filter((name) => Number(name.slice(0, 4)) <= cut))
           cpSync(path.join(migrations, name), path.join(migrationPath, name), { recursive: true });
         cpSync(
           path.join(migrations, 'migration_lock.toml'),

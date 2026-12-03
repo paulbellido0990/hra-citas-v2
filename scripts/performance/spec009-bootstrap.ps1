@@ -22,7 +22,16 @@ $actual = Invoke-Spec009Docker -DockerArguments ($prefix + @("SELECT current_dat
 $expected = $run.resources.postgres.database + '|' + $databases[0].data.databaseOid + '|' + $MigratorRole
 Assert-Spec009Condition ($actual -ceq $expected) 'DATABASE_INCARNATION_OR_ROLE'
 $null = Invoke-Spec009Docker -DockerArguments ($prefix + @("SELECT public.spec009_bootstrap_cache_generations('$EstablishmentId'::uuid)"))
+$hasGuards = Invoke-Spec009Docker -DockerArguments ($prefix + @("SELECT to_regclass('public.report_admission_guard') IS NOT NULL"))
+if ($hasGuards -ceq 't') {
+    $null = Invoke-Spec009Docker -DockerArguments ($prefix + @("SELECT public.spec009_bootstrap_report_guards('$EstablishmentId'::uuid)"))
+    $slots = Invoke-Spec009Docker -DockerArguments ($prefix + @("SELECT count(*) FROM public.report_admission_guard WHERE establishment_id='$EstablishmentId'::uuid"))
+    Assert-Spec009Condition ($slots -ceq '4') 'GUARD_BOOTSTRAP_INCOMPLETE'
+}
 $count = Invoke-Spec009Docker -DockerArguments ($prefix + @("SELECT count(*) FROM public.cache_generations WHERE establishment_id='$EstablishmentId'::uuid"))
 Assert-Spec009Condition ($count -ceq '67') 'GENERATION_BOOTSTRAP_INCOMPLETE'
 Write-Spec009Event -Manifest $run -Context $context -Type 'GENERATION_BOOTSTRAP_VERIFIED' -Data @{establishmentId=$EstablishmentId;count=67}
-'BOOTSTRAP_GENERATIONS_67_PASS'
+if ($hasGuards -ceq 't') {
+    Write-Spec009Event -Manifest $run -Context $context -Type 'GUARD_BOOTSTRAP_VERIFIED' -Data @{establishmentId=$EstablishmentId;count=4}
+    'BOOTSTRAP_GENERATIONS_67_GUARDS_4_PASS'
+} else { 'BOOTSTRAP_GENERATIONS_67_PASS' }

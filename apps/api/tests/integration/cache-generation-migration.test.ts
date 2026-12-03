@@ -16,7 +16,7 @@ const insertHra = async (client: Client, id: string) => {
 describe('SPEC-009 migration 0021 and bootstrap (T011/T013/T014)', () => {
   it('installs cleanly, bootstraps 67 rows after seed, preserves generations and API privileges', async () => {
     await withSpec009GenerationDatabase(async ({ client, hraId, migrate, bootstrap }) => {
-      await migrate(false);
+      await migrate(21);
       await insertHra(client, hraId);
       expect(await bootstrap(hraId)).toContain('BOOTSTRAP_GENERATIONS_67_PASS');
       const triggers = await client.query(`
@@ -137,7 +137,7 @@ describe('SPEC-009 migration 0021 and bootstrap (T011/T013/T014)', () => {
       await insertHra(client, hraId);
       const before = (await client.query('SELECT * FROM hra_establishment WHERE id=$1', [hraId]))
         .rows[0];
-      await migrate(false);
+      await migrate(21);
       expect(
         (await client.query('SELECT * FROM hra_establishment WHERE id=$1', [hraId])).rows[0],
       ).toEqual(before);

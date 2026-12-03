@@ -401,25 +401,26 @@ model SyntheticOutbox {
 }
 
 model HraEstablishment {
-  cacheGenerations   CacheGeneration[]
-  reportScopes       ReportScope[]
-  referrals          Referral[]
-  referralScopes     ReferralScope[]
-  schedulingPolicies SchedulingPolicyRevision[]
-  physicians         Physician[]
-  schedules          Schedule[]
-  scheduleExceptions ScheduleException[]
-  id                 String                         @id @default(uuid()) @db.Uuid
-  singletonKey       Int                            @unique @default(1) @map("singleton_key") @db.SmallInt
-  institutionalCode  String                         @unique @map("institutional_code") @db.VarChar(32)
-  name               String                         @db.VarChar(160)
-  address            String                         @db.VarChar(255)
-  contactChannel     String                         @map("contact_channel") @db.VarChar(160)
-  generalHours       String                         @map("general_hours") @db.VarChar(160)
-  operationalStatus  EstablishmentOperationalStatus @default(OPERATIONAL) @map("operational_status")
-  isSynthetic        Boolean                        @default(true) @map("is_synthetic")
-  createdAt          DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reportAdmissionGuards ReportAdmissionGuard[]
+  cacheGenerations      CacheGeneration[]
+  reportScopes          ReportScope[]
+  referrals             Referral[]
+  referralScopes        ReferralScope[]
+  schedulingPolicies    SchedulingPolicyRevision[]
+  physicians            Physician[]
+  schedules             Schedule[]
+  scheduleExceptions    ScheduleException[]
+  id                    String                         @id @default(uuid()) @db.Uuid
+  singletonKey          Int                            @unique @default(1) @map("singleton_key") @db.SmallInt
+  institutionalCode     String                         @unique @map("institutional_code") @db.VarChar(32)
+  name                  String                         @db.VarChar(160)
+  address               String                         @db.VarChar(255)
+  contactChannel        String                         @map("contact_channel") @db.VarChar(160)
+  generalHours          String                         @map("general_hours") @db.VarChar(160)
+  operationalStatus     EstablishmentOperationalStatus @default(OPERATIONAL) @map("operational_status")
+  isSynthetic           Boolean                        @default(true) @map("is_synthetic")
+  createdAt             DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   specialties          Specialty[]
   consultationRooms    ConsultationRoom[]
@@ -445,6 +446,21 @@ model CacheGeneration {
 
   @@id([establishmentId, family, shard])
   @@map("cache_generations")
+}
+
+model ReportAdmissionGuard {
+  establishmentId String           @map("establishment_id") @db.Uuid
+  slot            Int              @db.SmallInt
+  token           String?          @db.Uuid
+  sessionDigest   String?          @map("session_digest")
+  ownerRunId      String?          @map("owner_run_id") @db.Uuid
+  ownerInstanceId String?          @map("owner_instance_id") @db.Uuid
+  acquiredAt      DateTime?        @map("acquired_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+  establishment   HraEstablishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([establishmentId, slot])
+  @@map("report_admission_guard")
 }
 
 model Specialty {

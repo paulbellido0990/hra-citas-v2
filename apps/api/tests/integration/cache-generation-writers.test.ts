@@ -15,7 +15,7 @@ const shard = (id: string) =>
 
 it('invalidates all 17 SQL writer tables atomically and rolls generations back with the writer', async () => {
   await withSpec009GenerationDatabase(async (fixture) => {
-    await fixture.migrate(false);
+    await fixture.migrate(21);
     await fixture.verifyTarget(fixture.connection);
     // One bounded maintenance connection; no additional API pool is introduced.
     const pool = new Pool({
@@ -400,7 +400,7 @@ it('invalidates all 17 SQL writer tables atomically and rolls generations back w
 
 it('uses unsigned MD5 schedule shards in SQL and JavaScript without precision loss', async () => {
   await withSpec009GenerationDatabase(async ({ client, migrate }) => {
-    await migrate(false);
+    await migrate(21);
     for (const id of [
       '00000000-0000-4000-8000-000000000001',
       'ffffffff-ffff-4fff-bfff-ffffffffffff',
@@ -416,7 +416,7 @@ it('uses unsigned MD5 schedule shards in SQL and JavaScript without precision lo
 
 it('rejects a restored database incarnation under the old run identity before allowing reuse', async () => {
   await withSpec009GenerationDatabase(async (fixture) => {
-    await fixture.migrate(false);
+    await fixture.migrate(21);
     await fixture.verifyTarget(fixture.connection);
     await fixture.recreateForIsolationTest();
     await expect(fixture.verifyTarget(fixture.connection)).rejects.toThrow(/identity|incarnation/i);
