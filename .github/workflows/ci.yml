@@ -109,6 +109,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Upgrade tests read 0020/0021 schemas by immutable full commit SHA.
+          fetch-depth: 0
 
       - name: Setup Node.js 24 LTS
         uses: actions/setup-node@v4

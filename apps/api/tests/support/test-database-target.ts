@@ -452,7 +452,10 @@ export async function withSpec009GenerationDatabase<T>(
           (
             await execute(
               'git',
-              ['show', `${cut === 20 ? 'main' : 'a12f21a'}:apps/api/prisma/schema.prisma`],
+              [
+                'show',
+                `${cut === 20 ? '67021c71087c928bdde98060acc15947a4ddfd34' : 'a12f21aeff9f82f09dc900c10b9c6ab8a6f37a08'}:apps/api/prisma/schema.prisma`,
+              ],
               { cwd: repo },
             )
           ).stdout,
