@@ -1,3 +1,4 @@
+import type { CacheAside } from '../../shared/cache/cache-aside.js';
 import {
   Prisma,
   type ConsultationRoom,
@@ -138,11 +139,21 @@ function buildRoomPredicates(options: {
   return Prisma.join(clauses, ' AND ');
 }
 
+type RoomPageOptions = {
+  activeOnly: boolean;
+  status: 'ALL' | 'ACTIVE' | 'INACTIVE';
+  specialtyId?: string;
+  search?: string;
+  cursor?: string;
+  limit?: number;
+};
+
 export class ConsultationRoomService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly audit: AuditRepository,
     private readonly clock: () => Date,
+    private readonly cache?: CacheAside,
   ) {}
 
   /**
@@ -213,23 +224,13 @@ export class ConsultationRoomService {
     );
   }
 
-  private async queryPage(
-    tx: Prisma.TransactionClient,
-    options: {
-      activeOnly: boolean;
-      status: 'ALL' | 'ACTIVE' | 'INACTIVE';
-      specialtyId?: string;
-      search?: string;
-      cursor?: string;
-      limit?: number;
-    },
-  ): Promise<ConsultationRoomPageResponseDto> {
+  private async preparePage(tx: Prisma.TransactionClient, options: RoomPageOptions) {
     const establishment = await tx.hraEstablishment.findUnique({
       where: { singletonKey: 1 },
       select: { id: true },
     });
     if (!establishment) {
-      return { items: [], nextCursor: null };
+      return null;
     }
 
     const limit = options.limit ?? 20;
@@ -257,6 +258,16 @@ export class ConsultationRoomService {
       )`;
     }
 
+    return { establishmentId: establishment.id, limit, whereSql, cursorClause };
+  }
+
+  private async queryPage(
+    tx: Prisma.TransactionClient,
+    options: RoomPageOptions,
+  ): Promise<ConsultationRoomPageResponseDto> {
+    const prepared = await this.preparePage(tx, options);
+    if (!prepared) return { items: [], nextCursor: null };
+    const { limit, whereSql, cursorClause } = prepared;
     const rows = await tx.$queryRaw<ConsultationRoomSqlRow[]>`
       SELECT
         r.id,
@@ -289,6 +300,32 @@ export class ConsultationRoomService {
     actor: AccessActor,
     query: ActiveRoomsQuery,
   ): Promise<ConsultationRoomPageResponseDto> {
+    if (this.cache && !query.search)
+      return this.cache.read({
+        family: 'rooms',
+        query,
+        authorize: (tx) => authorizeInTransaction(tx, actor, CATALOG_READ_ACTIVE, this.clock),
+        scope: async (tx) =>
+          (
+            await this.preparePage(tx, {
+              activeOnly: true,
+              status: 'ACTIVE',
+              specialtyId: query.specialtyId,
+              search: query.search,
+              cursor: query.cursor,
+              limit: query.limit,
+            })
+          )?.establishmentId ?? null,
+        load: (tx) =>
+          this.queryPage(tx, {
+            activeOnly: true,
+            status: 'ACTIVE',
+            specialtyId: query.specialtyId,
+            search: query.search,
+            cursor: query.cursor,
+            limit: query.limit,
+          }),
+      });
     return this.prisma.$transaction(async (tx) => {
       await authorizeInTransaction(tx, actor, CATALOG_READ_ACTIVE, this.clock);
       return this.queryPage(tx, {

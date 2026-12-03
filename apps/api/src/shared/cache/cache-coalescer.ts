@@ -56,6 +56,11 @@ export class CacheCoalescer {
     void promise.then(remove, remove);
     return promise;
   }
+  /** A failed leader's access decision is never shared. A follower's own
+   * authorized reload still consumes the same 8+16 origin capacity. */
+  loadOwn<T>(origin: () => Promise<T>): Promise<T> {
+    return this.submit(origin);
+  }
   private submit<T>(origin: () => Promise<T>): Promise<T> {
     if (this.active >= 8 && this.queue.length >= 16)
       return Promise.reject(new Error('CACHE_ORIGIN_SATURATED'));

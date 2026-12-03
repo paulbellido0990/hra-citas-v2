@@ -156,6 +156,7 @@ export async function withSpec009GenerationDatabase<T>(
       instanceId?: string,
     ) => Promise<{ instanceId: string; pid: number; status: string; guardToken?: string }>;
     pausePostgres: (paused: boolean) => Promise<void>;
+    redisControl: (action: 'pause' | 'unpause' | 'restart') => Promise<void>;
     restartGuardSupervisor: () => Promise<void>;
     custodyAndResumeGuard: () => Promise<{
       status: string;
@@ -892,6 +893,18 @@ export async function withSpec009GenerationDatabase<T>(
             crashed.kill();
           });
         await guard();
+      },
+      redisControl: async (action) => {
+        if (!options.redis || !['pause', 'unpause', 'restart'].includes(action))
+          throw new Error('Owned Redis action required');
+        await ps(
+          `$receipts=@(Get-Spec009Events -Manifest $m -Context $c | Where-Object { $_.type -eq 'CONTAINER_CREATED' -and $_.data.kind -eq 'redis' })
+          Assert-Spec009Condition ($receipts.Count -eq 1) 'EXACT_REDIS_RECEIPT'
+          $null=Get-Spec009Container -Manifest $m -Context $c -Identity $receipts[0].data
+          $null=Invoke-Spec009Docker -DockerArguments @($p.action,$receipts[0].data.id)
+          Write-Spec009Event -Manifest $m -Context $c -Type 'REDIS_CONTROL' -Data @{action=$p.action;id=$receipts[0].data.id;incarnation=$receipts[0].data.incarnation}`,
+          { action },
+        );
       },
       pausePostgres: async (paused) => {
         await guard();

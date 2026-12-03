@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { CacheAside } from './shared/cache/cache-aside.js';
+import { RedisRuntime } from './shared/cache/redis-runtime.js';
+import { parseSpec009Configuration } from './config/env.js';
 import { createAdmissionGate } from './shared/http/admission-gate.middleware.js';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -469,8 +473,29 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createReportsRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   apiRouter.use(createReportExportRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
-  const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
-  const consultationRoomService = new ConsultationRoomService(db.prisma, auditRepository, clock);
+  const cacheConfiguration =
+    db.resources && process.env.CACHE_MODE === 'shared'
+      ? parseSpec009Configuration(process.env)
+      : undefined;
+  const cache = cacheConfiguration
+    ? new CacheAside(
+        db,
+        new RedisRuntime({
+          url: cacheConfiguration.REDIS_URL,
+          runId: cacheConfiguration.SPEC009_RUN_ID,
+          owner: db.resources!.options.instanceId,
+        }),
+        cacheConfiguration.SPEC009_RUN_ID,
+        readFileSync(new URL('./shared/cache/cache-quota.lua', import.meta.url), 'utf8'),
+      )
+    : undefined;
+  const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock, cache);
+  const consultationRoomService = new ConsultationRoomService(
+    db.prisma,
+    auditRepository,
+    clock,
+    cache,
+  );
   apiRouter.use(
     createCatalogsRouter({
       authzDeps,
@@ -510,6 +535,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     drainBackgroundWork: async () => {
       await readiness.close();
       await notificationWorker.stop();
+      await cache?.close();
       await contactWork.drain();
       await reportTransactions.close();
     },

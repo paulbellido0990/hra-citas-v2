@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
   existsSync,
@@ -13,6 +14,12 @@ import { createConnection, createServer, type Server } from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Pool } from 'pg';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '../../src/generated/prisma/client.js';
+import { seedSyntheticData } from '../../prisma/seeds/synthetic.seed.js';
+import { generateOpaqueToken } from '../../src/shared/security/tokens.js';
+import { hashPassword } from '../../src/shared/security/password.js';
 import type { withSpec009GenerationDatabase } from './test-database-target.js';
 
 type Fixture = Parameters<Parameters<typeof withSpec009GenerationDatabase>[0]>[0];
@@ -23,6 +30,7 @@ export interface ApiInstance {
   host: string;
   port: number;
   url: string;
+  origin?: string;
   node: string;
   buildDigest: string;
   configurationProof: string;
@@ -39,6 +47,8 @@ export async function startSpec009TwoApis(
   f: Fixture,
   options: {
     fault?: 'second-exit' | 'second-port' | 'second-secret';
+    cacheMode?: 'off' | 'shared';
+    prepare?: () => Promise<void>;
   } = {},
 ) {
   if (!f.apiTargets || f.apiTargets.length !== 2 || !f.redisUrl)
@@ -71,6 +81,7 @@ export async function startSpec009TwoApis(
     [f.hraId],
   );
   await f.bootstrap(f.hraId);
+  await options.prepare?.();
   // Migrator provisions once; actual API logins cannot bootstrap or mutate the
   // technical tables. Business writes retain the security-definer triggers.
   const password = randomBytes(32).toString('hex');
@@ -91,7 +102,7 @@ export async function startSpec009TwoApis(
     DATABASE_URL: apiConnection.href,
     REDIS_URL: f.redisUrl,
     SPEC009_RUN_ID: f.runId,
-    CACHE_MODE: 'off',
+    CACHE_MODE: options.cacheMode ?? 'off',
     CACHE_NAMESPACE: `hra:spec009:${f.runId}:v1`,
     CSRF_SECRET: randomBytes(32).toString('hex'),
     MFA_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
@@ -108,6 +119,8 @@ export async function startSpec009TwoApis(
   const privateFiles: string[] = [];
   const proofDirectory = path.join(root, 'backend-proofs');
   mkdirSync(proofDirectory, { mode: 0o700 });
+  const controlDirectory = path.join(root, 'cache-controls');
+  mkdirSync(controlDirectory, { mode: 0o700 });
   const instances = f.apiTargets.map((target, index) => {
     const prefix = path.join(root, `api-${index}`);
     const api = {
@@ -130,6 +143,7 @@ export async function startSpec009TwoApis(
       fault: index === 1 && options.fault === 'second-exit',
       buildDigest,
       proofDirectory,
+      control: path.join(controlDirectory, String(index)),
       ...api,
     });
     privateFiles.push(api.privateConfig);
@@ -142,6 +156,8 @@ export async function startSpec009TwoApis(
       import {createHmac} from 'node:crypto';
       import {setTimeout as delay} from 'node:timers/promises';
       import path from 'node:path';
+      import {CacheCoalescer} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/cache/cache-coalescer.js')).href)};
+      import {RedisRuntime} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/cache/redis-runtime.js')).href)};
       import {parseEnv} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'config/env.js')).href)};
       import {createDatabaseContext} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/db/prisma.js')).href)};
       import {startServer} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'server.js')).href)};
@@ -153,6 +169,33 @@ export async function startSpec009TwoApis(
       if(!existsSync(cfg.registration)||readFileSync(cfg.registration,'utf8')!==instanceId||runId!==cfg.shared.SPEC009_RUN_ID) process.exit(2);
       Object.assign(process.env,cfg.shared,{SPEC009_INSTANCE_ID:instanceId,API_PORT:String(cfg.port)});
       const env=parseEnv(process.env);
+      async function barrier(phase) {
+        const arm=cfg.control+'.arm';
+        if(!existsSync(arm)) return;
+        const plan=JSON.parse(readFileSync(arm,'utf8'));if(plan.phase!==phase)return;
+        renameSync(arm,cfg.control+'.active');
+        writeFileSync(cfg.control+'.arrived.tmp',JSON.stringify({phase,pid:process.pid,instanceId}));renameSync(cfg.control+'.arrived.tmp',cfg.control+'.arrived');
+        const end=performance.now()+750;
+        while(!existsSync(cfg.control+'.release')&&performance.now()<end)await delay(1);
+        if(!existsSync(cfg.control+'.release'))throw Error('TEST_BARRIER_NOT_RELEASED');
+        for(const suffix of ['.active','.release']){try{unlinkSync(cfg.control+suffix)}catch{}}
+        return plan;
+      }
+      const coalesce=CacheCoalescer.prototype.load;
+      CacheCoalescer.prototype.load=function(key,origin){
+        const result=coalesce.call(this,key,origin);
+        if(this.snapshot().followers>0)writeFileSync(cfg.control+'.follower','FOLLOWER');
+        return result;
+      };
+      const command=RedisRuntime.prototype.command;
+      RedisRuntime.prototype.command=async function(args,budget){
+        const plan=args[0]==='EVAL'&&args[5]==='publish'?await barrier('publish'):undefined;
+        const result=await command.call(this,args,budget);
+        if(args[0]==='GET')await barrier('get');
+        if(plan?.fault==='ack-lost')throw Error('TEST_ACK_LOST_AFTER_REAL_PUBLISH');
+        return result;
+      };
+
       let ordinal=0,closing=false;
       const db=createDatabaseContext(env.DATABASE_URL,{resources:{runId,instanceId,verifyClosed:async(identity)=>{
         if(closing) return false;
@@ -164,6 +207,24 @@ export async function startSpec009TwoApis(
         for(const suffix of ['.request','.reply']) {try{unlinkSync(filename+suffix)}catch{}}
         return result;
       }}});
+      const transaction=db.prisma.$transaction.bind(db.prisma);
+      db.prisma.$transaction=(work,opts)=>{
+        if(typeof work!=='function'||opts?.isolationLevel!=='RepeatableRead')return transaction(work,opts);
+        return (async()=>{await barrier('origin');return transaction(async(tx)=>{
+          const read=tx.$queryRaw.bind(tx);
+          const instrumented=new Proxy(tx,{get(target,key){
+            if(key==='$queryRaw')return async(...args)=>{
+              const result=await read(...args);
+              const query=args[0]?.text||args[0]?.sql||args[0]?.join?.('')||'';
+              if(query.includes('cache_generations'))await barrier('snapshot');
+              if(/FROM\\s+(specialties|consultation_rooms)/i.test(query)&&/LIMIT/i.test(query))await barrier('page');
+              return result;
+            };
+            const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+          }});
+          return work(instrumented);
+        },opts);})();
+      };
       await db.prisma.$connect();
       const bootstrap=await db.resources.scope('foreground',async()=>{
         const sql=await db.pool.connect();try {
@@ -307,10 +368,49 @@ export async function startSpec009TwoApis(
     );
   }
   return {
-    instances: acknowledgements,
+    instances: acknowledgements.map((api) => ({ ...api, origin: shared.WEB_BASE_URL })),
     operationsPath: path.join(root, 'operations.ndjson'),
     close,
     observeClosed,
+    arm: (
+      phase: 'get' | 'publish' | 'snapshot' | 'page' | 'origin',
+      index = 0,
+      fault?: 'ack-lost',
+    ) => {
+      if (!Number.isInteger(index) || index < 0 || index > 1)
+        throw new Error('Exact API slot required');
+      const control = path.join(controlDirectory, String(index));
+      if (existsSync(control + '.arm') || existsSync(control + '.active'))
+        throw new Error('One bounded barrier per API');
+      if (existsSync(control + '.release')) unlinkSync(control + '.release');
+      if (existsSync(control + '.follower')) unlinkSync(control + '.follower');
+      if (existsSync(control + '.arrived')) unlinkSync(control + '.arrived');
+      write(control + '.arm', { phase, fault });
+      return {
+        wait: async () => {
+          const end = performance.now() + 1500;
+          while (!existsSync(control + '.arrived') && performance.now() < end) await delay(5);
+          if (!existsSync(control + '.arrived'))
+            throw new Error('CACHE_' + phase.toUpperCase() + '_BARRIER_ABSENT');
+          return JSON.parse(readFileSync(control + '.arrived', 'utf8')) as {
+            phase: string;
+            pid: number;
+            instanceId: string;
+          };
+        },
+        arrived: () => existsSync(control + '.arrived'),
+        follower: async () => {
+          const end = performance.now() + 500;
+          while (!existsSync(control + '.follower') && performance.now() < end) await delay(1);
+          if (!existsSync(control + '.follower')) throw new Error('COALESCED_FOLLOWER_ABSENT');
+        },
+        cancel: () => {
+          if (existsSync(control + '.arm')) unlinkSync(control + '.arm');
+          writeFileSync(control + '.release', 'RELEASE', { mode: 0o600 });
+        },
+        release: () => writeFileSync(control + '.release', 'RELEASE', { mode: 0o600 }),
+      };
+    },
     proveReusedPidRejected: async () => {
       const result =
         await f.supervise(`$receipt=@(Get-Spec009Events -Manifest $m -Context $c | Where-Object { $_.type -eq 'PROCESS_CREATED' })[0].data
@@ -324,4 +424,120 @@ export async function startSpec009TwoApis(
       return result === 'REJECTED_WITHOUT_SIGNAL';
     },
   };
+}
+
+/** One sequential maintenance connection, closed before opening either API.
+ * Reuses the normal seed and real account/session constraints; no personal env. */
+export async function withSpec009Oracle<T>(
+  f: Fixture,
+  work: (prisma: PrismaClient) => Promise<T>,
+): Promise<T> {
+  await f.verifyTarget(f.connection);
+  const pool = new Pool({
+    connectionString: f.connection,
+    max: 1,
+    connectionTimeoutMillis: 1000,
+    application_name: 'spec009-maintenance-oracle',
+  });
+  pool.on('error', () => {});
+  const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+  try {
+    return await work(prisma);
+  } finally {
+    await prisma.$disconnect();
+    await pool.end();
+    const remaining = await f.client.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name='spec009-maintenance-oracle'",
+    );
+    assert.equal(remaining.rows[0].n, 0, 'Oracle closure not proved');
+  }
+}
+export async function seedSpec009Actors(f: Fixture) {
+  return withSpec009Oracle(f, async (prisma) => {
+    await seedSyntheticData(prisma);
+    const password = 'Synthetic-spec009-only-password!';
+    const passwordHash = await hashPassword(password);
+    const create = async (role: 'PACIENTE' | 'ADMIN_SEGURIDAD', tag = role.toLowerCase()) => {
+      const account = await prisma.digitalAccount.create({
+        data: {
+          email: tag + '@synthetic.hra.local',
+          passwordHash,
+          status: 'ACTIVE',
+          contactVerifiedAt: new Date(),
+          mfaStatus: role === 'PACIENTE' ? 'NOT_REQUIRED' : 'ENABLED',
+          accountRoles: { create: { role: { connect: { code: role } } } },
+        },
+      });
+      const token = generateOpaqueToken();
+      const session = await prisma.session.create({
+        data: {
+          accountId: account.id,
+          tokenHash: token.tokenHash,
+          authLevel: role === 'PACIENTE' ? 'STANDARD' : 'MFA_VERIFIED',
+          idleExpiresAt: new Date(Date.now() + 1800000),
+          absoluteExpiresAt: new Date(Date.now() + 14400000),
+        },
+      });
+      return {
+        accountId: account.id,
+        sessionId: session.id,
+        cookie: 'hra_sid=' + token.rawToken,
+        password,
+        email: account.email,
+      };
+    };
+    return {
+      patient: await create('PACIENTE'),
+      patient2: await create('PACIENTE', 'patient-second'),
+      admin: await create('ADMIN_SEGURIDAD'),
+    };
+  });
+}
+
+export async function spec009Exchange(
+  api: ApiInstance,
+  cookie: string,
+  route: string,
+  method = 'GET',
+  body?: unknown,
+) {
+  const headers: Record<string, string> = { cookie, 'x-correlation-id': crypto.randomUUID() };
+  if (method !== 'GET' && method !== 'HEAD') {
+    const csrf = await fetch(api.url + '/api/v1/auth/csrf-token', {
+      headers: { cookie },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (csrf.status !== 200) throw new Error('Synthetic CSRF setup rejected');
+    headers.cookie = [cookie, ...csrf.headers.getSetCookie().map((c) => c.split(';')[0])].join(
+      '; ',
+    );
+    headers['x-csrf-token'] = ((await csrf.json()) as { csrfToken: string }).csrfToken;
+    headers.origin = api.origin ?? api.url;
+    headers['content-type'] = 'application/json';
+    headers['idempotency-key'] = crypto.randomUUID();
+  }
+  const reply = await fetch(api.url + '/api/v1' + route, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  return {
+    status: reply.status,
+    headers: reply.headers,
+    body: (await reply.json()) as Record<string, unknown>,
+  };
+}
+export async function waitSpec009Envelope(f: Fixture, family: 'specialties' | 'rooms' | 'offer') {
+  const end = performance.now() + 1600;
+  do {
+    const keys = (await f.redis!.command([
+      'KEYS',
+      `hra:spec009:${f.runId}:v1:${family}:*`,
+    ])) as string[];
+    const payload = keys.filter((k) => !k.endsWith(':publish'));
+    if (payload.length) return payload;
+    await delay(10);
+  } while (performance.now() < end);
+  throw new Error('CACHE_ENVELOPE_NOT_PUBLISHED');
 }

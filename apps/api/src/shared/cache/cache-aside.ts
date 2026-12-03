@@ -1,0 +1,214 @@
+import { HttpError } from '../http/errors.js';
+import { Prisma } from '../../generated/prisma/client.js';
+import type { DatabaseContext } from '../db/prisma.js';
+import { ResourceBusy } from '../db/resource-admission.js';
+import { CacheCoalescer } from './cache-coalescer.js';
+import {
+  cacheTtlMs,
+  decodeCacheEnvelope,
+  encodeCacheEnvelope,
+  type CacheContext,
+} from './cache-envelope.js';
+import { readCacheGenerationVector, type CacheFamily } from './cache-generations.js';
+import { buildCacheKey, canonicalCacheQuery } from './cache-key.js';
+import { CachePublisher, CacheReadAttempt } from './cache-publisher.js';
+import type { RedisRuntime } from './redis-runtime.js';
+
+interface Reader<T> {
+  family: CacheFamily;
+  query: { limit?: number; cursor?: string; search?: string };
+  authorize: (tx: Prisma.TransactionClient) => Promise<void>;
+  /** Uses the domain's existing anchor/predicate rules before GET. */
+  scope: (tx: Prisma.TransactionClient) => Promise<string | null>;
+  load: (tx: Prisma.TransactionClient) => Promise<T>;
+}
+interface Gate {
+  context: CacheContext;
+  now: Date;
+  monotonic: number;
+}
+interface Source<T> {
+  value: T;
+  gate: Gate | null;
+  envelope: string | null;
+}
+
+/** Redis shares only validated institutional projections. Each caller retains
+ * its own primary gate and final authorization, including coalesced followers. */
+export class CacheAside {
+  private readonly origins = new CacheCoalescer();
+  private readonly publisher: CachePublisher;
+  private closed = false;
+  constructor(
+    private readonly db: DatabaseContext,
+    private readonly redis: RedisRuntime,
+    private readonly runId: string,
+    script: string,
+  ) {
+    if (!db.resources) throw new Error('Managed SQL admission required for shared cache');
+    this.publisher = new CachePublisher({ redis, runId, script });
+    void redis.start().catch(() => {});
+  }
+  private async gate<T>(
+    tx: Prisma.TransactionClient,
+    reader: Reader<T>,
+    establishmentId: string,
+  ): Promise<Gate | null> {
+    const vector = await readCacheGenerationVector(
+      (statement) => tx.$queryRaw(statement),
+      establishmentId,
+      reader.family,
+    );
+    if (!vector) return null;
+    const query = canonicalCacheQuery(
+      reader.family,
+      establishmentId,
+      {
+        ...reader.query,
+        limit: reader.query.limit === undefined ? undefined : String(reader.query.limit),
+      },
+      true,
+    );
+    if (!query.eligible) return null;
+    const monotonic = performance.now();
+    const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    if (!clock || !Number.isFinite(clock.now.getTime())) return null;
+    return { context: { ...query, vectorDigest: vector.digest }, now: clock.now, monotonic };
+  }
+  private now(gate: Gate) {
+    return new Date(gate.now.getTime() + performance.now() - gate.monotonic);
+  }
+  private key(gate: Gate) {
+    return buildCacheKey(
+      this.runId,
+      gate.context.family,
+      gate.context.vectorDigest,
+      gate.context.queryDigest,
+    );
+  }
+  private async source<T>(
+    tx: Prisma.TransactionClient,
+    reader: Reader<T>,
+    gate: Gate | null,
+  ): Promise<Source<T>> {
+    const value = await reader.load(tx);
+    if (!gate) return { value, gate, envelope: null };
+    const empty =
+      !!value &&
+      typeof value === 'object' &&
+      'items' in value &&
+      Array.isArray(value.items) &&
+      value.items.length === 0;
+    const observedAt = gate.now.toISOString(),
+      validUntil = new Date(gate.now.getTime() + cacheTtlMs(reader.family, empty)).toISOString();
+    return {
+      value,
+      gate,
+      envelope: encodeCacheEnvelope(gate.context, value, observedAt, validUntil),
+    };
+  }
+  private async snapshot<T>(reader: Reader<T>) {
+    return this.db.prisma.$transaction(
+      async (tx) => {
+        await reader.authorize(tx);
+        const scope = await reader.scope(tx);
+        return this.source(tx, reader, scope ? await this.gate(tx, reader, scope) : null);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+  async read<T>(reader: Reader<T>): Promise<T> {
+    if (this.closed) throw new ResourceBusy();
+    // Starts after HTTP receipt, on the primary. Leases/locks are returned
+    // before any network wait. Missing technical rows bypass cache safely.
+    const initial = await this.db.prisma.$transaction(async (tx) => {
+      await reader.authorize(tx);
+      const scope = await reader.scope(tx);
+      return scope ? this.gate(tx, reader, scope) : null;
+    });
+    if (!initial) return (await this.snapshot(reader)).value;
+    const raw = await new CacheReadAttempt(this.redis).get(this.key(initial));
+    let envelope = decodeCacheEnvelope(raw, initial.context, this.now(initial));
+    if (raw !== null && !envelope) this.publisher.enqueueDeletion(this.key(initial));
+    let origin: Source<T> | undefined;
+    if (!envelope) {
+      try {
+        origin = await this.origins.load(this.key(initial), () => this.snapshot(reader));
+      } catch (error) {
+        if (error instanceof Error && error.message === 'CACHE_ORIGIN_SATURATED')
+          throw new ResourceBusy();
+        if (error instanceof HttpError && [401, 403].includes(error.statusCode))
+          origin = await this.origins.loadOwn(() => this.snapshot(reader));
+        else throw error;
+      }
+      if (origin.gate && origin.envelope)
+        envelope = decodeCacheEnvelope(origin.envelope, origin.gate.context, this.now(origin.gate));
+    }
+    // Final transaction is caller-specific. A shared result never shares access
+    // authority; revoked session/role/grant/MFA cannot inherit another reader.
+    const final = await this.db.prisma.$transaction(
+      async (tx) => {
+        await reader.authorize(tx);
+        const scope = await reader.scope(tx);
+        const current = scope ? await this.gate(tx, reader, scope) : null;
+        const accepted =
+          current && envelope
+            ? decodeCacheEnvelope(JSON.stringify(envelope), current.context, this.now(current))
+            : null;
+        if (accepted) return { value: accepted.payload as T, publication: origin };
+        const source = await this.source(tx, reader, current);
+        return { value: source.value, publication: source };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    const publication = final.publication;
+    if (publication?.gate && publication.envelope)
+      this.publish(publication.gate, publication.envelope);
+    return final.value;
+  }
+  private publish(gate: Gate, envelope: string) {
+    const key = this.key(gate);
+    this.publisher.enqueue({
+      key,
+      lockKey: key + ':publish',
+      envelope,
+      context: gate.context,
+      vectorDigest: gate.context.vectorDigest,
+      validUntil: (JSON.parse(envelope) as { validUntil: string }).validUntil,
+      recheck: async (signal, deadline) => {
+        const work = this.db.resources!.track(
+          'background',
+          () =>
+            this.db.prisma.$transaction(async (tx) => {
+              const vector = await readCacheGenerationVector(
+                (statement) => tx.$queryRaw(statement),
+                gate.context.establishmentId,
+                gate.context.family,
+              );
+              const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+              if (!vector || !clock) throw new Error('CACHE_RECHECK_UNAVAILABLE');
+              return { vectorDigest: vector.digest, now: clock.now };
+            }),
+          { signal, deadline },
+        );
+        try {
+          return await work.result;
+        } finally {
+          await work.cleanup;
+        }
+      },
+    });
+  }
+  snapshotResources() {
+    return {
+      origin: this.origins.snapshot(),
+      publication: this.publisher.snapshot(),
+      redis: this.redis.snapshot(),
+    };
+  }
+  async close() {
+    this.closed = true;
+    await this.publisher.close();
+    await this.redis.close();
+  }
+}
