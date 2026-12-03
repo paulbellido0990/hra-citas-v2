@@ -623,6 +623,7 @@ export async function withSpec009GenerationDatabase<T>(
     };
     const url = new URL(connection);
     await verifyCreatedTestDatabase(url, connection, proof);
+    let recreatedDatabaseOid: string | undefined;
     client = new Client({ connectionString: connection, connectionTimeoutMillis: 1000 });
     // Idle transport failures are observed by the fixture's subsequent queries
     // or explicit Stop proof, including intentional server shutdown in I4.
@@ -944,14 +945,40 @@ export async function withSpec009GenerationDatabase<T>(
           '-Atc',
         ];
         await docker([...control, `DROP DATABASE "${database}"`]);
-        await docker([...control, `CREATE DATABASE "${database}" OWNER spec009_migrator`]);
-        await event('DATABASE_RECREATED_FOR_ISOLATION_NEGATIVE', { database, incarnation });
+        await docker([
+          ...control,
+          `CREATE DATABASE "${database}" OWNER spec009_migrator TEMPLATE template0`,
+        ]);
+        recreatedDatabaseOid = await docker([
+          ...control,
+          `SELECT oid::text FROM pg_database WHERE datname='${database}'`,
+        ]);
+        if (!/^\d+$/.test(recreatedDatabaseOid) || recreatedDatabaseOid === proof.databaseOid)
+          throw new Error('Negative recreation identity not established');
+        await event('DATABASE_RECREATED_FOR_ISOLATION_NEGATIVE', {
+          database,
+          incarnation,
+          oldDatabaseOid: proof.databaseOid,
+          newDatabaseOid: recreatedDatabaseOid,
+          emptyTemplate: 'template0',
+        });
       },
       verifyTarget: async (target) => {
         if (additionalClients.size >= 2) throw new Error('Maintenance budget occupied');
         await guard();
         await verifyContainer();
-        return verifyCreatedTestDatabase(url, target, proof);
+        try {
+          return await verifyCreatedTestDatabase(url, target, proof);
+        } catch (error) {
+          if (recreatedDatabaseOid)
+            await event('DATABASE_REUSE_REJECTED', {
+              database,
+              incarnation,
+              oldDatabaseOid: proof.databaseOid,
+              newDatabaseOid: recreatedDatabaseOid,
+            });
+          throw error;
+        }
       },
       connect: async () => {
         if (additionalClients.size >= 2) throw new Error('Maintenance budget occupied');
