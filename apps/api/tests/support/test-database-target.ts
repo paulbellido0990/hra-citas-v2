@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -234,52 +235,139 @@ export async function withSpec009GenerationDatabase<T>(
       (key) => (process.env[key] ? [[key, process.env[key]!]] : []),
     ),
   );
-  const ps = async (script: string, extra: object = {}) => {
-    return await new Promise<string>((resolve, reject) => {
-      const child = spawn(
-        shell,
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `
-        $ErrorActionPreference='Stop'
-        $p=[Console]::In.ReadToEnd() | ConvertFrom-Json
-        . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-finalization.ps1')
-        . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-preflight.ps1')
+  let worker: ChildProcessWithoutNullStreams | undefined;
+  let workerReady: Promise<void> | undefined;
+  let ordinal = 0;
+  const pending = new Map<
+    number,
+    {
+      resolve: (value: string) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  function rejectPending(error: Error) {
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
+    pending.clear();
+  }
+  function readySupervisor() {
+    if (workerReady) return workerReady;
+    const child = spawn(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+      $ErrorActionPreference='Stop'
+      . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-finalization.ps1')
+      . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-preflight.ps1')
+      [Console]::Out.WriteLine('SPEC009_SUPERVISOR_READY'); [Console]::Out.Flush()
+      while ($null -ne ($line=[Console]::In.ReadLine())) {
+        $p=$line | ConvertFrom-Json
         $m=$p.manifest; $c=$p.context
-        ${script}
-      `,
-        ],
-        { env: { ...childEnvironment, SPEC009_REPO: repo }, stdio: ['pipe', 'pipe', 'pipe'] },
-      );
-      let stdout = '',
-        stderr = '';
-      child.stdout.on('data', (value: Buffer) => {
-        stdout += value.toString('utf8');
-      });
-      child.stderr.on('data', (value: Buffer) => {
-        stderr += value.toString('utf8');
-      });
-      const timeout = setTimeout(() => {
+        try {
+          $output=@(& ([scriptblock]::Create($p.script)))
+          $reply=@{id=$p.id;ok=$true;text=($output | Out-String).Trim();error=''}
+        } catch { $reply=@{id=$p.id;ok=$false;text='';error=$_.Exception.Message} }
+        [Console]::Out.WriteLine(($reply | ConvertTo-Json -Compress)); [Console]::Out.Flush()
+      }
+    `,
+      ],
+      { env: { ...childEnvironment, SPEC009_REPO: repo }, stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    worker = child;
+    workerReady = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
         child.kill();
-        reject(new Error('Owned supervisor deadline exceeded'));
-      }, 30_000);
-      child.once('error', (error) => {
-        clearTimeout(timeout);
+        reject(new Error('Owned supervisor startup deadline exceeded'));
+      }, 25000);
+      const reader = createInterface({ input: child.stdout });
+      reader.on('line', (line) => {
+        if (line === 'SPEC009_SUPERVISOR_READY') {
+          clearTimeout(timer);
+          resolve();
+          return;
+        }
+        try {
+          const reply = JSON.parse(line) as {
+            id: number;
+            ok: boolean;
+            text: string;
+            error: string;
+          };
+          const request = pending.get(reply.id);
+          if (!request) return;
+          clearTimeout(request.timer);
+          pending.delete(reply.id);
+          if (reply.ok) request.resolve(reply.text);
+          else
+            request.reject(
+              new Error(
+                `Owned supervisor rejected operation: ${reply.error.replaceAll(password, '[REDACTED]').replaceAll(connection, '[TEST_URL]').slice(0, 2000)}`,
+              ),
+            );
+        } catch {
+          rejectPending(new Error('Invalid owned supervisor response'));
+          child.kill();
+        }
+      });
+      child.stderr.on('data', () => {});
+      child.stdin.on('error', () => rejectPending(new Error('Owned supervisor input closed')));
+      child.once('error', () => {
+        clearTimeout(timer);
+        reject(new Error('Owned supervisor failed to start'));
+      });
+      child.once('exit', () => {
+        clearTimeout(timer);
+        reader.close();
+        if (worker === child) {
+          worker = undefined;
+          workerReady = undefined;
+        }
+        const error = new Error('Owned supervisor exited');
         reject(error);
+        rejectPending(error);
       });
-      child.once('exit', (code) => {
-        clearTimeout(timeout);
-        if (code === 0) resolve(stdout.trim());
-        else
-          reject(
-            new Error(
-              `Owned supervisor rejected operation: ${stderr.replaceAll(password, '[REDACTED]').slice(0, 2000)}`,
-            ),
-          );
+    });
+    return workerReady;
+  }
+  const ps = async (script: string, extra: object = {}) => {
+    // Keep the existing absolute 30s supervisor operation budget, including
+    // initial startup. One private interpreter avoids repeated cold boots.
+    const deadline = performance.now() + 30000;
+    await readySupervisor();
+    return new Promise<string>((resolve, reject) => {
+      const id = ++ordinal;
+      const child = worker!;
+      const timer = setTimeout(
+        () => {
+          pending.delete(id);
+          reject(new Error('Owned supervisor deadline exceeded'));
+          child.kill();
+        },
+        Math.max(0, deadline - performance.now()),
+      );
+      pending.set(id, { resolve, reject, timer });
+      child.stdin.write(JSON.stringify({ ...extra, manifest, context, script, id }) + '\n');
+    });
+  };
+  const closeSupervisor = async () => {
+    const child = worker;
+    if (!child) return;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error('Owned supervisor close deadline exceeded'));
+      }, 5000);
+      child.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
       });
-      child.stdin.end(JSON.stringify({ manifest, context, ...extra }));
+      child.stdin.end();
     });
   };
   const guard = async () => {
@@ -599,15 +687,16 @@ export async function withSpec009GenerationDatabase<T>(
       },
     });
   } finally {
-    await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
-    await client?.end().catch(() => {});
-    if (initialized) {
-      if (options.omitCreationReceiptsForRecoveryTest) {
-        // Safety rollback independent of the assertion under test. Reconcile
-        // only the concrete receipts still held by this live fixture if the
-        // tested supervisor did not recover them itself. No evidence rewrite.
-        await ps(
-          `
+    try {
+      await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
+      await client?.end().catch(() => {});
+      if (initialized) {
+        if (options.omitCreationReceiptsForRecoveryTest) {
+          // Safety rollback independent of the assertion under test. Reconcile
+          // only the concrete receipts still held by this live fixture if the
+          // tested supervisor did not recover them itself. No evidence rewrite.
+          await ps(
+            `
           $events=@(Get-Spec009Events -Manifest $m -Context $c)
           if (-not @($events | Where-Object { $_.type -eq 'VOLUME_CREATED' }).Count) {
             Write-Spec009Event -Manifest $m -Context $c -Type 'VOLUME_CREATED' -Data $p.volume
@@ -617,23 +706,26 @@ export async function withSpec009GenerationDatabase<T>(
             Write-Spec009Event -Manifest $m -Context $c -Type 'CONTAINER_CREATED' -Data $p.container
           }
         `,
-          {
-            volume: { name: volumeName, incarnation },
-            container: { id: containerId, kind: 'postgres', incarnation },
-          },
-        );
+            {
+              volume: { name: volumeName, incarnation },
+              container: { id: containerId, kind: 'postgres', incarnation },
+            },
+          );
+        }
+        // Stop is independent of failed assertions/migrations and does not connect
+        // to PostgreSQL. Clean is exact-ID/owner/incarnation and evidence aware.
+        await ps('Stop-Spec009Run -Manifest $m -Context $c');
+        additionalClients.clear(); // Container stop proves closure even if the control socket failed.
+        await ps('Clear-Spec009Run -Manifest $m -Context $c | Out-Null');
+        writeFileSync(passwordFile, '', { mode: 0o600 });
       }
-      // Stop is independent of failed assertions/migrations and does not connect
-      // to PostgreSQL. Clean is exact-ID/owner/incarnation and evidence aware.
-      await ps('Stop-Spec009Run -Manifest $m -Context $c');
-      additionalClients.clear(); // Container stop proves closure even if the control socket failed.
-      await ps('Clear-Spec009Run -Manifest $m -Context $c | Out-Null');
-      writeFileSync(passwordFile, '', { mode: 0o600 });
+      for (const name of historical)
+        assert.equal(
+          digest(readFileSync(path.join(migrations, name, 'migration.sql'))),
+          checksums[name],
+        );
+    } finally {
+      await closeSupervisor();
     }
-    for (const name of historical)
-      assert.equal(
-        digest(readFileSync(path.join(migrations, name, 'migration.sql'))),
-        checksums[name],
-      );
   }
 }
