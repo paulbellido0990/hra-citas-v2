@@ -1,3 +1,11 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { Client } from 'pg';
 
 // Receipt of a successful Provision, held outside the measured manifest. Caller
@@ -11,6 +19,7 @@ export interface ExclusiveTestServer {
   host: string;
   port: string;
   systemIdentifier: string;
+  databaseOid: string;
   databaseOwner: string;
 }
 
@@ -63,6 +72,7 @@ export async function verifyCreatedTestDatabase(
       Number(exclusive.port) < 49152 ||
       Number(exclusive.port) > 65535 ||
       !/^\d+$/.test(exclusive.systemIdentifier) ||
+      !/^\d+$/.test(exclusive.databaseOid) ||
       !exclusive.databaseOwner
     )
       throw new Error('Expected the exclusive server provisioned by this SPEC-009 run.');
@@ -83,14 +93,487 @@ export async function verifyCreatedTestDatabase(
         throw new Error('The PostgreSQL server incarnation or owner does not match Provision.');
       }
     }
-    const { rows } = await client.query<{ name: string; owns: boolean }>(
-      `SELECT current_database() AS name, current_user = pg_get_userbyid(datdba) AS owns
+    const { rows } = await client.query<{ name: string; owns: boolean; oid: string }>(
+      `SELECT current_database() AS name, current_user = pg_get_userbyid(datdba) AS owns, oid::text AS oid
        FROM pg_database WHERE datname = current_database()`,
     );
-    if (rows[0]?.name !== expected.pathname.slice(1) || !rows[0].owns)
-      throw new Error('The TEST fixture does not own the database.');
+    if (
+      rows[0]?.name !== expected.pathname.slice(1) ||
+      !rows[0].owns ||
+      (exclusive && rows[0].oid !== exclusive.databaseOid)
+    )
+      throw new Error('The TEST database identity or owner does not match Provision.');
     return rows[0].name;
   } finally {
     await client.end();
+  }
+}
+
+const execute = promisify(execFile);
+const repo = path.resolve(import.meta.dirname, '../../../..');
+const migrations = path.join(repo, 'apps/api/prisma/migrations');
+const image =
+  'postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d';
+const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+const historical = readdirSync(migrations).filter((name) => /^00(?:0[1-9]|1\d|20)_/.test(name));
+const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+const checksums = Object.fromEntries(
+  historical.map((name) => [
+    name,
+    digest(readFileSync(path.join(migrations, name, 'migration.sql'))),
+  ]),
+);
+
+// Each instance is a separate server, volume and run. No inherited maintenance
+// URL, personal env/Compose, or residual TEST database is consulted.
+export async function withSpec009GenerationDatabase<T>(
+  work: (fixture: {
+    client: Client;
+    hraId: string;
+    migrate: (baseline: boolean) => Promise<void>;
+    connection: string;
+    manifestPath: string;
+    runId: string;
+    connect: () => Promise<Client>;
+    verifyTarget: (target: string | undefined) => Promise<string>;
+    recreateForIsolationTest: () => Promise<void>;
+  }) => Promise<T>,
+) {
+  if (process.env.NODE_ENV !== 'test' || !/^24\.\d+\.\d+$/.test(process.versions.node))
+    throw new Error('Explicit TEST on Node24 required');
+  const runId = randomUUID(),
+    incarnation = randomUUID(),
+    hraId = randomUUID();
+  const owner = 'spec009-generation-tests';
+  const root = path.join(os.tmpdir(), `spec009-${runId}`);
+  mkdirSync(root, { mode: 0o700 });
+  const database = `hra_test_spec009_${runId.replaceAll('-', '')}`;
+  const reservedRanges: [number, number][] = [];
+  if (process.platform === 'win32') {
+    const output = (
+      await execute('netsh.exe', ['interface', 'ipv4', 'show', 'excludedportrange', 'protocol=tcp'])
+    ).stdout;
+    for (const line of output.split(/\r?\n/)) {
+      const match = /^\s*(\d+)\s+(\d+)\s*\*?\s*$/.exec(line);
+      if (match) reservedRanges.push([Number(match[1]), Number(match[2])]);
+    }
+  }
+  const firstCandidate = randomInt(49152, 65000);
+  const port = Array.from(
+    { length: 65000 - 49152 },
+    (_, i) => 49152 + ((firstCandidate - 49152 + i) % (65000 - 49152)),
+  ).find(
+    (candidate) =>
+      !reservedRanges.some(
+        ([start, end]) =>
+          (candidate >= start && candidate <= end) ||
+          (candidate + 1 >= start && candidate + 1 <= end),
+      ),
+  );
+  if (port === undefined) throw new Error('No permitted TEST port outside host reservations');
+  const containerName = `spec009-${runId}-pg`,
+    volumeName = `spec009-${runId}-pgdata`;
+  const secretFile = path.join(root, 'credentials.json'),
+    passwordFile = path.join(root, 'pg-password');
+  const password = randomBytes(32).toString('base64url');
+  const connection = `postgresql://spec009_migrator:${password}@127.0.0.1:${port}/${database}`;
+  writeFileSync(secretFile, JSON.stringify({ connection }), { mode: 0o600 });
+  writeFileSync(passwordFile, password, { mode: 0o600 });
+  const context = { runId, owner, repositoryRoot: repo };
+  const manifest = {
+    manifestVersion: 1,
+    runId,
+    owner,
+    codeSha: (await execute('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim(),
+    configurationSha: digest(
+      JSON.stringify({ image, port, maxConnections: 80, memory: 512 * 1024 * 1024 }),
+    ),
+    runDirectory: root,
+    secretFile,
+    environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
+    closure: { retentionDays: 7, stopIndependentOfAccept: true, preservePendingEvidence: true },
+    resources: {
+      postgres: {
+        host: '127.0.0.1',
+        port,
+        database,
+        container: containerName,
+        incarnation,
+        exclusive: true,
+        owner,
+        runId,
+      },
+      redis: {
+        host: '127.0.0.1',
+        port: port + 1,
+        database: 0,
+        container: `spec009-${runId}-redis`,
+        incarnation: randomUUID(),
+        exclusive: true,
+        owner,
+        runId,
+      },
+    },
+    versions: {
+      node: process.versions.node,
+      postgres: '16.16',
+      redis: '8.12.0',
+      redisClient: '6.4.0',
+      k6: '2.4.0',
+    },
+    topology: { instances: 0, scope: 'Migration fixture; no API or capacity campaign' },
+    phases: ['migration'],
+    windows: { scope: 'not an ACCEPT' },
+    clock: { source: 'Node monotonic readiness deadline' },
+  };
+  const childEnvironment = Object.fromEntries(
+    ['PATH', 'SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOME', 'TEMP', 'TMP'].flatMap(
+      (key) => (process.env[key] ? [[key, process.env[key]!]] : []),
+    ),
+  );
+  const ps = async (script: string, extra: object = {}) => {
+    return await new Promise<string>((resolve, reject) => {
+      const child = spawn(
+        shell,
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `
+        $ErrorActionPreference='Stop'
+        $p=[Console]::In.ReadToEnd() | ConvertFrom-Json
+        . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-finalization.ps1')
+        . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-preflight.ps1')
+        $m=$p.manifest; $c=$p.context
+        ${script}
+      `,
+        ],
+        { env: { ...childEnvironment, SPEC009_REPO: repo }, stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+      let stdout = '',
+        stderr = '';
+      child.stdout.on('data', (value: Buffer) => {
+        stdout += value.toString('utf8');
+      });
+      child.stderr.on('data', (value: Buffer) => {
+        stderr += value.toString('utf8');
+      });
+      const timeout = setTimeout(() => {
+        child.kill();
+        reject(new Error('Owned supervisor deadline exceeded'));
+      }, 30_000);
+      child.once('error', (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timeout);
+        if (code === 0) resolve(stdout.trim());
+        else
+          reject(
+            new Error(
+              `Owned supervisor rejected operation: ${stderr.replaceAll(password, '[REDACTED]').slice(0, 2000)}`,
+            ),
+          );
+      });
+      child.stdin.end(JSON.stringify({ manifest, context, ...extra }));
+    });
+  };
+  const guard = async () => {
+    await ps('Assert-Spec009FrozenManifest -Manifest $m -Context $c');
+  };
+  const event = async (type: string, data: object) => {
+    await ps('Write-Spec009Event -Manifest $m -Context $c -Type $p.type -Data $p.data', {
+      type,
+      data,
+    });
+  };
+  const docker = async (args: string[]) => {
+    await guard();
+    try {
+      return (
+        await execute('docker', args, {
+          env: childEnvironment,
+          timeout: 25_000,
+          maxBuffer: 1024 * 1024,
+        })
+      ).stdout.trim();
+    } catch (error) {
+      const detail = String((error as { stderr?: string }).stderr ?? '')
+        .replaceAll(password, '[REDACTED]')
+        .replaceAll(connection, '[TEST_URL]')
+        .slice(0, 1000);
+      await event('DOCKER_COMMAND_FAILED', { operation: args[0], detail });
+      throw new Error(`Exclusive TEST Docker operation failed: ${detail}`);
+    }
+  };
+  let containerId: string | undefined;
+  let client: Client | undefined;
+  const additionalClients = new Set<Client>();
+  let initialized = false;
+  try {
+    await ps(
+      `
+      if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $acl=Get-Acl -LiteralPath $m.runDirectory
+        $acl.SetAccessRuleProtection($true,$false)
+        $rule=New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,'FullControl','ContainerInherit,ObjectInherit','None','Allow')
+        $acl.SetAccessRule($rule); Set-Acl -LiteralPath $m.runDirectory -AclObject $acl
+      }
+      $facts=[pscustomobject]@{freeDiskBytes=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($m.runDirectory))).AvailableFreeSpace;requiredDiskBytes=536870912;cpuCount=[Environment]::ProcessorCount;memoryBytes=$p.memoryBytes;occupiedPorts=(@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()|ForEach-Object Port)+@($p.reservedPorts))}
+      Test-Spec009Basic -Manifest $m -Context $c -Facts $facts | Out-Null
+      Initialize-Spec009Manifest -Manifest $m -Context $c
+    `,
+      {
+        memoryBytes: os.totalmem(),
+        reservedPorts: reservedRanges.flatMap(([start, end]) =>
+          Array.from({ length: end - start + 1 }, (_, i) => start + i),
+        ),
+      },
+    );
+    initialized = true;
+    const labels = [
+      '--label',
+      `hra.spec009.run=${runId}`,
+      '--label',
+      `hra.spec009.owner=${owner}`,
+      '--label',
+      `hra.spec009.incarnation=${incarnation}`,
+    ];
+    await event('VOLUME_INTENT', { name: volumeName, incarnation });
+    await docker(['volume', 'create', ...labels, volumeName]);
+    await event('VOLUME_CREATED', { name: volumeName, incarnation });
+    await event('CONTAINER_INTENT', { name: containerName, incarnation, kind: 'postgres' });
+    containerId = await docker([
+      'create',
+      '--pull=missing',
+      '--name',
+      containerName,
+      ...labels,
+      '--memory',
+      '512m',
+      '--cpus',
+      '1',
+      '-p',
+      `127.0.0.1:${port}:5432`,
+      '--mount',
+      `type=volume,source=${volumeName},target=/var/lib/postgresql/data`,
+      '--mount',
+      `type=bind,source=${passwordFile},target=/run/secrets/pg-password,readonly`,
+      '-e',
+      'POSTGRES_PASSWORD_FILE=/run/secrets/pg-password',
+      '-e',
+      'POSTGRES_USER=spec009_migrator',
+      '-e',
+      `POSTGRES_DB=${database}`,
+      image,
+      'postgres',
+      '-c',
+      'max_connections=80',
+      '-c',
+      `cluster_name=spec009-${incarnation}`,
+    ]);
+    if (!/^[a-f0-9]{64}$/.test(containerId)) throw new Error('No exact Docker container receipt');
+    await event('CONTAINER_CREATED', { id: containerId, kind: 'postgres', incarnation });
+    const verifyContainer = async () => {
+      await ps('Get-Spec009Container -Manifest $m -Context $c -Identity $p.identity | Out-Null', {
+        identity: { id: containerId, kind: 'postgres', incarnation },
+      });
+    };
+    await verifyContainer();
+    await docker(['start', containerId]);
+    const deadline = performance.now() + 15_000;
+    for (;;) {
+      try {
+        await docker(['exec', containerId, 'pg_isready', '-U', 'spec009_migrator', '-d', database]);
+        break;
+      } catch {
+        if (performance.now() >= deadline) throw new Error('Exclusive PostgreSQL readiness failed');
+        await delay(100);
+      }
+    }
+    await verifyContainer();
+    const databaseIdentity = await docker([
+      'exec',
+      containerId,
+      'psql',
+      '-X',
+      '-U',
+      'spec009_migrator',
+      '-d',
+      database,
+      '-Atc',
+      "SELECT system_identifier::text || '|' || (SELECT oid::text FROM pg_database WHERE datname=current_database()) FROM pg_control_system()",
+    ]);
+    const systemIdentifier = databaseIdentity.split('|')[0] ?? '';
+    const databaseOid = databaseIdentity.split('|')[1] ?? '';
+    await event('DATABASE_CREATED', { database, systemIdentifier, databaseOid, incarnation });
+    const proof: ExclusiveTestServer = {
+      runId,
+      owner,
+      expectedRunId: runId,
+      expectedOwner: owner,
+      incarnation,
+      host: '127.0.0.1',
+      port: String(port),
+      systemIdentifier,
+      databaseOid,
+      databaseOwner: 'spec009_migrator',
+    };
+    const url = new URL(connection);
+    await verifyCreatedTestDatabase(url, connection, proof);
+    client = new Client({ connectionString: connection, connectionTimeoutMillis: 1000 });
+    await guard();
+    await verifyContainer();
+    await client.connect();
+    await client.query('CREATE ROLE spec009_api NOLOGIN');
+    const migrate = async (baseline: boolean) => {
+      await guard();
+      await verifyContainer();
+      await verifyCreatedTestDatabase(url, connection, proof);
+      const configPath = path.join(root, baseline ? 'baseline.config.ts' : 'current.config.ts');
+      const migrationPath = baseline ? path.join(root, 'baseline/migrations') : migrations;
+      const schemaPath = baseline
+        ? path.join(root, 'baseline/schema.prisma')
+        : path.join(repo, 'apps/api/prisma/schema.prisma');
+      if (baseline) {
+        mkdirSync(path.dirname(schemaPath), { recursive: true });
+        writeFileSync(
+          schemaPath,
+          (await execute('git', ['show', 'main:apps/api/prisma/schema.prisma'], { cwd: repo }))
+            .stdout,
+        );
+        for (const name of historical)
+          cpSync(path.join(migrations, name), path.join(migrationPath, name), { recursive: true });
+        cpSync(
+          path.join(migrations, 'migration_lock.toml'),
+          path.join(migrationPath, 'migration_lock.toml'),
+        );
+      }
+      writeFileSync(
+        configPath,
+        `export default {schema:${JSON.stringify(schemaPath)},migrations:{path:${JSON.stringify(migrationPath)}},datasource:{url:process.env.DATABASE_URL}};`,
+      );
+      try {
+        await execute(
+          process.execPath,
+          [
+            path.join(repo, 'node_modules/prisma/build/index.js'),
+            'migrate',
+            'deploy',
+            '--config',
+            configPath,
+          ],
+          {
+            cwd: repo,
+            env: { ...childEnvironment, NODE_ENV: 'test', DATABASE_URL: connection },
+            timeout: 45_000,
+            maxBuffer: 1024 * 1024,
+          },
+        );
+      } catch {
+        throw new Error('Exclusive TEST migration command failed (credentials redacted)');
+      }
+    };
+    return await work({
+      client,
+      hraId,
+      migrate,
+      connection,
+      manifestPath: path.join(root, 'manifest.json'),
+      runId,
+      recreateForIsolationTest: async () => {
+        // Destructive only to the exact database created on this exclusive
+        // server, with all fixture clients closed and container ownership proved.
+        await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
+        await client!.end();
+        await guard();
+        await verifyContainer();
+        const control = [
+          'exec',
+          containerId!,
+          'psql',
+          '-X',
+          '-U',
+          'spec009_migrator',
+          '-d',
+          'postgres',
+          '-Atc',
+        ];
+        await docker([...control, `DROP DATABASE "${database}"`]);
+        await docker([...control, `CREATE DATABASE "${database}" OWNER spec009_migrator`]);
+        await event('DATABASE_RECREATED_FOR_ISOLATION_NEGATIVE', { database, incarnation });
+      },
+      verifyTarget: async (target) => {
+        if (additionalClients.size >= 2) throw new Error('Maintenance budget occupied');
+        await guard();
+        await verifyContainer();
+        return verifyCreatedTestDatabase(url, target, proof);
+      },
+      connect: async () => {
+        if (additionalClients.size >= 2) throw new Error('Maintenance budget occupied');
+        await guard();
+        await verifyContainer();
+        await verifyCreatedTestDatabase(url, connection, proof);
+        const next = new Client({
+          connectionString: connection,
+          connectionTimeoutMillis: 1000,
+          application_name: 'spec009-maintenance-' + randomUUID(),
+        });
+        await next.connect();
+        additionalClients.add(next);
+        const identity = (
+          await next.query<{ pid: number; started: string; name: string }>(
+            'SELECT pid,backend_start::text AS started,application_name AS name FROM pg_stat_activity WHERE pid=pg_backend_pid()',
+          )
+        ).rows[0]!;
+        const end = next.end.bind(next);
+        let closing: Promise<void> | undefined;
+        Object.defineProperty(next, 'end', {
+          value: () => {
+            closing ??= (async () => {
+              await end();
+              const control = client as unknown as {
+                _ending: boolean;
+                _ended: boolean;
+                _queryable: boolean;
+              };
+              if (control._ending || control._ended || !control._queryable) return;
+              const deadline = performance.now() + 1000;
+              do {
+                const remaining = await client!.query(
+                  `SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND backend_start=$2::timestamptz AND application_name=$3`,
+                  [identity.pid, identity.started, identity.name],
+                );
+                if (!remaining.rowCount) {
+                  additionalClients.delete(next);
+                  return;
+                }
+                await delay(10);
+              } while (performance.now() < deadline);
+              throw new Error('Maintenance backend closure not yet proved');
+            })();
+            return closing;
+          },
+        });
+        return next;
+      },
+    });
+  } finally {
+    await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
+    await client?.end().catch(() => {});
+    if (initialized) {
+      // Stop is independent of failed assertions/migrations and does not connect
+      // to PostgreSQL. Clean is exact-ID/owner/incarnation and evidence aware.
+      await ps('Stop-Spec009Run -Manifest $m -Context $c');
+      additionalClients.clear(); // Container stop proves closure even if the control socket failed.
+      await ps('Clear-Spec009Run -Manifest $m -Context $c | Out-Null');
+      writeFileSync(passwordFile, '', { mode: 0o600 });
+    }
+    for (const name of historical)
+      assert.equal(
+        digest(readFileSync(path.join(migrations, name, 'migration.sql'))),
+        checksums[name],
+      );
   }
 }

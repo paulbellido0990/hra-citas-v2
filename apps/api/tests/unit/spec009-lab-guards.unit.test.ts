@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createInterface, type Interface } from 'node:readline';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   verifyCreatedTestDatabase,
   type ExclusiveTestServer,
@@ -82,45 +83,127 @@ const facts = {
   occupiedPorts: [] as number[],
 };
 
+type GuardResult = { status: number; stdout: string; stderr: string };
+let worker: ChildProcessWithoutNullStreams;
+let reader: Interface;
+let ordinal = 0;
+const pending = new Map<
+  number,
+  {
+    resolve: (value: GuardResult) => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
+>();
+
+beforeAll(async () => {
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      worker?.kill();
+      reject(new Error('PowerShell guard worker startup deadline'));
+    }, 25_000);
+    worker = spawn(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+      $ErrorActionPreference='Stop'
+      . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-preflight.ps1')
+      [Console]::Out.WriteLine('SPEC009_WORKER_READY'); [Console]::Out.Flush()
+      while ($null -ne ($line=[Console]::In.ReadLine())) {
+        $p=$line | ConvertFrom-Json
+        try {
+          Test-Spec009Basic -Manifest $p.manifest -Context $p.context -Facts $p.facts -ChildArguments $p.arguments | Out-Null
+          $reply=@{id=$p.id;status=0;stdout='BASIC_OFFLINE_PASS';stderr=''}
+        } catch { $reply=@{id=$p.id;status=1;stdout='';stderr='SPEC009_PREFLIGHT_REJECTED'} }
+        [Console]::Out.WriteLine(($reply | ConvertTo-Json -Compress)); [Console]::Out.Flush()
+      }
+    `,
+      ],
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          TEMP: os.tmpdir(),
+          SPEC009_REPO: repo,
+        },
+      },
+    );
+    reader = createInterface({ input: worker.stdout });
+    worker.stderr.on('data', () => {});
+    reader.on('line', (line) => {
+      if (line === 'SPEC009_WORKER_READY') {
+        clearTimeout(timer);
+        resolve();
+        return;
+      }
+      try {
+        const reply = JSON.parse(line) as GuardResult & { id: number };
+        const request = pending.get(reply.id);
+        if (request) {
+          clearTimeout(request.timer);
+          pending.delete(reply.id);
+          request.resolve(reply);
+        }
+      } catch {
+        reject(new Error('Invalid guard worker response'));
+      }
+    });
+    worker.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      reject(new Error('Guard worker exited before readiness'));
+      for (const request of pending.values()) {
+        clearTimeout(request.timer);
+        request.reject(new Error('Guard worker exited with a request pending'));
+      }
+      pending.clear();
+    });
+  });
+}, 30_000);
+
 // JSON is stdin, never PowerShell source or visible secret-bearing CLI arguments.
 function check(
   manifest = structuredClone(baseline),
   measured = facts,
   args: string[] = [],
   expected = context,
-) {
-  const result = spawnSync(
-    shell,
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      `
-    $ErrorActionPreference = 'Stop'
-    try {
-      . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-preflight.ps1')
-      $p = [Console]::In.ReadToEnd() | ConvertFrom-Json
-      Test-Spec009Basic -Manifest $p.manifest -Context $p.context -Facts $p.facts -ChildArguments $p.arguments
-    } catch { [Console]::Error.Write('SPEC009_PREFLIGHT_REJECTED'); exit 1 }
-  `,
-    ],
-    {
-      encoding: 'utf8',
-      timeout: 15_000,
-      input: JSON.stringify({ manifest, context: expected, facts: measured, arguments: args }),
-      env: {
-        PATH: process.env.PATH,
-        SystemRoot: process.env.SystemRoot,
-        TEMP: os.tmpdir(),
-        SPEC009_REPO: repo,
-      },
-    },
-  );
-  if (result.error) throw result.error;
-  return result;
+): Promise<GuardResult> {
+  return new Promise((resolve, reject) => {
+    const id = ++ordinal;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      worker.kill();
+      reject(new Error('Offline guard evaluation deadline'));
+    }, 15_000);
+    pending.set(id, { resolve, reject, timer });
+    worker.stdin.write(
+      JSON.stringify({ id, manifest, context: expected, facts: measured, arguments: args }) + '\n',
+    );
+  });
 }
 
-afterAll(() => {
+afterAll(async () => {
+  if (worker && worker.exitCode === null && worker.signalCode === null) {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        worker.kill();
+        reject(new Error('Guard worker closure deadline'));
+      }, 5000);
+      worker.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      worker.stdin.end();
+    });
+  }
+  reader?.close();
   if (
     path.dirname(root) !== path.resolve(os.tmpdir()) ||
     !path.basename(root).startsWith('spec009-guards-')
@@ -144,6 +227,7 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
       host: '127.0.0.1',
       port: '59431',
       systemIdentifier: '1234567890',
+      databaseOid: '16384',
       databaseOwner: 'synthetic',
     };
     vi.stubEnv('NODE_ENV', 'test');
@@ -153,6 +237,7 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
       { ...proof, runId: randomUUID() },
       { ...proof, port: '5433' },
       { ...proof, incarnation: '' },
+      { ...proof, databaseOid: '' },
     ]) {
       await expect(
         verifyCreatedTestDatabase(expected, expected.href, replacement),
@@ -183,6 +268,7 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
       host: '127.0.0.1',
       port: '59431',
       systemIdentifier: '1234567890',
+      databaseOid: '16384',
       databaseOwner: 'synthetic',
     };
     vi.stubEnv('NODE_ENV', 'test');
@@ -197,7 +283,7 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
         ],
       })
       .mockResolvedValueOnce({
-        rows: [{ name: baseline.resources.postgres.database, owns: true }],
+        rows: [{ name: baseline.resources.postgres.database, owns: true, oid: '16384' }],
       });
     await expect(verifyCreatedTestDatabase(expected, expected.href, proof)).resolves.toBe(
       baseline.resources.postgres.database,
@@ -206,22 +292,38 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     await expect(verifyCreatedTestDatabase(expected, expected.href, proof)).rejects.toThrow(
       /incarnation/,
     );
-    expect(pg.end).toHaveBeenCalledTimes(2);
+    pg.query
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            system_id: proof.systemIdentifier,
+            cluster: `spec009-${proof.incarnation}`,
+            owner: 'synthetic',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ name: baseline.resources.postgres.database, owns: true, oid: '16385' }],
+      });
+    await expect(verifyCreatedTestDatabase(expected, expected.href, proof)).rejects.toThrow(
+      /identity/,
+    );
+    expect(pg.end).toHaveBeenCalledTimes(3);
     vi.unstubAllEnvs();
   });
 
-  it('accepts a complete explicit TEST plan without opening any resource', () => {
-    const result = check();
+  it('accepts a complete explicit TEST plan without opening any resource', async () => {
+    const result = await check();
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('BASIC_OFFLINE_PASS');
-  }, 16_000); // Includes the existing 15 s cold PowerShell process deadline, no API SLO.
+  });
 
   it.each(['hra_citas_v2', 'hra_citas_v2_ci', 'hra_test_residual_0123456789abcdef'])(
     'rejects unowned database %s',
-    (database) => {
+    async (database) => {
       const manifest = structuredClone(baseline);
       manifest.resources.postgres.database = database;
-      expect(check(manifest).status).toBe(1);
+      expect((await check(manifest)).status).toBe(1);
     },
   );
 
@@ -239,40 +341,40 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     ),
   )(
     'rejects foreign ownership/incarnation/destination for $kind: $replacement',
-    ({ kind, replacement }) => {
+    async ({ kind, replacement }) => {
       const manifest = structuredClone(baseline);
       Object.assign(manifest.resources[kind], replacement);
-      expect(check(manifest).status, JSON.stringify(replacement)).toBe(1);
+      expect((await check(manifest)).status, JSON.stringify(replacement)).toBe(1);
     },
   );
 
   it.each([{ runId: randomUUID() }, { owner: 'foreign' }])(
     'rejects a self-asserted identity %j',
-    (replacement) => {
-      expect(check(undefined, facts, [], { ...context, ...replacement }).status).toBe(1);
+    async (replacement) => {
+      expect((await check(undefined, facts, [], { ...context, ...replacement })).status).toBe(1);
     },
   );
 
   it.each([{ NODE_ENV: 'development' }, { source: 'dotenv' }, { loadDotEnv: true }])(
     'rejects implicit/non-TEST environment %j',
-    (replacement) => {
+    async (replacement) => {
       const manifest = structuredClone(baseline);
       Object.assign(manifest.environment, replacement);
-      expect(check(manifest).status).toBe(1);
+      expect((await check(manifest)).status).toBe(1);
     },
   );
 
-  it.each(['secretFile', 'runDirectory'] as const)('rejects repository-local %s', (field) => {
+  it.each(['secretFile', 'runDirectory'] as const)('rejects repository-local %s', async (field) => {
     const manifest = structuredClone(baseline);
     manifest[field] = field === 'secretFile' ? path.join(repo, '.env') : repo;
-    expect(check(manifest).status).toBe(1);
+    expect((await check(manifest)).status).toBe(1);
   });
 
   it.each([
     { password: 'never-log-me' },
     { extra: { url: 'redis://user:never-log-me@127.0.0.1' } },
-  ])('rejects public secret sentinel %j', (replacement) => {
-    expect(check({ ...baseline, ...replacement }).status).toBe(1);
+  ])('rejects public secret sentinel %j', async (replacement) => {
+    expect((await check({ ...baseline, ...replacement })).status).toBe(1);
   });
 
   it.each([
@@ -280,29 +382,29 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     ['postgresql://user:never-log-me@127.0.0.1/db'],
     ['--token', 'never-log-me'],
     ['--env-file', '.env'],
-  ])('rejects credential/dotenv arguments without echoing values: %j', (...args) => {
-    const result = check(undefined, facts, args);
+  ])('rejects credential/dotenv arguments without echoing values: %j', async (...args) => {
+    const result = await check(undefined, facts, args);
     expect(result.status).toBe(1);
     expect(result.stderr + result.stdout).not.toContain('never-log-me');
   });
 
   it.each([{ occupiedPorts: [59431] }, { freeDiskBytes: 1 }, { cpuCount: 0 }])(
     'rejects invalid offline facts %j',
-    (replacement) => {
-      expect(check(undefined, { ...facts, ...replacement }).status).toBe(1);
+    async (replacement) => {
+      expect((await check(undefined, { ...facts, ...replacement })).status).toBe(1);
     },
   );
 
-  it('rejects reused ports', () => {
+  it('rejects reused ports', async () => {
     const manifest = structuredClone(baseline);
     manifest.resources.redis.port = manifest.resources.postgres.port;
-    expect(check(manifest).status).toBe(1);
+    expect((await check(manifest)).status).toBe(1);
   });
 
-  it('rejects blocking finalization on ACCEPT', () => {
+  it('rejects blocking finalization on ACCEPT', async () => {
     const manifest = structuredClone(baseline);
     manifest.closure.stopIndependentOfAccept = false;
-    expect(check(manifest).status).toBe(1);
+    expect((await check(manifest)).status).toBe(1);
   });
 
   it.each([
@@ -311,9 +413,9 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     { redis: '8.11.0' },
     { redisClient: '6.3.0' },
     { k6: '2.3.0' },
-  ])('rejects non-ratified pin %j', (replacement) => {
+  ])('rejects non-ratified pin %j', async (replacement) => {
     const manifest = structuredClone(baseline);
     Object.assign(manifest.versions, replacement);
-    expect(check(manifest).status).toBe(1);
+    expect((await check(manifest)).status).toBe(1);
   });
 });
