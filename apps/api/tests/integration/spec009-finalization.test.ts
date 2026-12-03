@@ -1,0 +1,250 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+
+const repo = path.resolve(import.meta.dirname, '../../../..');
+const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+
+async function observeSupervisorExit(args: string[], options: SpawnSyncOptionsWithStringEncoding) {
+  return await new Promise<{
+    status: number | null;
+    stdout: string;
+    stderr: string;
+    error?: Error;
+  }>((resolve) => {
+    const child = spawn(shell, args, { env: options.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (data: Buffer) => {
+      stdout += data.toString('utf8');
+    });
+    child.stderr.on('data', (data: Buffer) => {
+      stderr += data.toString('utf8');
+    });
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve({
+        status: null,
+        stdout,
+        stderr,
+        error: new Error('Supervisor exit deadline exceeded'),
+      });
+    }, 20_000);
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      resolve({ status: null, stdout, stderr, error });
+    });
+    // OS exit is independent of close of inherited transport pipes. The next
+    // supervisor must close the orphan before the first transport can close.
+    child.once('exit', (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    });
+    child.stdin.end(options.input);
+  });
+}
+
+async function scenario(mode: string) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'spec009-finalization-'));
+  if (
+    path.dirname(root) !== path.resolve(os.tmpdir()) ||
+    !path.basename(root).startsWith('spec009-finalization-')
+  ) {
+    throw new Error('Invalid cleanup path');
+  }
+  const runId = randomUUID();
+  const owner = 'spec009-finalization-test';
+  const secretFile = path.join(root, 'credentials.json');
+  const entryFile = path.join(root, `${randomUUID()}.cjs`);
+  const readyFile = path.join(root, 'child.ready');
+  writeFileSync(secretFile, '{}', { mode: 0o600 });
+  // Real child with a readiness barrier; no network or SQL, including PG-down cases.
+  writeFileSync(
+    entryFile,
+    `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
+  );
+  const manifest = {
+    manifestVersion: 1,
+    runId,
+    owner,
+    codeSha: 'a'.repeat(40),
+    configurationSha: 'b'.repeat(64),
+    runDirectory: root,
+    secretFile,
+    environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
+    closure: { retentionDays: 7, stopIndependentOfAccept: true, preservePendingEvidence: true },
+    resources: {
+      postgres: {
+        host: '127.0.0.1',
+        port: 59431,
+        database: `hra_test_spec009_${runId.replaceAll('-', '')}`,
+        container: `spec009-${runId}-pg`,
+        incarnation: randomUUID(),
+        exclusive: true,
+        owner,
+        runId,
+      },
+      redis: {
+        host: '127.0.0.1',
+        port: 59432,
+        database: 0,
+        container: `spec009-${runId}-redis`,
+        incarnation: randomUUID(),
+        exclusive: true,
+        owner,
+        runId,
+      },
+    },
+    topology: { instances: 1 },
+    resourcesMeasured: {},
+    phases: [],
+    windows: {},
+    clock: {},
+  };
+  const context = { runId, owner, repositoryRoot: repo };
+  let result = await observeSupervisorExit(
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `
+    $ErrorActionPreference = 'Stop'
+    $p = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-finalization.ps1')
+    $m = $p.manifest; $c = $p.context
+    try {
+      Initialize-Spec009Manifest -Manifest $m -Context $c
+      $child = Start-Spec009BaseProcess -Manifest $m -Context $c -Node $p.node -EntryFile $p.entry
+      $deadline = [DateTime]::UtcNow.AddSeconds(5)
+      while (-not (Test-Path -LiteralPath $p.ready)) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'Readiness barrier failed' }
+        Start-Sleep -Milliseconds 10
+      }
+      if ($p.mode -eq 'resume') { [Environment]::Exit(23) }
+      if ($p.mode -eq 'partial') {
+        try {
+          Invoke-Spec009Finalized -Manifest $m -Context $c -Work { throw 'Provision partial failure' }
+        } catch { }
+      } elseif ($p.mode -eq 'child-failure') {
+        Stop-Process -Id $child.Id -ErrorAction Stop
+        Stop-Spec009Run -Manifest $m -Context $c
+      } elseif ($p.mode -eq 'foreign') {
+        $foreign = [pscustomobject]@{ runId = $c.runId; owner = 'foreign'; repositoryRoot = $c.repositoryRoot }
+        $rejected = $false
+        try { Clear-Spec009Run -Manifest $m -Context $foreign } catch { $rejected = $true }
+        if (-not $rejected -or -not (Get-Process -Id $child.Id -ErrorAction SilentlyContinue)) { throw 'Foreign cleanup was not rejected' }
+        Stop-Spec009Run -Manifest $m -Context $c
+      } elseif ($p.mode -eq 'custody') {
+        Write-Spec009Event -Manifest $m -Context $c -Type 'EVIDENCE_PENDING' -Data @{ reason='unresolved'; attempts=@('opaque:1') }
+        Stop-Spec009Run -Manifest $m -Context $c
+        $first = Clear-Spec009Run -Manifest $m -Context $c
+        $second = Clear-Spec009Run -Manifest $m -Context $c
+        if ($first.status -ne 'CUSTODY' -or $first.expiresAt -ne $second.expiresAt -or -not (Test-Path -LiteralPath $m.secretFile)) { throw 'Custody was destructive or renewed' }
+        # The base fixture has no SQL work. Its independent PID oracle proves
+        # closure, resolving the artificial pending attempt before test cleanup.
+        Write-Spec009Event -Manifest $m -Context $c -Type 'EVIDENCE_RECONCILED' -Data @{ attempts=@('opaque:1'); oracle='base process closure; no SQL/Redis ever provisioned' }
+        $cleaned = Clear-Spec009Run -Manifest $m -Context $c
+        if ($cleaned.status -ne 'CLEAN') { throw 'Resolved evidence did not permit eligible cleanup' }
+      } elseif ($p.mode -eq 'unavailable') {
+        # A real child exists while no DB/Redis exists: Stop cannot depend on either.
+        Stop-Spec009Run -Manifest $m -Context $c
+      } elseif ($p.mode -eq 'failed-mode') {
+        $env:SPEC009_RUN_ID = $c.runId
+        $env:SPEC009_OWNER = $c.owner
+        try { & (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009.ps1') -Mode Run -Manifest (Join-Path $m.runDirectory 'manifest.json') } catch { }
+        Clear-Spec009Run -Manifest $m -Context $c | Out-Null
+      } else {
+        Stop-Spec009Run -Manifest $m -Context $c
+        Stop-Spec009Run -Manifest $m -Context $c
+      }
+      $pidValue = [int](Get-Content -LiteralPath $p.ready)
+      if (Get-Process -Id $pidValue -ErrorAction SilentlyContinue) { throw 'Child still alive' }
+      'FINALIZATION_CAUSAL_PASS'
+    } finally {
+      Stop-Spec009Run -Manifest $m -Context $c
+    }
+  `,
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 25_000,
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        TEMP: os.tmpdir(),
+        SPEC009_REPO: repo,
+      },
+      input: JSON.stringify({
+        manifest,
+        context,
+        mode,
+        node: process.execPath,
+        entry: entryFile,
+        ready: readyFile,
+      }),
+    },
+  );
+  if (mode === 'resume' && result.status === 23) {
+    const supervisorError = result.error;
+    // A second real supervisor recovers the orphan after abrupt process death.
+    result = spawnSync(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+      $ErrorActionPreference = 'Stop'
+      $p = [Console]::In.ReadToEnd() | ConvertFrom-Json
+      . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-finalization.ps1')
+      Stop-Spec009Run -Manifest $p.manifest -Context $p.context
+      if (Get-Process -Id ([int](Get-Content -LiteralPath $p.ready)) -ErrorAction SilentlyContinue) { throw 'Orphan still alive' }
+      'FINALIZATION_CAUSAL_PASS'
+    `,
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          TEMP: os.tmpdir(),
+          SPEC009_REPO: repo,
+        },
+        input: JSON.stringify({ manifest, context, ready: readyFile }),
+      },
+    );
+    expect(
+      supervisorError,
+      'Supervisor exit must be observed without a transport timeout',
+    ).toBeUndefined();
+  }
+  try {
+    if (result.error) throw result.error;
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('FINALIZATION_CAUSAL_PASS');
+    expect(readFileSync(path.join(root, 'operations.ndjson'), 'utf8')).toContain('STOPPED');
+  } finally {
+    // On test failure leave the exact run directory for inspection, never erase
+    // evidence or a process inventory before closure has been proved.
+    if (result.status === 0) {
+      rmSync(root, { recursive: true });
+    }
+  }
+}
+
+describe('SPEC-009 causal early finalization, Setup only (T007–T009)', () => {
+  it.each([
+    'partial',
+    'child-failure',
+    'repeat',
+    'foreign',
+    'custody',
+    'unavailable',
+    'resume',
+    'failed-mode',
+  ])('%s', (mode) => scenario(mode), 30_000);
+});

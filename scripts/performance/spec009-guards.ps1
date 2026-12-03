@@ -56,7 +56,7 @@ function Assert-Spec009NoPublicSecrets {
 }
 
 function Assert-Spec009Manifest {
-    param([Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)]$Context, [string[]]$ChildArguments = @())
+    param([Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)]$Context, [string[]]$ChildArguments = @(), [switch]$AllowMissingSecrets)
     Assert-Spec009NoPublicSecrets $Manifest
     Assert-Spec009Condition ($Manifest.manifestVersion -eq 1) 'MANIFEST_VERSION'
     Assert-Spec009Condition (Test-Spec009Uuid $Manifest.runId) 'RUN_ID'
@@ -65,7 +65,9 @@ function Assert-Spec009Manifest {
     Assert-Spec009Condition ($Manifest.environment.NODE_ENV -ceq 'test' -and $Manifest.environment.source -ceq 'explicit' -and $Manifest.environment.loadDotEnv -ceq $false) 'EXPLICIT_TEST_ENVIRONMENT'
     Assert-Spec009ExternalPath -Path $Manifest.runDirectory -RepositoryRoot $Context.repositoryRoot -RunDirectory $Manifest.runDirectory
     Assert-Spec009ExternalPath -Path $Manifest.secretFile -RepositoryRoot $Context.repositoryRoot -RunDirectory $Manifest.runDirectory
-    Assert-Spec009Condition (Test-Path -LiteralPath $Manifest.secretFile -PathType Leaf) 'EXTERNAL_SECRET_FILE_REQUIRED'
+    if (-not $AllowMissingSecrets) {
+        Assert-Spec009Condition (Test-Path -LiteralPath $Manifest.secretFile -PathType Leaf) 'EXTERNAL_SECRET_FILE_REQUIRED'
+    }
     Assert-Spec009Condition ($Manifest.closure.retentionDays -eq 7 -and $Manifest.closure.stopIndependentOfAccept -ceq $true -and $Manifest.closure.preservePendingEvidence -ceq $true) 'CLOSURE_POLICY'
     $ports = @()
     foreach ($kind in @('postgres', 'redis')) {

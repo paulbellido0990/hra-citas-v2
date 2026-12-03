@@ -1,0 +1,85 @@
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'spec009-manifest.ps1')
+
+function Start-Spec009BaseProcess {
+    param($Manifest, $Context, [string]$Node, [string]$EntryFile)
+    Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
+    Assert-Spec009ExternalPath -Path $EntryFile -RepositoryRoot $Context.repositoryRoot -RunDirectory $Manifest.runDirectory
+    Assert-Spec009Condition ($EntryFile -notmatch '["\r\n]' -and [IO.Path]::IsPathRooted($Node)) 'SAFE_EXECUTABLE_PATH'
+    if ($env:OS -eq 'Windows_NT' -or [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        $reportedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($Node).ProductVersion
+    } else {
+        $versionInfo = New-Object Diagnostics.ProcessStartInfo
+        $versionInfo.FileName = $Node
+        $versionInfo.Arguments = '--version'
+        $versionInfo.UseShellExecute = $false
+        $versionInfo.RedirectStandardOutput = $true
+        $versionInfo.RedirectStandardError = $true
+        $versionInfo.RedirectStandardInput = $true
+        $versionInfo.EnvironmentVariables.Remove('NODE_OPTIONS')
+        $versionProcess = [Diagnostics.Process]::Start($versionInfo)
+        $versionProcess.StandardInput.Close()
+        if (-not $versionProcess.WaitForExit(3000)) { $versionProcess.Kill(); throw 'SPEC009_NODE_VERSION_TIMEOUT' }
+        Assert-Spec009Condition ($versionProcess.ExitCode -eq 0) 'NODE_VERSION_FAILED'
+        $reportedVersion = $versionProcess.StandardOutput.ReadToEnd().Trim().TrimStart('v')
+    }
+    Assert-Spec009Condition ($reportedVersion -cmatch '^24\.[0-9]+\.[0-9]+$') 'NODE_24_REQUIRED'
+    $incarnation = [Guid]::NewGuid().ToString()
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $Node
+    $info.Arguments = '"' + $EntryFile + '"'
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    # Do not use supervisor stdio as child stdio. On Windows Framework other
+    # inheritable handles can remain: recovery observes OS exit, then closure.
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.RedirectStandardInput = $true
+    $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $info.WorkingDirectory = $Manifest.runDirectory
+    $info.EnvironmentVariables.Clear()
+    foreach ($key in @('PATH', 'SystemRoot', 'TEMP', 'TMP')) {
+        $value = [Environment]::GetEnvironmentVariable($key)
+        if ($value) { $info.EnvironmentVariables[$key] = $value }
+    }
+    $info.EnvironmentVariables['NODE_ENV'] = 'test'
+    $info.EnvironmentVariables['SPEC009_RUN_ID'] = $Context.runId
+    $info.EnvironmentVariables['SPEC009_INSTANCE_ID'] = $incarnation
+    # Record intent before creation. A process is never returned until its exact
+    # PID/start/executable identity has been durably appended; rollback on failure.
+    Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_INTENT' -Data @{ incarnation=$incarnation; entry=$EntryFile; entryDigest=(Get-FileHash -LiteralPath $EntryFile -Algorithm SHA256).Hash.ToLowerInvariant() }
+    $child = $null
+    try {
+        $child = [Diagnostics.Process]::Start($info)
+        $child.StandardInput.Close()
+        $started = $child.StartTime.ToUniversalTime().Ticks.ToString()
+        Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_CREATED' -Data @{ incarnation=$incarnation; pid=$child.Id; started=$started; executable=[IO.Path]::GetFullPath($Node); executableDigest=(Get-FileHash -LiteralPath $Node -Algorithm SHA256).Hash.ToLowerInvariant() }
+        return $child
+    } catch {
+        if ($child -and -not $child.HasExited) { $child.Kill(); $child.WaitForExit(5000) | Out-Null }
+        throw
+    }
+}
+
+function Stop-Spec009Run {
+    param($Manifest, $Context)
+    Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
+    $events = @(Get-Spec009Events -Manifest $Manifest -Context $Context)
+    $problems = @()
+    foreach ($event in @($events | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
+        $identity = $event.data
+        $child = Get-Process -Id $identity.pid -ErrorAction SilentlyContinue
+        if (-not $child) { continue }
+        try {
+            # PID alone is insufficient; a recycled PID is never signalled.
+            Assert-Spec009Condition ($child.StartTime.ToUniversalTime().Ticks.ToString() -ceq $identity.started -and [IO.Path]::GetFullPath($child.Path) -ieq $identity.executable -and (Get-FileHash -LiteralPath $child.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $identity.executableDigest) 'PROCESS_IDENTITY'
+            $child.Kill()
+            Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
+        } catch { $problems += 'PROCESS_CLOSE_UNPROVEN' }
+    }
+    if ($problems.Count) {
+        Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOP_UNPROVEN' -Data @{ reason='process identity or closure unproved' }
+        throw 'SPEC009_STOP_UNPROVEN'
+    }
+    Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'STOPPED' -Data @{ scope='Setup base processes'; sqlGuard='not applicable before Foundational' }
+}
