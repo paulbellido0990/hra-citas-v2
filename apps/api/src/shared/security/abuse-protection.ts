@@ -272,7 +272,7 @@ export class PostgresAbuseProtectionStore implements AbuseProtectionStore {
           const attempts = Math.min(1000, Math.max(config.threshold, rejected.consumedPoints));
 
           if (!tx)
-            await this.auditRepository.recordNonSuccessIndependent({
+            await this.auditRepository.recordNonSuccessForDecision({
               action: AuditAction.ABUSE_LIMIT_TRIGGERED,
               targetResource: config.targetResource,
               outcome: AuditOutcome.BLOCKED,

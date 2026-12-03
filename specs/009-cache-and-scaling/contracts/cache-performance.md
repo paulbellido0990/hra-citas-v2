@@ -103,13 +103,13 @@ El manifest registra valores no secretos y rutas a archivos de sesión/credencia
 
 Inventario recalculado desde ocho contratos y contrastado estáticamente con app.ts, routers y sus helpers/tablas: 109 entradas, 107 operaciones únicas, 105 bajo /api/v1 y health/ready raíz. Dos duplicados exclusivamente GET/PUT consentimiento en 006/007, conservados en ambos contratos. Se comprobaron paths YAML entre comillas de SPEC-004. Distribución de entradas 001:18, 002:14, 003:17, 004:14, 005:22, 006:8, 007:5, 008:11. No se ejecutó la app ni se modificó un OpenAPI heredado.
 
-**Punto G del gate.** En app.ts, después de correlación/logger/Helmet/CORS, cookie parser, no-store y startReportRequest (actual línea318), ANTES de installReportExportBodyParser (319), express.json (320) y auditoría de malformed JSON (331–333), que ya puede abrir SQL; también antes del contexto activo de sesión/prefilter (360–370). Montar en /api/v1 cubre todo consumidor temprano. El deadline8s ya existe para agregados/filtros GET/HEAD y exportPOST; no reiniciarlo tras cola/gate. RA no tiene por antecedente ese contexto ni ocupa el guard de ejecución.
+**Punto G del gate.** En app.ts, después de correlación/logger/Helmet/CORS, cookie parser, no-store y startReportRequest (actual línea318), ANTES de installReportExportBodyParser , express.json  y auditoría de malformed JSON (331–333), que ya puede abrir SQL; también antes del contexto activo de sesión/prefilter (360–370). Montar en /api/v1 cubre todo consumidor temprano. El deadline8s ya existe para agregados/filtros GET/HEAD y exportPOST; no reiniciarlo tras cola/gate. RA no tiene por antecedente ese contexto ni ocupa el guard de ejecución.
 
 El rechazo G solo determina capacidad, no autoriza ni autentica. Actor=null; no confiar en cookie/body para atribuir auditoría. Solo correlación, headers, métricas/código de operación estáticos y auditoría no exitosa aplicable pueden preceder a su respuesta; no renovación de sesión, mutación de dominio, consulta de reporte ni envío operativo. Si se necesita auditoría de rechazo, usa la reserva independiente y plazo acotado R6, sin reconexión foreground; falta de persistencia se declara, no inventa éxito. No prometer auditoría persistida con PG caído. Una decisión de seguridad ya evaluada en un flujo admitido conserva su código y evidencia; 429 de abuso nunca se etiqueta como capacidad ni una saturación como abuso.
 
 Cada operación hereda TODOS los campos de su perfil: punto, status/code, headers/envelope, auditoría/efectos y prueba. URI completa en la tabla. OpenAPI operationId no es el descriptor uppercase del registry de métricas: mantener mapping estático, HEAD usa descriptor GET. El suplemento ≤32 operaciones declara su cobertura, sin confundirla con este inventario ni crear labels dinámicos; el ledger conserva las operaciones medidas.
 
-| Perfil | Admisión/rechazo | Headers/envelope | Auditoría y efectos | Estrategia RED/GREEN futura |
+| Perfil | Admisión/rechazo | Headers/envelope | Auditoría y efectos | Verificaci?n requerida |
 | --- | --- | --- | --- | --- |
 | N | G o presupuesto de trabajo antes de checkout: 503 SERVICE_UNAVAILABLE | application/json cerrado code/message/correlationId; X-Correlation-Id, no-store, Retry-After:1 | Actor nulo en G; conservar protocolo no exitoso de ruta cuando corresponda, sin ejecutar negocio para auditar. Capacidad no es abuso | admission[operationId]: saturar G/checkout, verificar contrato/headers/cero efectos; gate compartido y contrato del dominio |
 | R | G/persistencia 503 REPORT_UNAVAILABLE; guard durable lleno o sesión ocupada 429 REPORT_BUSY | Envelope común/no-store/correlación; Retry-After:1 de admisión | REPORT_QUERIED o REPORT_EXPORTED no exitoso, actor nulo antes de autenticar; éxito exige auditoría transaccional vigente. Deadline8s conserva recepción | admission[operationId] + report-global-admission: slot/sesión, cleanup, deadline y auditoría |
@@ -232,7 +232,7 @@ SPEC-008 describe su Error503 como SERVICE_UNAVAILABLE, pero el código real usa
 
 ### Recorridos adicionales, sin inventar operationId
 
-| Caso real | Recorrido, resultado y prueba futuros |
+| Caso real | Recorrido y resultado requerido |
 | --- | --- |
 | HEAD implícito | Hereda G, autorización, estado/headers GET y descriptor de métricas, sin cuerpo; no endpoint ni ID nuevo. Probar HEAD autorizado, denegado y saturado. |
 | OPTIONS atendido por CORS | Termina antes de G sin SQL. Probar origen permitido y preflight completo. |

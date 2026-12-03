@@ -70,7 +70,7 @@ export class LoginService {
   private async checkBlocks(keys: string[], context: ReturnType<LoginService['auditContext']>) {
     const blocks = await Promise.all(keys.map((key) => this.abuse.isBlocked('login', key)));
     if (!blocks.some((result) => result.blocked)) return;
-    await this.audit.recordNonSuccessIndependent({
+    await this.audit.recordNonSuccessForDecision({
       ...context,
       action: 'ABUSE_LIMIT_TRIGGERED',
       targetResource: 'session',
@@ -94,7 +94,7 @@ export class LoginService {
     context: ReturnType<LoginService['auditContext']>,
     reasonCode: string,
   ) {
-    await this.audit.recordNonSuccessIndependent({
+    await this.audit.recordNonSuccessForDecision({
       ...context,
       action: 'LOGIN_FAILED',
       targetResource: 'session',
@@ -234,7 +234,7 @@ export class LoginService {
         };
       })
       .catch(async () => {
-        await this.audit.recordNonSuccessIndependent({
+        await this.audit.recordNonSuccessForDecision({
           ...context,
           action: 'LOGIN_FAILED',
           targetResource: 'session',

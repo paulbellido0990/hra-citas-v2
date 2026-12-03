@@ -169,12 +169,44 @@
             }
           },
           "503": {
-            "description": "Authoritative service unavailable; no inferred delivery.",
-            "headers": {},
+            "description": "Authoritative service unavailable; no inferred delivery. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Retry-After": {
+                "description": "Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "enum": ["1"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SafeError"
+                },
+                "examples": {
+                  "spec009Admission": {
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "El servicio no esta disponible.",
+                      "correlationId": "00000000-0000-4000-8000-000000000009"
+                    }
+                  }
                 }
               }
             }
@@ -300,12 +332,44 @@
             }
           },
           "503": {
-            "description": "Authoritative service unavailable; no inferred delivery.",
-            "headers": {},
+            "description": "Authoritative service unavailable; no inferred delivery. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Retry-After": {
+                "description": "Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "enum": ["1"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SafeError"
+                },
+                "examples": {
+                  "spec009Admission": {
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "El servicio no esta disponible.",
+                      "correlationId": "00000000-0000-4000-8000-000000000009"
+                    }
+                  }
                 }
               }
             }
@@ -453,12 +517,44 @@
             }
           },
           "503": {
-            "description": "Authoritative service unavailable; no inferred delivery.",
-            "headers": {},
+            "description": "Authoritative service unavailable; no inferred delivery. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Retry-After": {
+                "description": "Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "enum": ["1"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SafeError"
+                },
+                "examples": {
+                  "spec009Admission": {
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "El servicio no esta disponible.",
+                      "correlationId": "00000000-0000-4000-8000-000000000009"
+                    }
+                  }
                 }
               }
             }
@@ -578,12 +674,44 @@
             }
           },
           "503": {
-            "description": "Authoritative service unavailable; no inferred delivery.",
-            "headers": {},
+            "description": "Authoritative service unavailable; no inferred delivery. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Retry-After": {
+                "description": "Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "enum": ["1"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SafeError"
+                },
+                "examples": {
+                  "spec009Admission": {
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "El servicio no esta disponible.",
+                      "correlationId": "00000000-0000-4000-8000-000000000009"
+                    }
+                  }
                 }
               }
             }
@@ -724,12 +852,44 @@
             }
           },
           "503": {
-            "description": "Authoritative service unavailable; no inferred delivery.",
-            "headers": {},
+            "description": "Authoritative service unavailable; no inferred delivery. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              },
+              "X-Correlation-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Retry-After": {
+                "description": "Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "enum": ["1"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SafeError"
+                },
+                "examples": {
+                  "spec009Admission": {
+                    "value": {
+                      "code": "SERVICE_UNAVAILABLE",
+                      "message": "El servicio no esta disponible.",
+                      "correlationId": "00000000-0000-4000-8000-000000000009"
+                    }
+                  }
                 }
               }
             }
@@ -1152,7 +1312,8 @@
         },
         "required": ["granted", "expectedVersion", "consentVersion"]
       }
-    }
+    },
+    "responses": {}
   },
   "x-audit-actions": [
     "NOTIFICATION_PREPARED",

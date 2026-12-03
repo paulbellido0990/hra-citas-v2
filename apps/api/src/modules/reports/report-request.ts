@@ -23,6 +23,11 @@ interface ReportRequest {
 
 const requests = new WeakMap<Response, ReportRequest>();
 
+export function reportRequestBudget(res: Response) {
+  const context = requests.get(res);
+  return context ? { deadline: context.deadline, signal: context.signal } : undefined;
+}
+
 async function recordFailure(
   auditRepository: AuthzMiddlewareDependencies['auditRepository'],
   transactions: Transactions,

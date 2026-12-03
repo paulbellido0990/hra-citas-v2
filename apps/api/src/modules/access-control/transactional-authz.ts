@@ -164,7 +164,7 @@ export async function rethrowWithAccessAudit(
   targetId?: string,
 ): Promise<never> {
   const known = error instanceof HttpError;
-  await audit.recordNonSuccessIndependent({
+  await audit.recordNonSuccessForDecision({
     action: known && [401, 403].includes(error.statusCode) ? 'AUTHORIZATION_DENIED' : action,
     actorAccountId: actor.session.accountId,
     targetResource: resource,

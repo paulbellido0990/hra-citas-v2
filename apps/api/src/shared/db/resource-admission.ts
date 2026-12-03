@@ -19,7 +19,12 @@ interface ScopeOptions {
   signal?: AbortSignal;
   detached?: boolean;
 }
-type Tracker = { tokens: Set<WorkToken>; done: boolean; resolve?: () => void };
+type Tracker = {
+  tokens: Set<WorkToken>;
+  done: boolean;
+  resolve?: () => void;
+  capacityFailure?: boolean;
+};
 type Scope = ScopeOptions & { kind: WorkClass; http?: HttpWorkToken; tracker: Tracker };
 type Waiter = {
   deadline: number;
@@ -361,9 +366,9 @@ export class ResourceAdmission {
     );
     return new HttpWorkToken(release);
   }
-  withHttp<T>(http: HttpWorkToken, work: () => T): T {
+  withHttp<T>(http: HttpWorkToken, work: () => T, options: ScopeOptions = {}): T {
     return this.storage.run(
-      { kind: 'foreground', http, tracker: { tokens: new Set(), done: false } },
+      { kind: 'foreground', http, tracker: { tokens: new Set(), done: false }, ...options },
       work,
     );
   }
@@ -420,6 +425,9 @@ export class ResourceAdmission {
     );
     return { result, cleanup };
   }
+  capacityFailed() {
+    return this.storage.getStore()?.tracker.capacityFailure === true;
+  }
   current() {
     return this.storage.getStore();
   }
@@ -446,9 +454,16 @@ export class ResourceAdmission {
     if ([...(scope?.tracker.tokens ?? [])].some((token) => token.state === 'HELD'))
       throw new Error('Nested SQL checkout is forbidden.');
     const deadline = Math.min(performance.now() + 1000, scope?.deadline ?? Infinity);
-    const release = await this.gates[kind].take(deadline, scope?.signal);
+    let release: () => void;
+    try {
+      release = await this.gates[kind].take(deadline, scope?.signal);
+    } catch (error) {
+      if (scope && error instanceof ResourceBusy) scope.tracker.capacityFailure = true;
+      throw error;
+    }
     if (scope?.signal?.aborted || performance.now() >= deadline) {
       release();
+      if (scope) scope.tracker.capacityFailure = true;
       throw new ResourceBusy();
     }
     try {

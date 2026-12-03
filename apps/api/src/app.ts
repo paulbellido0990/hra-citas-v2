@@ -1,3 +1,4 @@
+import { createAdmissionGate } from './shared/http/admission-gate.middleware.js';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { Router, type ErrorRequestHandler, type Express } from 'express';
@@ -319,7 +320,20 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     contactWork,
   );
   const login = new LoginService(db.prisma, sessionService, auditRepository, abuseProtection);
+  app.use('/api/v1', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   app.use('/api/v1', startReportRequest);
+  app.use(
+    '/api/v1',
+    createAdmissionGate({
+      resources: db.resources,
+      audit: auditRepository,
+      logger,
+      markRejected: (req, res) => registry.markAdmissionRejected(req, res),
+    }),
+  );
   installReportExportBodyParser(app, auditExportRejection);
   app.use(express.json({ limit: '64kb' }));
   const reportScopeBodyErrors: ErrorRequestHandler = (error: unknown, req, res, next) => {
@@ -487,7 +501,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(createNotFoundHandler());
   app.use(csrf.csrfErrorHandler);
   app.use(protectedReports, reportPersistenceErrors);
-  app.use(createErrorHandler());
+  app.use(createErrorHandler(db.resources, (req, res) => registry.markAdmissionRejected(req, res)));
 
   return {
     app,

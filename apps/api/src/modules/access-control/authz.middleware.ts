@@ -57,7 +57,7 @@ async function auditAuthzDenial(
     roleCodes?: ValidatedSessionContext['roles'];
   },
 ): Promise<void> {
-  await auditRepository.recordNonSuccessIndependent({
+  await auditRepository.recordNonSuccessForDecision({
     action: AuditAction.AUTHORIZATION_DENIED,
     targetResource: input.targetResource,
     outcome: AuditOutcome.DENIED,

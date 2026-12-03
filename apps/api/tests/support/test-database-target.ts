@@ -139,6 +139,7 @@ export async function withSpec009GenerationDatabase<T>(
     migrate: (baseline: boolean | 21) => Promise<void>;
     connection: string;
     manifestPath: string;
+    httpTarget?: { host: string; port: number; incarnation: string; runId: string; owner: string };
     runId: string;
     bootstrap: (establishmentId: string) => Promise<string>;
     guardOwner: (
@@ -168,6 +169,7 @@ export async function withSpec009GenerationDatabase<T>(
   options: {
     omitCreationReceiptsForRecoveryTest?: boolean;
     redis?: boolean;
+    http?: boolean;
     injectPortConflictForRecoveryTest?: boolean;
     retryFrom?: { attempt: number; runId: string; directory: string };
   } = {},
@@ -213,11 +215,14 @@ export async function withSpec009GenerationDatabase<T>(
   }
   const candidates = Array.from({ length: 65000 - 49152 }, (_, i) => 49152 + i).filter(
     (candidate) =>
-      (!ephemeralRange || candidate > ephemeralRange[1] || candidate + 1 < ephemeralRange[0]) &&
+      (!ephemeralRange ||
+        candidate > ephemeralRange[1] ||
+        candidate + (options.http ? 2 : 1) < ephemeralRange[0]) &&
       !reservedRanges.some(
         ([start, end]) =>
           (candidate >= start && candidate <= end) ||
-          (candidate + 1 >= start && candidate + 1 <= end),
+          (candidate + 1 >= start && candidate + 1 <= end) ||
+          (options.http === true && candidate + 2 >= start && candidate + 2 <= end),
       ),
   );
   if (candidates.length === 0) throw new Error('No permitted TEST port outside host reservations');
@@ -249,6 +254,7 @@ export async function withSpec009GenerationDatabase<T>(
       JSON.stringify({
         image,
         port,
+        httpPort: options.http ? port + 2 : null,
         maxConnections: 80,
         memory: 512 * 1024 * 1024,
         redis: options.redis
@@ -267,6 +273,18 @@ export async function withSpec009GenerationDatabase<T>(
     environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
     closure: { retentionDays: 7, stopIndependentOfAccept: true, preservePendingEvidence: true },
     resources: {
+      ...(options.http
+        ? {
+            http: {
+              host: '127.0.0.1',
+              port: port + 2,
+              incarnation: randomUUID(),
+              exclusive: true,
+              owner,
+              runId,
+            },
+          }
+        : {}),
       postgres: {
         host: '127.0.0.1',
         port,
@@ -295,7 +313,12 @@ export async function withSpec009GenerationDatabase<T>(
       redisClient: '6.4.0',
       k6: '2.4.0',
     },
-    topology: { instances: 0, scope: 'Migration fixture; no API or capacity campaign' },
+    topology: {
+      instances: 0,
+      scope: options.http
+        ? 'HTTP contract in current test process; not I1 or capacity'
+        : 'Migration fixture; no API or capacity campaign',
+    },
     phases: ['migration'],
     windows: { scope: 'not an ACCEPT' },
     clock: { source: 'Node monotonic readiness deadline' },
@@ -764,6 +787,7 @@ export async function withSpec009GenerationDatabase<T>(
       migrate,
       connection,
       manifestPath: path.join(root, 'manifest.json'),
+      httpTarget: manifest.resources.http,
       runId,
       redis: redisRuntime,
       provisionAttempt,

@@ -100,7 +100,7 @@ export function createAuditRouter(service: AuditQueryService, deps: AuthzMiddlew
         })
       : undefined;
     const entryId = z.uuid().safeParse(req.params.entryId);
-    await deps.auditRepository.recordNonSuccessIndependent({
+    await deps.auditRepository.recordNonSuccessForDecision({
       actorAccountId: actor?.accountId,
       ipAddress: req.ip,
       action: 'AUTHORIZATION_DENIED',

@@ -1,3 +1,5 @@
+import { ResourceBusy } from '../../shared/db/resource-admission.js';
+import { createLogger } from '../../shared/observability/logger.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import {
@@ -163,6 +165,8 @@ function resolveRequiredCorrelationId(explicit?: string): string {
   return candidate.trim().toLowerCase();
 }
 
+const decisionAuditLogger = createLogger();
+
 export class AuditRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -226,6 +230,24 @@ export class AuditRepository {
         metadata,
       },
     });
+  }
+
+  /** A known denial remains a denial if the bounded audit queue is full.
+   * No row or successful persistence is claimed; other audit errors still throw. */
+  async recordNonSuccessForDecision(input: AuditNonSuccessInput): Promise<void> {
+    try {
+      await this.recordNonSuccessIndependent(input);
+    } catch (error) {
+      if (!(error instanceof ResourceBusy)) throw error;
+      decisionAuditLogger.warn(
+        {
+          event: 'decision_audit_capacity_unavailable',
+          correlationId: resolveRequiredCorrelationId(input.correlationId),
+          persisted: false,
+        },
+        'No se persistio la auditoria de una decision ya evaluada por falta de capacidad.',
+      );
+    }
   }
 
   async recordNonSuccessIndependent(input: AuditNonSuccessInput): Promise<SecurityAuditLog> {

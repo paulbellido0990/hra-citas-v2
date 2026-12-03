@@ -44,6 +44,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/CorrelationIdHeader'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Token CSRF emitido para cabeceras X-CSRF-Token
           headers:
@@ -78,6 +80,8 @@ paths:
             schema:
               $ref: '#/components/schemas/RegisterRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '202':
           description: >
             Solicitud aceptada. Si el correo sintético es elegible, se crea cuenta en
@@ -120,6 +124,8 @@ paths:
                   minLength: 32
                   maxLength: 128
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Contacto verificado y cuenta activada con rol PACIENTE
           headers:
@@ -161,6 +167,8 @@ paths:
             schema:
               $ref: '#/components/schemas/EmailOnlyRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '202':
           description: Respuesta genérica idéntica exista o no cuenta pendiente
           headers:
@@ -193,6 +201,8 @@ paths:
             schema:
               $ref: '#/components/schemas/LoginRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: >
             Autenticación primaria exitosa. Emite cookie HttpOnly revocable e invalida el
@@ -233,6 +243,8 @@ paths:
         - $ref: '#/components/parameters/CorrelationIdHeader'
         - $ref: '#/components/parameters/CsrfTokenHeader'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '204':
           description: >
             Sesión revocada, cookie limpiada y token CSRF de la sesión anterior invalidado
@@ -253,6 +265,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/CorrelationIdHeader'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Resumen de la cuenta digital autenticada
           headers:
@@ -274,6 +288,8 @@ paths:
         - $ref: '#/components/parameters/CorrelationIdHeader'
         - $ref: '#/components/parameters/CsrfTokenHeader'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: URI otpauth y clave manual generadas por única vez
           headers:
@@ -315,6 +331,8 @@ paths:
             schema:
               $ref: '#/components/schemas/TotpCodeRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: >
             MFA activado y sesión rotada a MFA_VERIFIED; invalida el token CSRF ligado a la
@@ -350,6 +368,8 @@ paths:
             schema:
               $ref: '#/components/schemas/TotpCodeRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: >
             Segundo factor válido y sesión rotada a MFA_VERIFIED; invalida el token CSRF
@@ -393,6 +413,8 @@ paths:
             schema:
               $ref: '#/components/schemas/EmailOnlyRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '202':
           description: >
             Respuesta observablemente idéntica para correos registrados y no registrados.
@@ -426,6 +448,8 @@ paths:
             schema:
               $ref: '#/components/schemas/RecoveryConfirmRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Credencial actualizada, token invalidado y sesiones previas revocadas
           headers:
@@ -456,6 +480,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Resumen del registro hospitalario HRA si existe vínculo o permiso autorizado
           headers:
@@ -499,6 +525,8 @@ paths:
                   minLength: 10
                   maxLength: 255
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '201':
           description: Vínculo autorizado y auditado
           headers:
@@ -547,6 +575,8 @@ paths:
                   minLength: 10
                   maxLength: 255
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Roles actualizados, sesiones de la cuenta afectada revocadas y evento auditado
           headers:
@@ -594,6 +624,8 @@ paths:
                   minLength: 10
                   maxLength: 255
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Estado actualizado y sesiones revocadas si corresponde
           headers:
@@ -638,6 +670,8 @@ paths:
                   minLength: 10
                   maxLength: 255
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Factor MFA anterior revocado, sesiones cerradas y cuenta en REQUIRED_UNCONFIGURED
           headers:
@@ -707,6 +741,8 @@ paths:
             type: string
             format: uuid
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Entradas de auditoría filtradas (la consulta también genera registro de auditoría)
           headers:
@@ -1000,6 +1036,7 @@ components:
         message:
           type: string
     ErrorResponse:
+      additionalProperties: false
       type: object
       required: [code, message, correlationId]
       properties:
@@ -1069,3 +1106,35 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    AdmissionUnavailable:
+      description: 'Servicio temporalmente no disponible. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            spec009Admission:
+              value:
+                code: SERVICE_UNAVAILABLE
+                message: El servicio no esta disponible.
+                correlationId: 00000000-0000-4000-8000-000000000009
+      headers:
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+              - no-store
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: string
+            format: uuid
+        Retry-After:
+          description: Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.
+          required: false
+          schema:
+            type: string
+            enum:
+              - '1'

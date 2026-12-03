@@ -1359,21 +1359,34 @@ components:
           schema:
             "$ref": "#/components/schemas/Error"
     Error503:
-      description: "Autoridad o programación temporalmente no verificable."
+      description: 'Autoridad o programación temporalmente no verificable. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.'
       headers:
         X-Correlation-Id:
           required: true
           schema:
-            type: "string"
-            format: "uuid"
+            type: string
+            format: uuid
         Cache-Control:
           required: true
           schema:
-            const: "no-store"
-      content:
-        "application/json":
+            const: no-store
+        Retry-After:
+          description: Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.
+          required: false
           schema:
-            "$ref": "#/components/schemas/Error"
+            type: string
+            enum:
+              - '1'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            spec009Admission:
+              value:
+                code: SERVICE_UNAVAILABLE
+                message: El servicio no esta disponible.
+                correlationId: 00000000-0000-4000-8000-000000000009
     Error409:
       description: "Intención incompatible, versión, estado, trámite, límite o cupo en conflicto. SLOT_UNAVAILABLE señala el destino agotado o no elegible e indica que se puede buscar otro cupo."
       headers:

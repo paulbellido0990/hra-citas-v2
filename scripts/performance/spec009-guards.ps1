@@ -79,6 +79,11 @@ function Assert-Spec009Manifest {
         Assert-Spec009Condition ($resource.container -ceq "spec009-$($Context.runId)-$suffix") 'EXACT_CONTAINER'
         $ports += $resource.port
     }
+    if ($Manifest.resources.PSObject.Properties['http']) {
+        $http=$Manifest.resources.http
+        Assert-Spec009Condition ($http.runId -ceq $Context.runId -and $http.owner -ceq $Context.owner -and $http.exclusive -ceq $true -and (Test-Spec009Uuid $http.incarnation)) 'HTTP_RESOURCE_OWNER'
+        Assert-Spec009Condition ($http.host -ceq '127.0.0.1' -and $http.port -is [ValueType] -and $http.port -ge 49152 -and $http.port -le 65535 -and [int]$http.port -eq $http.port -and $http.port -notin $ports) 'HTTP_EXCLUSIVE_LOOPBACK_PORT'
+    }
     Assert-Spec009Condition ($ports[0] -ne $ports[1]) 'DISTINCT_PORTS'
     $database = 'hra_test_spec009_' + $Context.runId.Replace('-', '')
     Assert-Spec009Condition ($Manifest.resources.postgres.database -ceq $database -and $Manifest.resources.redis.database -ceq 0) 'EXACT_DATABASE'

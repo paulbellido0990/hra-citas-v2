@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { expect, it, vi } from 'vitest';
@@ -91,85 +92,105 @@ it('partitions two real pools as 17+1+4+1+1, measures server connections and nev
 it('uses foreground for antiabuse, A for independent denial audit and the reserved readiness class without nested permits', async () => {
   await import(admissionPath);
   const { createDatabaseContext } = await import(prismaPath);
-  await withSpec009GenerationDatabase(async (f) => {
-    await f.migrate(false);
-    const db = createDatabaseContext(f.connection, {
-      resources: { runId: f.runId, instanceId: randomUUID() },
-    });
-    const audit = new AuditRepository(db.prisma);
-    const probe = createReadinessProbe(db.pool);
-    const held: PoolClient[] = [];
-    try {
-      // Startup is outside the measured one-second independent dispatch.
-      await db.prisma.$connect();
-      await db.resources.scope('foreground', () => db.prisma.$queryRawUnsafe('SELECT 1'));
-      for (let i = 0; i < 17; i++)
-        held.push(await db.resources.scope('foreground', () => db.pool.connect()));
-      const env = parseEnv({
-        NODE_ENV: 'test',
-        DATABASE_URL: f.connection,
-        CSRF_SECRET: 'spec009-only-synthetic-csrf-'.repeat(2),
-        MFA_ENCRYPTION_KEY: 'a'.repeat(64),
-        REPORT_SEAL_KEY: 'b'.repeat(64),
+  await withSpec009GenerationDatabase(
+    async (f) => {
+      await f.migrate(false);
+      const db = createDatabaseContext(f.connection, {
+        resources: { runId: f.runId, instanceId: randomUUID() },
       });
-      const limiter = new PostgresAbuseProtectionStore({
-        pool: db.pool,
-        auditRepository: audit,
-        hmacSecret: env.CSRF_SECRET,
-        policies: buildAbusePoliciesFromEnv(env),
-      });
-      // Admission exhaustion is a capacity error, never a fabricated abuse429.
-      await expect(
-        db.resources.scope('foreground', () => limiter.isBlocked('login', 'synthetic-limit-key'), {
-          deadline: performance.now() + 50,
-        }),
-      ).rejects.toMatchObject({ code: 'RESOURCE_CAPACITY' });
-      expect(db.resources.snapshot().sql.background).toBe(0);
-      expect(await probe.check(new AbortController().signal)).toBe(true);
-      const saved = await audit.recordNonSuccessIndependent({
-        action: AuditAction.AUTHORIZATION_DENIED,
-        targetResource: 'session',
-        outcome: AuditOutcome.DENIED,
-        reasonCode: 'UNAUTHENTICATED',
-        correlationId: randomUUID(),
-      });
-      expect(saved.actorAccountId).toBeNull();
-      expect(saved.outcome).toBe('DENIED');
-      expect(db.resources.snapshot().sql.independent).toBe(0);
-      expect(db.resources.snapshot().sql.foreground).toBe(17);
-      for (const client of held.splice(0)) client.release();
-      const created = createApp({ env, db, logger: createLogger({ level: 'silent' }) });
-      const original = created.services.sessionService.validateSession.bind(
-        created.services.sessionService,
-      );
-      const observedKinds: (string | undefined)[] = [];
-      const sessionSpy = vi
-        .spyOn(created.services.sessionService, 'validateSession')
-        .mockImplementation((input) => {
-          observedKinds.push(db.resources.current()?.kind);
-          return original(input);
-        });
+      const audit = new AuditRepository(db.prisma);
+      const probe = createReadinessProbe(db.pool);
+      const held: PoolClient[] = [];
       try {
-        const response = await request(created.app)
-          .get('/api/v1/catalogs/specialties')
-          .set(
-            'Cookie',
-            created.services.authzDeps.sessionCookieName + '=spec009-synthetic-unknown-session',
-          );
-        expect(response.status).toBe(401);
-        expect(response.body.code).toBe('UNAUTHENTICATED');
-        expect(observedKinds.length).toBeGreaterThan(0);
-        expect(observedKinds.every((kind) => kind === 'foreground')).toBe(true);
+        // Startup is outside the measured one-second independent dispatch.
+        await db.prisma.$connect();
+        await db.resources.scope('foreground', () => db.prisma.$queryRawUnsafe('SELECT 1'));
+        for (let i = 0; i < 17; i++)
+          held.push(await db.resources.scope('foreground', () => db.pool.connect()));
+        const env = parseEnv({
+          NODE_ENV: 'test',
+          DATABASE_URL: f.connection,
+          CSRF_SECRET: 'spec009-only-synthetic-csrf-'.repeat(2),
+          MFA_ENCRYPTION_KEY: 'a'.repeat(64),
+          REPORT_SEAL_KEY: 'b'.repeat(64),
+        });
+        const limiter = new PostgresAbuseProtectionStore({
+          pool: db.pool,
+          auditRepository: audit,
+          hmacSecret: env.CSRF_SECRET,
+          policies: buildAbusePoliciesFromEnv(env),
+        });
+        // Admission exhaustion is a capacity error, never a fabricated abuse429.
+        await expect(
+          db.resources.scope(
+            'foreground',
+            () => limiter.isBlocked('login', 'synthetic-limit-key'),
+            {
+              deadline: performance.now() + 50,
+            },
+          ),
+        ).rejects.toMatchObject({ code: 'RESOURCE_CAPACITY' });
+        expect(db.resources.snapshot().sql.background).toBe(0);
+        expect(await probe.check(new AbortController().signal)).toBe(true);
+        const saved = await audit.recordNonSuccessIndependent({
+          action: AuditAction.AUTHORIZATION_DENIED,
+          targetResource: 'session',
+          outcome: AuditOutcome.DENIED,
+          reasonCode: 'UNAUTHENTICATED',
+          correlationId: randomUUID(),
+        });
+        expect(saved.actorAccountId).toBeNull();
+        expect(saved.outcome).toBe('DENIED');
+        expect(db.resources.snapshot().sql.independent).toBe(0);
+        expect(db.resources.snapshot().sql.foreground).toBe(17);
+        for (const client of held.splice(0)) client.release();
+        const created = createApp({ env, db, logger: createLogger({ level: 'silent' }) });
+        const original = created.services.sessionService.validateSession.bind(
+          created.services.sessionService,
+        );
+        const observedKinds: (string | undefined)[] = [];
+        const sessionSpy = vi
+          .spyOn(created.services.sessionService, 'validateSession')
+          .mockImplementation((input) => {
+            observedKinds.push(db.resources.current()?.kind);
+            return original(input);
+          });
+        const server = createServer(created.app);
+        try {
+          const target = f.httpTarget;
+          if (!target || target.runId !== f.runId || target.host !== '127.0.0.1')
+            throw new Error('Exclusive HTTP target required');
+          await new Promise<void>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(target.port, target.host, resolve);
+          });
+          const response = await request(`http://${target.host}:${target.port}`)
+            .get('/api/v1/catalogs/specialties')
+            .set(
+              'Cookie',
+              created.services.authzDeps.sessionCookieName + '=spec009-synthetic-unknown-session',
+            );
+          expect(response.status).toBe(401);
+          expect(response.body.code).toBe('UNAUTHENTICATED');
+          expect(observedKinds.length).toBeGreaterThan(0);
+          expect(observedKinds.every((kind) => kind === 'foreground')).toBe(true);
+        } finally {
+          if (server.listening)
+            await new Promise<void>((resolve, reject) => {
+              server.close((error) => (error ? reject(error) : resolve()));
+              server.closeAllConnections();
+            });
+          sessionSpy.mockRestore();
+          await created.drainBackgroundWork();
+        }
       } finally {
-        sessionSpy.mockRestore();
-        await created.drainBackgroundWork();
+        for (const client of held) client.release();
+        await probe.close();
+        await db.disconnect();
       }
-    } finally {
-      for (const client of held) client.release();
-      await probe.close();
-      await db.disconnect();
-    }
-  });
+    },
+    { http: true },
+  );
 }, 120000);
 
 it('uses one WorkToken for an actual Prisma transaction and retains SQL/HTTP permits after local discard until independent remote proof', async () => {
