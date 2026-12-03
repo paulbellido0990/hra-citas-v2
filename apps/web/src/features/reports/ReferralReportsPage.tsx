@@ -3,6 +3,7 @@ import { useAuth } from '../../app/AuthContext';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { ReportDownload } from './ReportDownload';
 import { useReportDownloadState, type ReviewedReport } from './report-download-state';
+import { useReportSearchError } from './report-search-error';
 
 type Option = { code: string; label: string };
 type CatalogPage = { items: Option[]; nextOffset: number | null };
@@ -137,9 +138,8 @@ function Summary({ report }: { report: ReferralResult }) {
 
 function ReferralSearch() {
   const [catalogs, setCatalogs] = useState<Catalogs>();
-  const [error, setError] = useState('');
+  const searchError = useReportSearchError();
   const resultsHeading = useRef<HTMLHeadingElement>(null);
-  const errorSummary = useRef<HTMLParagraphElement>(null);
 
   const [catalogError, setCatalogError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -148,9 +148,6 @@ function ReferralSearch() {
   const { reviewed, stale, busy, begin, finish, invalidate } =
     useReportDownloadState<ReferralResult>();
 
-  useEffect(() => {
-    if (error) errorSummary.current?.focus();
-  }, [error]);
   useEffect(() => {
     if (reviewed && !reviewed.signal.aborted) resultsHeading.current?.focus();
   }, [reviewed]);
@@ -196,7 +193,7 @@ function ReferralSearch() {
     for (const [name, value] of new FormData(event.currentTarget))
       if (typeof value === 'string' && value) filter.set(name, value);
     const signal = begin();
-    setError('');
+    searchError.clear();
     try {
       const { data } = await httpClient.get<Omit<ReviewedReport<ReferralResult>, 'signal'>>(
         root + '?' + filter,
@@ -205,7 +202,9 @@ function ReferralSearch() {
       finish(signal, data);
     } catch (cause) {
       if (!signal.aborted)
-        setError(
+        searchError.show(
+          cause,
+          filter,
           cause instanceof ApiClientError ? cause.message : 'No fue posible consultar el reporte.',
         );
     } finally {
@@ -215,16 +214,23 @@ function ReferralSearch() {
 
   return (
     <>
-      <form className="space-y-3" onChange={() => invalidate(true)} onSubmit={submit}>
+      <form
+        className="space-y-3"
+        onChange={(event) => {
+          invalidate(true);
+          searchError.clearCorrectedDateError(event.currentTarget);
+        }}
+        onSubmit={submit}
+      >
         <fieldset className="grid gap-4 sm:grid-cols-2">
           <legend className="mb-2 font-semibold">Filtros del reporte</legend>
           <label>
             Desde
-            <input name="from" type="date" className={control} />
+            <input name="from" type="date" className={control} {...searchError.dateProps} />
           </label>
           <label>
             Hasta
-            <input name="to" type="date" className={control} />
+            <input name="to" type="date" className={control} {...searchError.dateProps} />
           </label>
           {(['origin', 'specialty'] as const).map((dimension) => (
             <div key={dimension} className="space-y-2">
@@ -289,9 +295,9 @@ function ReferralSearch() {
         </button>
       </form>
       {busy && <p role="status">Consultando reporte…</p>}
-      {error && (
-        <p role="alert" tabIndex={-1} ref={errorSummary}>
-          {error}
+      {searchError.error && (
+        <p role="alert" tabIndex={-1} {...searchError.summaryProps}>
+          {searchError.error}
         </p>
       )}
       {reviewed && (
@@ -308,7 +314,9 @@ function ReferralSearch() {
               const accessLost = status === 401 || status === 403;
               invalidate(false, accessLost);
               if (accessLost)
-                setError('No fue posible descargar el CSV. Vuelve a consultar el reporte.');
+                searchError.showGeneral(
+                  'No fue posible descargar el CSV. Vuelve a consultar el reporte.',
+                );
             }}
           />
           <Summary report={reviewed.report} />
