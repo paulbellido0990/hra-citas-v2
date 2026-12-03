@@ -401,6 +401,7 @@ model SyntheticOutbox {
 }
 
 model HraEstablishment {
+  cacheGenerations   CacheGeneration[]
   reportScopes       ReportScope[]
   referrals          Referral[]
   referralScopes     ReferralScope[]
@@ -425,6 +426,25 @@ model HraEstablishment {
   hospitalRecordScopes HospitalRecordScope[]
 
   @@map("hra_establishment")
+}
+
+enum CacheGenerationFamily {
+  specialties
+  rooms
+  offer_control
+  offer_shard
+}
+
+model CacheGeneration {
+  establishmentId String                @map("establishment_id") @db.Uuid
+  family          CacheGenerationFamily
+  shard           Int                   @db.SmallInt
+  generation      BigInt                @default(1)
+  updatedAt       DateTime              @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+  establishment   HraEstablishment      @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+
+  @@id([establishmentId, family, shard])
+  @@map("cache_generations")
 }
 
 model Specialty {

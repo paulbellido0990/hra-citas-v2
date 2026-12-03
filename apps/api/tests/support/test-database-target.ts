@@ -134,6 +134,7 @@ export async function withSpec009GenerationDatabase<T>(
     connection: string;
     manifestPath: string;
     runId: string;
+    bootstrap: (establishmentId: string) => Promise<string>;
     connect: () => Promise<Client>;
     verifyTarget: (target: string | undefined) => Promise<string>;
     recreateForIsolationTest: () => Promise<void>;
@@ -482,6 +483,17 @@ export async function withSpec009GenerationDatabase<T>(
       connection,
       manifestPath: path.join(root, 'manifest.json'),
       runId,
+      bootstrap: async (establishmentId) => {
+        await guard();
+        await verifyContainer();
+        return ps(
+          `
+          $env:SPEC009_RUN_ID=$c.runId; $env:SPEC009_OWNER=$c.owner
+          & (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-bootstrap.ps1') -Manifest (Join-Path $m.runDirectory 'manifest.json') -EstablishmentId $p.establishmentId -MigratorRole 'spec009_migrator'
+        `,
+          { establishmentId },
+        );
+      },
       recreateForIsolationTest: async () => {
         // Destructive only to the exact database created on this exclusive
         // server, with all fixture clients closed and container ownership proved.
