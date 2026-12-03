@@ -1,30 +1,261 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
+import type { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { getEnv } from '../../config/env.js';
 import { PrismaClient } from '../../generated/prisma/client.js';
 import { createLogger } from '../observability/logger.js';
+import {
+  ResourceAdmission,
+  ResourceBusy,
+  type ResourceOptions,
+  type BackendIdentity,
+} from './resource-admission.js';
+import { IndependentChannel } from './independent-channel.js';
 
 const poolLogger = createLogger();
 
 export interface DatabaseContext {
   pool: Pool;
   prisma: PrismaClient;
+  resources?: ResourceAdmission;
+  independent?: IndependentChannel;
   disconnect: () => Promise<void>;
 }
 
-export function createDatabaseContext(connectionString: string): DatabaseContext {
-  const pool = new Pool({ connectionString, connectionTimeoutMillis: 1_000 });
+const managedPools = new WeakMap<
+  Pool,
+  { resources: ResourceAdmission; independent: IndependentChannel }
+>();
+const managedPrisma = new WeakMap<
+  PrismaClient,
+  { resources: ResourceAdmission; independent: IndependentChannel }
+>();
+export const admissionForPool = (pool: Pool) => managedPools.get(pool);
+export const admissionForPrisma = (prisma: PrismaClient) => managedPrisma.get(prisma);
+
+function managePool(pool: Pool, resources: ResourceAdmission) {
+  const nativeConnect = pool.connect.bind(pool);
+  const metadata = new WeakMap<
+    PoolClient,
+    {
+      status: string;
+      inFlight: number;
+      ended: boolean;
+      identity?: BackendIdentity;
+      identifying?: Promise<void>;
+    }
+  >();
+  function prepareClient(client: PoolClient) {
+    let state = metadata.get(client);
+    if (!state) {
+      state = { status: 'I', inFlight: 0, ended: false };
+      metadata.set(client, state);
+      const connection = (client as unknown as { connection: EventEmitter }).connection;
+      const current = state;
+      connection.prependListener('readyForQuery', (message: { status: string }) => {
+        current.status = message.status;
+        current.inFlight = Math.max(0, current.inFlight - 1);
+      });
+      const rawQuery = client.query.bind(client);
+      client.query = ((...args: unknown[]) => {
+        current.inFlight++;
+        try {
+          return Reflect.apply(rawQuery, client, args);
+        } catch (error) {
+          current.inFlight--;
+          throw error;
+        }
+      }) as PoolClient['query'];
+      client.once('end', () => {
+        current.ended = true;
+      });
+      client.on('error', () => {});
+    }
+    if (!state.identity) {
+      state.identifying ??= client
+        .query<BackendIdentity>(
+          `SELECT pid,backend_start::text AS "backendStart",application_name AS "applicationName" FROM pg_stat_activity WHERE pid=pg_backend_pid()`,
+        )
+        .then((result) => {
+          const identity = result.rows[0];
+          if (!identity) throw new Error('Backend identity absent.');
+          state.identity = identity;
+          resources.setIdentity(client, identity);
+        });
+      void state.identifying.catch(() => {});
+    }
+    return state;
+  }
+  pool.on('connect', (client) => {
+    prepareClient(client);
+  });
+  async function checkout(): Promise<PoolClient> {
+    const scope = resources.current();
+    const token = await resources.reserve();
+    if (scope?.signal?.aborted || performance.now() >= token.deadline) {
+      token.complete();
+      throw new ResourceBusy();
+    }
+    return new Promise<PoolClient>((resolve, reject) => {
+      let client: PoolClient | undefined,
+        returned = false,
+        terminal = false;
+      const finish = (error?: unknown) => {
+        if (terminal) return;
+        terminal = true;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(client!);
+      };
+      const discard = () => {
+        if (client && !returned) client.release(true);
+        else if (!client) token.pending();
+      };
+      const abort = () => {
+        discard();
+        finish(new ResourceBusy());
+      };
+      const timer = setTimeout(abort, Math.max(0, token.deadline - performance.now()));
+      scope?.signal?.addEventListener('abort', abort, { once: true });
+      void nativeConnect().then(
+        async (acquired) => {
+          client = acquired;
+          const state = prepareClient(client);
+          const rawRelease = client.release.bind(client);
+          const current = state;
+          void current.identifying?.then(
+            () => {
+              token.identity = current.identity;
+              if (token.state === 'CLEANUP_PENDING') void resources.reconcilePending();
+            },
+            () => {},
+          );
+          client.release = (error?: Error | boolean) => {
+            if (returned) throw new Error('SQL lease already returned.');
+            returned = true;
+            scope?.signal?.removeEventListener('abort', abort);
+            if (error || current.status !== 'I' || current.inFlight > 0 || current.ended) {
+              token.pending(current.identity);
+              token.localClosed = current.ended;
+              client!.once('end', () => {
+                token.localClosed = true;
+                void resources.reconcilePending();
+              });
+              rawRelease(error || true);
+              if (current.ended) void resources.reconcilePending();
+            } else {
+              rawRelease();
+              token.complete();
+            }
+          };
+          if (terminal || scope?.signal?.aborted) {
+            client.release(true);
+            return;
+          }
+          try {
+            await current.identifying;
+            if (terminal) return;
+            if (performance.now() >= token.deadline) {
+              abort();
+              return;
+            }
+            token.identity = current.identity;
+            finish();
+          } catch (error) {
+            discard();
+            finish(error);
+          }
+        },
+        (error) => {
+          scope?.signal?.removeEventListener('abort', abort);
+          token.pending();
+          finish(error);
+        },
+      );
+    });
+  }
+  const connect = (
+    callback?: (
+      error: Error | undefined,
+      client?: PoolClient,
+      release?: (error?: Error | boolean) => void,
+    ) => void,
+  ) => {
+    const result = checkout();
+    if (callback) {
+      void result.then(
+        (client) => callback(undefined, client, client.release),
+        (error) => callback(error),
+      );
+      return;
+    }
+    return result;
+  };
+  pool.connect = connect as Pool['connect'];
+}
+
+export function createDatabaseContext(
+  connectionString: string,
+  options: { resources?: ResourceOptions } = {},
+): DatabaseContext {
+  const resourceOptions =
+    options.resources ??
+    (process.env.SPEC009_RUN_ID
+      ? {
+          runId: process.env.SPEC009_RUN_ID,
+          instanceId: process.env.SPEC009_INSTANCE_ID ?? randomUUID(),
+        }
+      : undefined);
+  if (resourceOptions) {
+    const target = new URL(connectionString);
+    if (
+      !['postgres:', 'postgresql:'].includes(target.protocol) ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
+      target.pathname !== `/hra_test_spec009_${resourceOptions.runId.replaceAll('-', '')}` ||
+      Number(target.port) < 49152 ||
+      Number(target.port) > 65535 ||
+      target.search ||
+      target.hash
+    )
+      throw new Error('Exclusive TEST database scope required before pool creation.');
+  }
+  const resources = resourceOptions ? new ResourceAdmission(resourceOptions) : undefined;
+  const pool = new Pool({
+    connectionString,
+    connectionTimeoutMillis: 1_000,
+    ...(resources
+      ? { max: 24, application_name: `spec009-pool:${resources.options.instanceId}` }
+      : {}),
+  });
+  if (resources) managePool(pool, resources);
   // Readiness can release a client into the pool before Prisma connects.
   pool.on('error', () => {
     poolLogger.warn({ event: 'pg_idle_client_error' }, 'Se perdió un cliente ocioso del pool.');
   });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
+  const independent = resources
+    ? new IndependentChannel({
+        beforeEnqueue: () => resources.assertIndependentEntry(),
+        retainOwner: () => resources.retainHttpWork(),
+        execute: (work, deadline, signal) =>
+          resources.track('independent', work, { deadline, signal }),
+      })
+    : undefined;
+  if (resources && independent) {
+    managedPools.set(pool, { resources, independent });
+    managedPrisma.set(prisma, { resources, independent });
+  }
 
   return {
     pool,
     prisma,
+    resources,
+    independent,
     disconnect: async () => {
+      resources?.close();
+      await independent?.close();
       await prisma.$disconnect();
       await pool.end();
     },

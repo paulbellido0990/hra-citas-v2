@@ -357,16 +357,15 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   });
 
   // Resuelve contexto de sesión vigente en PostgreSQL antes de emitir/validar CSRF en /api/v1.
-  app.use(
-    '/api/v1',
-    withReportSessionPrefilter(
-      authzDeps,
-      reportTransactions,
-      createActiveSessionContextMiddleware({
-        sessionService,
-        sessionCookieName: csrf.cookieNames.sessionCookieName,
-      }),
-    ),
+  const activeSessionContext = withReportSessionPrefilter(
+    authzDeps,
+    reportTransactions,
+    createActiveSessionContextMiddleware(authzDeps),
+  );
+  app.use('/api/v1', (req, res, next) =>
+    db.resources
+      ? db.resources.scope('foreground', () => activeSessionContext(req, res, next))
+      : activeSessionContext(req, res, next),
   );
 
   const apiRouter = Router();

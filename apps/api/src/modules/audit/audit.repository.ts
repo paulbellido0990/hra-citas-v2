@@ -14,6 +14,7 @@ import {
   type SecurityAuditLog,
 } from '../../generated/prisma/client.js';
 import { getCorrelationId, isValidUuidV4 } from '../../shared/observability/correlation.js';
+import { admissionForPrisma } from '../../shared/db/prisma.js';
 
 export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   channel: z.enum(['synthetic_email', 'cli', 'web', 'api']).optional(),
@@ -240,6 +241,40 @@ export class AuditRepository {
 
     const correlationId = resolveRequiredCorrelationId(input.correlationId);
     const metadata = sanitizeAuditMetadata(input.metadata);
+
+    const managed = admissionForPrisma(this.prisma);
+    if (managed) {
+      const deadline = Math.min(
+        performance.now() + 1000,
+        managed.resources.current()?.deadline ?? Infinity,
+      );
+      return managed.independent.run(
+        'A',
+        randomUUID(),
+        () =>
+          this.prisma.$transaction(
+            async (tx) => {
+              const remaining = String(Math.max(1, Math.floor(deadline - performance.now())));
+              await tx.$executeRaw`SELECT set_config('statement_timeout', ${remaining}, true),set_config('lock_timeout', ${remaining}, true)`;
+              return tx.securityAuditLog.create({
+                data: {
+                  correlationId,
+                  actorAccountId: input.actorAccountId ?? null,
+                  action: input.action,
+                  targetResource: input.targetResource,
+                  targetId: input.targetId ?? null,
+                  outcome: input.outcome,
+                  reasonCode: input.reasonCode ?? null,
+                  ipAddress: input.ipAddress ?? null,
+                  metadata,
+                },
+              });
+            },
+            { maxWait: 1000, timeout: 1000 },
+          ),
+        deadline,
+      );
+    }
 
     return this.prisma.securityAuditLog.create({
       data: {

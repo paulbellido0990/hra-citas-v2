@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { admissionForPool } from '../db/prisma.js';
 
 type Flight = { stop: AbortController; result: Promise<boolean>; users: number };
 
@@ -61,7 +62,16 @@ export function createReadinessProbe(pool: Pool, deadlineMs = 4_000) {
       if (!current) {
         const stop = new AbortController();
         const flight = { stop, users: 0, result: Promise.resolve(false) };
-        flight.result = checkPersistence(pool, stop.signal, deadlineMs).finally(() => {
+        const managed = admissionForPool(pool);
+        flight.result = (
+          managed
+            ? managed.resources.scope(
+                'readiness',
+                () => checkPersistence(pool, stop.signal, deadlineMs),
+                { signal: stop.signal, deadline: performance.now() + deadlineMs },
+              )
+            : checkPersistence(pool, stop.signal, deadlineMs)
+        ).finally(() => {
           if (current === flight) current = undefined;
         });
         current = flight;
