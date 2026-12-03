@@ -100,6 +100,9 @@ it('uses foreground for antiabuse, A for independent denial audit and the reserv
     const probe = createReadinessProbe(db.pool);
     const held: PoolClient[] = [];
     try {
+      // Startup is outside the measured one-second independent dispatch.
+      await db.prisma.$connect();
+      await db.resources.scope('foreground', () => db.prisma.$queryRawUnsafe('SELECT 1'));
       for (let i = 0; i < 17; i++)
         held.push(await db.resources.scope('foreground', () => db.pool.connect()));
       const env = parseEnv({

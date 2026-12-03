@@ -80,7 +80,9 @@ export class NotificationResourceSession {
   }
 
   openPrepareClient(): Client {
-    if (this.closing || this.committed) throw new Error('Closed resource transaction.');
+    // P is accounting: it may persist a spent slot after R has ended. A sealed
+    // original pair cannot be reused; reserve a new bounded pair before opening P.
+    const postmortem = this.closing ? this.resources?.reserveNotification('pair') : undefined;
     const client = new Client({
       connectionString: this.connectionString,
       connectionTimeoutMillis: 1000,
@@ -88,7 +90,10 @@ export class NotificationResourceSession {
         ? { application_name: `spec009-notify:${this.resources.options.instanceId}` }
         : {}),
     });
-    this.lease?.bind('P', client);
+    if (postmortem) {
+      postmortem.bind('P', client);
+      postmortem.seal();
+    } else if (!this.closing) this.lease?.bind('P', client);
     client.on('error', () => {});
     return client;
   }

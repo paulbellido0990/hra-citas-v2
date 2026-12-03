@@ -55,6 +55,19 @@ it('reserves R+P atomically before opening and retains both through actual end r
       }
       expect(resources.snapshot().notifications).toEqual({ pair: 0, recovery: 0 });
       expect(resources.snapshot().http.active).toBe(0);
+      const postmortem = r.openPrepareClient();
+      try {
+        await postmortem.connect();
+        expect(resources.snapshot().notifications.pair).toBe(2);
+        expect(
+          (await postmortem.query('SELECT pg_xact_status($1::xid8) AS status', [r.xid])).rows[0]
+            .status,
+        ).toBe('aborted');
+      } finally {
+        await postmortem.end();
+      }
+      expect(resources.snapshot().notifications.pair).toBe(0);
+
       const next = await NotificationResourceSession.open(f.connection, resources);
       await next.close();
       expect(resources.snapshot().notifications.pair).toBe(0);
