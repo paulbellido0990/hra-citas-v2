@@ -40,6 +40,8 @@ Inicio de consulta = recepción en Express. Toda lectura obtiene después un sna
 
 Un escritor puede confirmar entre recheck y SET: una escritura tardía solo ocupa una clave de generación antigua inaccesible a lectores actuales. La caché activa es el conjunto admitido por vector durable y tiempo, no todo byte residual en Redis. Esto evita repoblar la generación activa con contenido obsoleto incluso con ACK perdido. No se promete atomicidad distribuida ni cancelación retroactiva del SET. Ninguna lectura posterior al commit puede construir la clave anterior; una lectura iniciada antes puede conservar su snapshot y observación, como permite Q3.
 
+**Cierre de autorización.** Tras obtener el candidato Redis, ejecutar la autorización transaccional final vigente con el mismo orden de locks y punto de decisión que el servicio previo, junto al vector/reloj actual. El gate inicial no sustituye esa decisión final; ninguna espera Redis mantiene sus leases. Si el vector/frontera ya no admite el candidato, descartarlo y usar SQL dentro de la transacción autorizada, sin otro retry Redis. El miss obtiene contenido/vector coherentes y autorización en su transacción SQL; cualquier publicación ocurre después, fuera de sus locks. No entregar datos si esa autorización falla. Medir también este gate adicional: puede neutralizar ahorro de cantidad SQL en oferta, y G debe demostrar ahorro neto agregado real, no solo consultas pesadas evitadas.
+
 **Secuencias de prueba.**
 
 | Carrera | Resultado exigido |
