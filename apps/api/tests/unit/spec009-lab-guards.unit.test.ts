@@ -225,10 +225,9 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     },
   );
 
-  it.each(['postgres', 'redis'] as const)(
-    'rejects foreign ownership/incarnation/destination for %s',
-    (kind) => {
-      for (const replacement of [
+  it.each(
+    (['postgres', 'redis'] as const).flatMap((kind) =>
+      [
         { owner: 'foreign' },
         { runId: randomUUID() },
         { incarnation: '' },
@@ -236,43 +235,44 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
         { host: 'remote.invalid' },
         { port: 5433 },
         { container: 'retired-human-lab' },
-      ]) {
-        const manifest = structuredClone(baseline);
-        Object.assign(manifest.resources[kind], replacement);
-        expect(check(manifest).status, JSON.stringify(replacement)).toBe(1);
-      }
+      ].map((replacement) => ({ kind, replacement })),
+    ),
+  )(
+    'rejects foreign ownership/incarnation/destination for $kind: $replacement',
+    ({ kind, replacement }) => {
+      const manifest = structuredClone(baseline);
+      Object.assign(manifest.resources[kind], replacement);
+      expect(check(manifest).status, JSON.stringify(replacement)).toBe(1);
     },
   );
 
-  it('rejects a self-asserted manifest from a different run or owner', () => {
-    expect(check(undefined, facts, [], { ...context, runId: randomUUID() }).status).toBe(1);
-    expect(check(undefined, facts, [], { ...context, owner: 'foreign' }).status).toBe(1);
-  });
+  it.each([{ runId: randomUUID() }, { owner: 'foreign' }])(
+    'rejects a self-asserted identity %j',
+    (replacement) => {
+      expect(check(undefined, facts, [], { ...context, ...replacement }).status).toBe(1);
+    },
+  );
 
-  it('rejects non-test, implicit dotenv and secrets inside the repository', () => {
-    for (const replacement of [
-      { NODE_ENV: 'development' },
-      { source: 'dotenv' },
-      { loadDotEnv: true },
-    ]) {
+  it.each([{ NODE_ENV: 'development' }, { source: 'dotenv' }, { loadDotEnv: true }])(
+    'rejects implicit/non-TEST environment %j',
+    (replacement) => {
       const manifest = structuredClone(baseline);
       Object.assign(manifest.environment, replacement);
       expect(check(manifest).status).toBe(1);
-    }
+    },
+  );
+
+  it.each(['secretFile', 'runDirectory'] as const)('rejects repository-local %s', (field) => {
     const manifest = structuredClone(baseline);
-    manifest.secretFile = path.join(repo, '.env');
+    manifest[field] = field === 'secretFile' ? path.join(repo, '.env') : repo;
     expect(check(manifest).status).toBe(1);
-    expect(check({ ...baseline, runDirectory: repo }).status).toBe(1);
   });
 
-  it('rejects plaintext secrets and credential URLs in public manifest fields', () => {
-    expect(check({ ...baseline, password: 'never-log-me' } as typeof baseline).status).toBe(1);
-    expect(
-      check({
-        ...baseline,
-        extra: { url: 'redis://user:never-log-me@127.0.0.1' },
-      } as typeof baseline).status,
-    ).toBe(1);
+  it.each([
+    { password: 'never-log-me' },
+    { extra: { url: 'redis://user:never-log-me@127.0.0.1' } },
+  ])('rejects public secret sentinel %j', (replacement) => {
+    expect(check({ ...baseline, ...replacement }).status).toBe(1);
   });
 
   it.each([
@@ -286,29 +286,34 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     expect(result.stderr + result.stdout).not.toContain('never-log-me');
   });
 
-  it('rejects occupied/reused ports, insufficient disk, unknown facts and invalid closure', () => {
-    expect(check(undefined, { ...facts, occupiedPorts: [59431] }).status).toBe(1);
-    expect(check(undefined, { ...facts, freeDiskBytes: 1 }).status).toBe(1);
-    expect(check(undefined, { ...facts, cpuCount: 0 }).status).toBe(1);
+  it.each([{ occupiedPorts: [59431] }, { freeDiskBytes: 1 }, { cpuCount: 0 }])(
+    'rejects invalid offline facts %j',
+    (replacement) => {
+      expect(check(undefined, { ...facts, ...replacement }).status).toBe(1);
+    },
+  );
+
+  it('rejects reused ports', () => {
     const manifest = structuredClone(baseline);
     manifest.resources.redis.port = manifest.resources.postgres.port;
     expect(check(manifest).status).toBe(1);
-    manifest.resources.redis.port = 59432;
+  });
+
+  it('rejects blocking finalization on ACCEPT', () => {
+    const manifest = structuredClone(baseline);
     manifest.closure.stopIndependentOfAccept = false;
     expect(check(manifest).status).toBe(1);
   });
 
-  it('rejects Node26 and mismatched ratified service pins offline', () => {
-    for (const replacement of [
-      { node: '26.13.1' },
-      { postgres: '17.0' },
-      { redis: '8.11.0' },
-      { redisClient: '6.3.0' },
-      { k6: '2.3.0' },
-    ]) {
-      const manifest = structuredClone(baseline);
-      Object.assign(manifest.versions, replacement);
-      expect(check(manifest).status).toBe(1);
-    }
+  it.each([
+    { node: '26.13.1' },
+    { postgres: '17.0' },
+    { redis: '8.11.0' },
+    { redisClient: '6.3.0' },
+    { k6: '2.3.0' },
+  ])('rejects non-ratified pin %j', (replacement) => {
+    const manifest = structuredClone(baseline);
+    Object.assign(manifest.versions, replacement);
+    expect(check(manifest).status).toBe(1);
   });
 });
