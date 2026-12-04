@@ -2,7 +2,12 @@ import {
   acquireEligibilityBarrier,
   type EligibilityBarrier,
 } from '../../shared/notifications/eligibility-barrier.js';
-import { Prisma, type AuditAction, type PrismaClient } from '../../generated/prisma/client.js';
+import {
+  Prisma,
+  type AuditAction,
+  type PrismaClient,
+  type AppointmentReceipt,
+} from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
 import {
@@ -18,9 +23,17 @@ import {
   type AccessActor,
 } from '../access-control/transactional-authz.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
-import { lockSchedulingEstablishment } from '../medical-schedules/scheduling-transaction.js';
+import { lockSchedulingEstablishmentAt } from '../medical-schedules/scheduling-transaction.js';
 
 type Tx = Prisma.TransactionClient;
+export type AppointmentReceiptSelector = Pick<
+  AppointmentReceipt,
+  'actorAccountId' | 'operation' | 'keyDigest'
+>;
+export type AppointmentReceiptRead = Pick<
+  AppointmentReceipt,
+  'intentDigest' | 'resultStatus' | 'resultProjection'
+>;
 type Mutation = {
   status: 200 | 201 | 204;
   body: Prisma.InputJsonObject | null;
@@ -52,6 +65,10 @@ export async function runAppointmentTransaction<T>(options: {
   advisoryLockKey?: bigint;
   resolveTargetAccount?: (tx: Tx) => Promise<string>;
   authorizeObject: (context: AppointmentTransactionContext) => Promise<T>;
+  authorizeObjectAndReceipt?: (
+    context: AppointmentTransactionContext,
+    selector: AppointmentReceiptSelector,
+  ) => Promise<{ authorized: T; prior: AppointmentReceiptRead | null }>;
   authorizeReplay?: (
     context: AppointmentTransactionContext,
     authorized: T,
@@ -78,20 +95,23 @@ export async function runAppointmentTransaction<T>(options: {
           requireMfa,
           targetId,
         });
-        const establishmentId = await lockSchedulingEstablishment(tx);
-        const now =
-          options.clock?.() ??
-          (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
+        const locked = await lockSchedulingEstablishmentAt(tx);
+        const establishmentId = locked.establishmentId;
+        const now = options.clock?.() ?? locked.now;
         await authorizeAndLockInTransaction(tx, actor, permission, () => now, {
           requireMfa,
           targetId,
           locks,
         });
         const context = { tx, now, establishmentId, barrier, sourceCapture: options.sourceCapture };
-        const authorized = await options.authorizeObject(context);
-        const prior = await tx.appointmentReceipt.findUnique({
-          where: { actorAccountId_operation_keyDigest: selector },
-        });
+        const { authorized, prior } = options.authorizeObjectAndReceipt
+          ? await options.authorizeObjectAndReceipt(context, selector)
+          : {
+              authorized: await options.authorizeObject(context),
+              prior: await tx.appointmentReceipt.findUnique({
+                where: { actorAccountId_operation_keyDigest: selector },
+              }),
+            };
         if (prior) {
           if (!secureCompareHexHashes(prior.intentDigest, intentDigest)) {
             throw new HttpError(

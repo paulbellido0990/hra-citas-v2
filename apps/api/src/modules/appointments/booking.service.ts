@@ -4,7 +4,11 @@ import type { AppointmentModality, Prisma } from '../../generated/prisma/client.
 import { HttpError } from '../../shared/http/errors.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import { isSlotAttendable, loadBookableSlot } from './appointment-eligibility.js';
-import type { AppointmentTransactionContext } from './appointment-transaction.js';
+import type {
+  AppointmentTransactionContext,
+  AppointmentReceiptRead,
+  AppointmentReceiptSelector,
+} from './appointment-transaction.js';
 import { hasPendingExpiryReconciliation } from './appointment-impact-sweep.js';
 
 type Tx = Prisma.TransactionClient;
@@ -14,18 +18,52 @@ export function missingAppointment() {
 }
 
 export async function linkedPatient(tx: Tx, accountId: string) {
-  const row = await tx.accountHospitalLink.findUnique({
-    where: { accountId },
-    select: { hospitalRecord: { select: { id: true, isSynthetic: true } } },
-  });
-  if (!row?.hospitalRecord.isSynthetic) {
+  const [row] = await tx.$queryRaw<{ id: string; isSynthetic: boolean }[]>`
+    SELECT h.id,h.is_synthetic AS "isSynthetic"
+    FROM account_hospital_links l JOIN hospital_records h ON h.id=l.hospital_record_id
+    WHERE l.account_id=${accountId}::uuid
+  `;
+  return requireLinkedPatient(row);
+}
+
+function requireLinkedPatient(row: { id: string; isSynthetic: boolean } | undefined) {
+  if (!row?.isSynthetic) {
     throw new HttpError(
       403,
       'PATIENT_LINK_REQUIRED',
       'Se requiere un registro sintético vinculado.',
     );
   }
-  return row.hospitalRecord.id;
+  return row.id;
+}
+
+/** The original actor/key advisory lock and final authorization precede this
+ * read. Validate the link before interpreting the owned receipt, including replay. */
+export async function linkedPatientAndReceipt(
+  tx: Tx,
+  accountId: string,
+  selector: AppointmentReceiptSelector,
+) {
+  if (selector.actorAccountId !== accountId) throw new Error('BOOKING_RECEIPT_ACTOR_MISMATCH');
+  const [row] = await tx.$queryRaw<
+    {
+      id: string;
+      isSynthetic: boolean;
+      prior: AppointmentReceiptRead | null;
+    }[]
+  >`
+    SELECT h.id,h.is_synthetic AS "isSynthetic",
+      CASE WHEN r.actor_account_id IS NULL THEN NULL ELSE jsonb_build_object(
+        'intentDigest',r.intent_digest,'resultStatus',r.result_status,
+        'resultProjection',r.result_projection
+      ) END AS prior
+    FROM account_hospital_links l JOIN hospital_records h ON h.id=l.hospital_record_id
+    LEFT JOIN appointment_receipts r ON r.actor_account_id=l.account_id
+      AND r.operation=${selector.operation} AND r.key_digest=${selector.keyDigest}
+    WHERE l.account_id=${accountId}::uuid
+  `;
+  const authorized = requireLinkedPatient(row);
+  return { authorized, prior: row?.prior ?? null };
 }
 
 export async function addAssignment(

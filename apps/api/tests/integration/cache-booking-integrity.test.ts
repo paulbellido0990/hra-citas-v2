@@ -19,6 +19,89 @@ import {
   withSpec009Oracle,
 } from '../support/spec009-two-api-fixture.js';
 
+it('T049 captures the primary clock after the actual HRA lock wait and rejects expiry during that wait', async () => {
+  await withSpec009GenerationDatabase(
+    async (f) => {
+      let actors!: Awaited<ReturnType<typeof seedSpec009Actors>>;
+      const apis = await startSpec009TwoApis(f, {
+        cacheMode: 'shared',
+        prepare: async () => {
+          actors = await seedSpec009Actors(f);
+        },
+      });
+      const blocker = await f.connect();
+      let locked = false;
+      let pending: ReturnType<typeof spec009Exchange> | undefined;
+      try {
+        const offer = await publishSpec009Offer(f, apis, actors);
+        const prepared = await prepareSpec009Write(apis.instances[0]!, actors.patient.cookie);
+        await f.client.query(
+          "UPDATE sessions SET idle_expires_at=clock_timestamp()+interval '1 second' WHERE id=$1",
+          [actors.patient.sessionId],
+        );
+        await blocker.query(
+          'BEGIN;SELECT id FROM hra_establishment WHERE singleton_key=1 FOR UPDATE',
+        );
+        locked = true;
+        pending = spec009Exchange(
+          apis.instances[0]!,
+          actors.patient.cookie,
+          '/appointments',
+          'POST',
+          { targetSlotId: offer.slots[0]!.id, modality: 'SIS', confirmed: true },
+          { prepared },
+        );
+        void pending.catch(() => {});
+        const end = performance.now() + 1000;
+        let waiting = false;
+        do {
+          waiting = (
+            await f.client.query(
+              "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND query ILIKE '%hra_establishment%' AND cardinality(pg_blocking_pids(pid))>0) AS waiting",
+              ['spec009-pool:' + apis.instances[0]!.instanceId],
+            )
+          ).rows[0].waiting;
+          if (waiting) break;
+          await delay(2);
+        } while (performance.now() < end);
+        expect(waiting, 'the request must first authorize, then wait on the real HRA lock').toBe(
+          true,
+        );
+        let expired = false;
+        const frontier = performance.now() + 1500;
+        do {
+          expired = (
+            await f.client.query(
+              'SELECT clock_timestamp()>=idle_expires_at AS expired FROM sessions WHERE id=$1',
+              [actors.patient.sessionId],
+            )
+          ).rows[0].expired;
+          if (expired) break;
+          await delay(2);
+        } while (performance.now() < frontier);
+        expect(expired).toBe(true);
+        await blocker.query('ROLLBACK');
+        locked = false;
+        const denied = await pending;
+        expect(denied.status).toBe(401);
+        expect(denied.body.code).toBe('UNAUTHENTICATED');
+        expect(
+          (await f.client.query('SELECT count(*)::int AS n FROM appointment_receipts')).rows[0].n,
+        ).toBe(0);
+        expect(
+          (await f.client.query('SELECT count(*)::int AS n FROM appointment_occupancies')).rows[0]
+            .n,
+        ).toBe(0);
+      } finally {
+        if (locked) await blocker.query('ROLLBACK');
+        await pending?.catch(() => {});
+        await apis.close();
+      }
+    },
+    { redis: true, twoApis: true },
+  );
+}, 120000);
+
 it('T045 old cached offer cannot confirm a second booking and the other API reflects committed occupancy', async () => {
   await withSpec009GenerationDatabase(
     async (f) => {
@@ -231,6 +314,16 @@ it.each([100, 3])(
             }),
           );
           console.info('SPEC009_CONTENTION_PHASES', JSON.stringify(groups));
+          if (population === 3) {
+            expect(
+              groups['409']!.aggregate['sql:AUTH']?.count,
+              'two single-statement session validations per loser',
+            ).toBe(16);
+            expect(
+              groups['409']!.aggregate['phase:held:OTHER']?.count,
+              'joined patient and receipt reads per loser',
+            ).toBe(4);
+          }
           if (population === 3)
             expect(
               groups['409']!.aggregate['phase:held:AUTH']?.count,

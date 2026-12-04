@@ -312,8 +312,9 @@ export async function startSpec009TwoApis(
               /WITH.*policy/s.test(text)||/candidates|availability_slots/i.test(text)?'OFFER':
               /security_audit_logs/i.test(text)?'AUDIT':'OTHER';
             if(kind==='BEGIN')began={at,row};
-            let finished=false;const done=(failed)=>{if(finished)return;finished=true;const end=performance.now();record(row,kind,end-at,failed,true);if(locked&&kind!=='HRA_LOCK')record(row,'held:'+kind,end-at,failed);
-              if(kind==='HRA_LOCK'&&!failed)locked={at:end,row};
+            if(locked?.lastSqlDone)record(row,'held:driverGap',at-locked.lastSqlDone);
+            let finished=false;const done=(failed)=>{if(finished)return;finished=true;const end=performance.now();record(row,kind,end-at,failed,true);if(locked&&kind!=='HRA_LOCK')record(row,'held:'+kind,end-at,failed);if(locked&&kind==='OTHER'){const detail=normalized==='SELECT CLOCK_TIMESTAMP() AS NOW'?'CLOCK':/account_hospital_links|hospital_records/i.test(text)?'PATIENT':/appointment_receipts/i.test(text)?'RECEIPT':/appointment_demo_eligibility/i.test(text)?'DEMO_OCCUPANCY':'DOMAIN_OTHER';record(row,'heldDetail:'+detail,end-at,failed)}if(locked)locked.lastSqlDone=end;
+              if(kind==='HRA_LOCK'&&!failed)locked={at:end,row,lastSqlDone:end};
               if(kind==='COMMIT'||kind==='ROLLBACK'){if(began)record(began.row,'transaction',end-began.at,failed);if(locked)record(locked.row,'hraHeld',end-locked.at,failed);began=locked=undefined}};
             const last=args.length-1,callback=typeof args[last]==='function'?args[last]:undefined;
             if(callback)args[last]=(...reply)=>{done(Boolean(reply[0]));return callback(...reply)};

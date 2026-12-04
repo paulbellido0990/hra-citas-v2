@@ -60,6 +60,15 @@ it('T056 real login cookie and CSRF cross replicas, replay once, rotate and revo
             )
           ).status,
         ).toBe(409);
+        await f.client.query('DELETE FROM account_hospital_links WHERE account_id=$1', [
+          actors.patient.accountId,
+        ]);
+        const deniedReplay = await spec009Exchange(b!, cookie, '/appointments', 'POST', body, {
+          prepared,
+          key,
+        });
+        expect(deniedReplay.status).toBe(403);
+        expect(deniedReplay.body.code).toBe('PATIENT_LINK_REQUIRED');
         const rotated = await spec009Exchange(
           b!,
           cookie,
@@ -90,6 +99,105 @@ it('T056 real login cookie and CSRF cross replicas, replay once, rotate and revo
           (await f.client.query('SELECT count(*)::int AS n FROM appointment_occupancies')).rows[0]
             .n,
         ).toBe(1);
+      } finally {
+        await apis.close();
+      }
+    },
+    { redis: true, twoApis: true },
+  );
+}, 120000);
+
+it('T049 joined session and patient reads preserve monotonic activity, expiry, suspension and missing-link denials', async () => {
+  await withSpec009GenerationDatabase(
+    async (f) => {
+      let actors!: Awaited<ReturnType<typeof seedSpec009Actors>>;
+      const apis = await startSpec009TwoApis(f, {
+        cacheMode: 'shared',
+        prepare: async () => {
+          actors = await seedSpec009Actors(f, 3);
+        },
+      });
+      try {
+        const offer = await publishSpec009Offer(f, apis, actors);
+        await f.client.query(
+          "UPDATE sessions SET last_activity_at=clock_timestamp()-interval '5 minutes',idle_expires_at=clock_timestamp()+interval '1 minute' WHERE id=$1",
+          [actors.patient.sessionId],
+        );
+        const before = (
+          await f.client.query(
+            'SELECT last_activity_at,idle_expires_at FROM sessions WHERE id=$1',
+            [actors.patient.sessionId],
+          )
+        ).rows[0];
+        expect(
+          (await spec009Exchange(apis.instances[1]!, actors.patient.cookie, '/auth/me')).status,
+        ).toBe(200);
+        const after = (
+          await f.client.query(
+            'SELECT last_activity_at,idle_expires_at,absolute_expires_at FROM sessions WHERE id=$1',
+            [actors.patient.sessionId],
+          )
+        ).rows[0];
+        expect(after.last_activity_at.getTime()).toBeGreaterThan(before.last_activity_at.getTime());
+        expect(after.idle_expires_at.getTime()).toBeGreaterThan(before.idle_expires_at.getTime());
+        expect(after.idle_expires_at.getTime()).toBeLessThanOrEqual(
+          after.absolute_expires_at.getTime(),
+        );
+        await f.client.query(
+          "UPDATE sessions SET idle_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+          [actors.patient.sessionId],
+        );
+        for (const api of apis.instances)
+          expect((await spec009Exchange(api, actors.patient.cookie, '/auth/me')).status).toBe(401);
+        await f.client.query(
+          "UPDATE sessions SET idle_expires_at=clock_timestamp()-interval '2 seconds',absolute_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+          [actors.patient2.sessionId],
+        );
+        for (const api of apis.instances)
+          expect((await spec009Exchange(api, actors.patient2.cookie, '/auth/me')).status).toBe(401);
+        await f.client.query("UPDATE digital_accounts SET status='SUSPENDED' WHERE id=$1", [
+          actors.admin.accountId,
+        ]);
+        for (const api of apis.instances)
+          expect((await spec009Exchange(api, actors.admin.cookie, '/auth/me')).status).toBe(401);
+        const states = (
+          await f.client.query(
+            'SELECT id,status,revoked_reason FROM sessions WHERE id=ANY($1::uuid[])',
+            [[actors.patient.sessionId, actors.patient2.sessionId, actors.admin.sessionId]],
+          )
+        ).rows;
+        for (const actor of [actors.patient, actors.patient2])
+          expect(states.find((r) => r.id === actor.sessionId).status).toBe('EXPIRED');
+        expect(states.find((r) => r.id === actors.admin.sessionId)).toMatchObject({
+          status: 'REVOKED',
+          revoked_reason: 'ACCOUNT_SUSPENDED',
+        });
+        for (const reason of ['SESSION_IDLE_EXPIRED', 'SESSION_ABSOLUTE_EXPIRED'])
+          expect(
+            (
+              await f.client.query(
+                'SELECT count(*)::int AS n FROM security_audit_logs WHERE reason_code=$1',
+                [reason],
+              )
+            ).rows[0].n,
+          ).toBe(1);
+
+        const unlinked = actors.patients[2]!;
+        await f.client.query('DELETE FROM account_hospital_links WHERE account_id=$1', [
+          unlinked.accountId,
+        ]);
+        for (const api of apis.instances) {
+          const denied = await spec009Exchange(api, unlinked.cookie, '/appointments', 'POST', {
+            targetSlotId: offer.slots[0]!.id,
+            modality: 'SIS',
+            confirmed: true,
+          });
+          expect(denied.status).toBe(403);
+          expect(denied.body.code).toBe('PATIENT_LINK_REQUIRED');
+        }
+        expect(
+          (await f.client.query('SELECT count(*)::int AS n FROM appointment_receipts')).rows[0].n,
+        ).toBe(0);
       } finally {
         await apis.close();
       }

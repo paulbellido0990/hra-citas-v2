@@ -358,29 +358,33 @@ export class SessionService {
 
     const tokenHash = hashOpaqueToken(rawToken);
     const now = this.clock();
-    const record = await this.prisma.session.findUnique({
-      where: { tokenHash },
-      include: {
+    const [record] = await this.prisma.$queryRaw<
+      (Session & {
         account: {
-          select: {
-            id: true,
-            email: true,
-            status: true,
-            mfaStatus: true,
-            accountRoles: {
-              include: {
-                role: {
-                  select: {
-                    code: true,
-                    isPrivileged: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
+          id: string;
+          email: string;
+          status: AccountStatus;
+          mfaStatus: MfaStatus;
+          accountRoles: { role: { code: RoleCode; isPrivileged: boolean } }[];
+        };
+      })[]
+    >`
+      SELECT s.id,s.account_id AS "accountId",s.token_hash AS "tokenHash",
+        s.auth_level AS "authLevel",s.status,s.created_at AS "createdAt",
+        s.last_activity_at AS "lastActivityAt",s.idle_expires_at AS "idleExpiresAt",
+        s.absolute_expires_at AS "absoluteExpiresAt",s.revoked_at AS "revokedAt",
+        s.revoked_reason AS "revokedReason",s.ip_address AS "ipAddress",s.user_agent AS "userAgent",
+        jsonb_build_object(
+          'id',a.id,'email',a.email,'status',a.status,'mfaStatus',a.mfa_status,
+          'accountRoles',COALESCE((
+            SELECT jsonb_agg(jsonb_build_object('role',jsonb_build_object(
+              'code',r.code,'isPrivileged',r.is_privileged)))
+            FROM account_roles ar JOIN roles r ON r.id=ar.role_id WHERE ar.account_id=a.id
+          ),'[]'::jsonb)
+        ) AS account
+      FROM sessions s JOIN digital_accounts a ON a.id=s.account_id
+      WHERE s.token_hash=${tokenHash}
+    `;
 
     if (!record || !verifyOpaqueTokenHash(rawToken, record.tokenHash)) {
       return { valid: false, reason: 'SESSION_NOT_FOUND' };
