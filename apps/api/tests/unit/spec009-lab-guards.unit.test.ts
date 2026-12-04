@@ -492,4 +492,30 @@ describe('testMaintenanceUrl strict CI PostgreSQL port guard', () => {
       'Test fixtures require the loopback PostgreSQL service.',
     );
   });
+
+  it('enforces the same strict CI port 5432/15432 rules on assertIsolatedTestDatabaseUrl', async () => {
+    const { assertIsolatedTestDatabaseUrl } =
+      await import('../../src/modules/notifications/notification-mechanism.service.js');
+    const prevCi = process.env.CI;
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.CI = 'true';
+    process.env.NODE_ENV = 'test';
+    try {
+      const db = '/hra_test_appointments_' + 'a'.repeat(32);
+      expect(
+        assertIsolatedTestDatabaseUrl(`postgresql://hra_ci:pw@127.0.0.1:15432${db}`).port,
+      ).toBe('15432');
+      expect(() =>
+        assertIsolatedTestDatabaseUrl(`postgresql://hra_ci:pw@127.0.0.1:15433${db}`),
+      ).toThrow();
+      expect(() =>
+        assertIsolatedTestDatabaseUrl(`postgresql://postgres:pw@127.0.0.1:15432${db}`),
+      ).toThrow();
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
 });

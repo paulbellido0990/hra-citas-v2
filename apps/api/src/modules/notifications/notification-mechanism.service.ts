@@ -82,7 +82,12 @@ export interface NotificationMechanismSnapshot {
 export function assertIsolatedTestDatabaseUrl(connectionString: string): URL {
   const url = new URL(connectionString);
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  const port = url.port === '5433' || (process.env.CI === 'true' && url.port === '5432');
+  const port =
+    url.port === '5433' ||
+    (process.env.CI === 'true' &&
+      process.env.NODE_ENV === 'test' &&
+      url.username === 'hra_ci' &&
+      (url.port === '5432' || url.port === '15432'));
   const testEnv = process.env.NODE_ENV === 'test' || process.env.TEST_WORKER_INDEX !== undefined;
   if (
     !testEnv ||
