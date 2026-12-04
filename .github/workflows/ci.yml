@@ -82,7 +82,7 @@ jobs:
           POSTGRES_PASSWORD: hra_ci_synthetic_password
           POSTGRES_DB: hra_citas_v2_ci
         ports:
-          - 15432:5432
+          - 5432:5432
         options: >-
           --health-cmd="pg_isready -U hra_ci -d hra_citas_v2_ci"
           --health-interval=5s
@@ -99,7 +99,7 @@ jobs:
           MP_SMTP_AUTH_ALLOW_INSECURE: 1
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:5432/hra_citas_v2_ci
       TRUST_PROXY: 'false'
       COOKIE_SECURE: 'false'
       CSRF_SECRET: ci_synthetic_csrf_secret_minimum_32_characters_value
