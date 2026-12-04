@@ -114,6 +114,15 @@ export async function verifyCreatedTestDatabase(
 }
 
 const execute = promisify(execFile);
+let contentionCpuCount: Promise<number> | undefined;
+async function availableContentionCpus() {
+  return (contentionCpuCount ??= (async () => {
+    const result = await execute('docker', ['info', '--format', '{{.NCPU}}'], { timeout: 10000 });
+    const cpus = Number(result.stdout.trim());
+    if (!Number.isInteger(cpus) || cpus < 1) throw new Error('Docker CPU count not verified');
+    return Math.min(8, cpus);
+  })());
+}
 const repo = path.resolve(import.meta.dirname, '../../../..');
 const migrations = path.join(repo, 'apps/api/prisma/migrations');
 const image =
@@ -191,6 +200,7 @@ export async function withSpec009GenerationDatabase<T>(
   const runId = randomUUID(),
     incarnation = randomUUID(),
     hraId = randomUUID();
+  const postgresCpus = options.postgresCpus === 8 ? await availableContentionCpus() : 1;
   const owner = 'spec009-generation-tests';
   const root = path.join(os.tmpdir(), `spec009-${runId}`);
   const relativeRoot = path.relative(repo, root);
@@ -272,7 +282,7 @@ export async function withSpec009GenerationDatabase<T>(
         httpPort: options.http ? port + 2 : null,
         apiPorts: options.twoApis ? [port + 2, port + 3] : [],
         maxConnections: 80,
-        postgresCpus: options.postgresCpus ?? 1,
+        postgresCpus: postgresCpus,
         memory: 512 * 1024 * 1024,
         redis: options.redis
           ? {
@@ -317,7 +327,7 @@ export async function withSpec009GenerationDatabase<T>(
       postgres: {
         host: '127.0.0.1',
         port,
-        cpus: options.postgresCpus ?? 1,
+        cpus: postgresCpus,
         database,
         container: containerName,
         incarnation,
@@ -588,7 +598,7 @@ export async function withSpec009GenerationDatabase<T>(
       '--memory',
       '512m',
       '--cpus',
-      String(options.postgresCpus ?? 1),
+      String(postgresCpus),
       '-p',
       `127.0.0.1:${port}:5432`,
       '--mount',
