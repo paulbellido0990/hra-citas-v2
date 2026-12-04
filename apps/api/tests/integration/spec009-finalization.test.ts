@@ -527,3 +527,132 @@ it('unifies closed-process observation with canonical Test-Spec009ProcessClosed 
     }
   }
 }, 30_000);
+
+it('T095 closes I4 tramo 3/3: controlled ACCEPT failure keeps Collect, Stop and eligible Clean independent without declaring capacity', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'spec009-t095-accept-fail-'));
+  const runId = randomUUID();
+  const owner = 'spec009-t095-accept-fail';
+  const secretFile = path.join(root, 'credentials.json');
+  writeFileSync(secretFile, '{}', { mode: 0o600 });
+  const manifest = {
+    manifestVersion: 1,
+    runId,
+    owner,
+    codeSha: 'a'.repeat(40),
+    configurationSha: 'b'.repeat(64),
+    runDirectory: root,
+    secretFile,
+    environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
+    closure: { retentionDays: 7, stopIndependentOfAccept: true, preservePendingEvidence: true },
+    versions: { node: '24.23.0', postgres: '16.8', redis: '8.12.0', redisClient: '6.4.0', k6: '2.4.0' },
+    resources: {
+      postgres: {
+        host: '127.0.0.1',
+        port: 59441,
+        database: `hra_test_spec009_${runId.replaceAll('-', '')}`,
+        container: `spec009-${runId}-pg`,
+        incarnation: randomUUID(),
+        exclusive: true,
+        owner,
+        runId,
+      },
+      redis: {
+        host: '127.0.0.1',
+        port: 59442,
+        database: 0,
+        container: `spec009-${runId}-redis`,
+        incarnation: randomUUID(),
+        exclusive: true,
+        owner,
+        runId,
+      },
+    },
+    topology: { instances: 1 },
+    phases: { warmupSeconds: 0, effectiveSeconds: 60 },
+    windows: { startUtc: '2026-12-04T12:00:00.000Z', cutUtc: '2026-12-04T12:01:00.000Z' },
+    clock: { accredited: true, maxDriftMs: 1, jumped: false, regressed: false },
+  };
+  const manifestPath = path.join(root, 'manifest.json');
+  writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+  // Ledger with deliberate ACCEPT failure (100% saturation S + missing FIN crash -> executionOutcome FAILED/INVALID)
+  writeFileSync(
+    path.join(root, 'ledger.ndjson'),
+    [
+      JSON.stringify({
+        type: 'EMIT',
+        attemptId: { runId, actorOpaque: 'actor-fail-1', ordinal: 1 },
+        operationId: 'listActiveSpecialties',
+        category: 'F',
+        instanceId: randomUUID(),
+        emittedAtUtc: '2026-12-04T12:00:10.000Z',
+        legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+        correlationId: randomUUID(),
+      }),
+      JSON.stringify({
+        type: 'FIN',
+        attemptId: { runId, actorOpaque: 'actor-fail-1', ordinal: 1 },
+        finishedAtUtc: '2026-12-04T12:00:10.050Z',
+        elapsedObservedMs: 50,
+        operationalOutcome: 'SATURATION',
+        httpOutcome: { status: 503, complete: true },
+        acceptanceClass: 'S',
+      }),
+      JSON.stringify({
+        type: 'EMIT',
+        attemptId: { runId, actorOpaque: 'actor-crash-2', ordinal: 1 },
+        operationId: 'confirmOwnAppointment',
+        category: 'M',
+        instanceId: randomUUID(),
+        emittedAtUtc: '2026-12-04T12:00:20.000Z',
+        legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+        correlationId: randomUUID(),
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  const res = await observeSupervisorExit(
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `
+      $ErrorActionPreference = 'Stop'
+      . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-evidence.ps1')
+      $m = [IO.File]::ReadAllText($env:SPEC009_MANIFEST) | ConvertFrom-Json
+      $c = [pscustomobject]@{ runId=$env:SPEC009_RUN_ID; owner=$env:SPEC009_OWNER; repositoryRoot=$env:SPEC009_REPO }
+      $collected = Invoke-Spec009Collect -Manifest $m -Context $c | ConvertFrom-Json
+      if ($collected.executionOutcome -ceq 'APPROVED') { throw 'ACCEPT_MUST_NOT_APPROVE' }
+      # Freeze manifest and prove Stop + Clean still succeed independently of ACCEPT failure
+      $sha = Join-Path $m.runDirectory 'manifest.sha256'
+      $json = $m | ConvertTo-Json -Depth 30 -Compress
+      [IO.File]::WriteAllText($env:SPEC009_MANIFEST, $json, [Text.UTF8Encoding]::new($false))
+      [IO.File]::WriteAllText($sha, (Get-Spec009Digest $json), [Text.UTF8Encoding]::new($false))
+      Stop-Spec009Run -Manifest $m -Context $c
+      $cleaned = Clear-Spec009Run -Manifest $m -Context $c
+      if ($cleaned.status -cne 'CLEAN') { throw 'CLEAN_NOT_ELIGIBLE' }
+      'T095_I4_ACCEPT_FAIL_CLOSED_PASS'
+      `,
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 25_000,
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        TEMP: os.tmpdir(),
+        NODE_ENV: 'test',
+        SPEC009_REPO: repo,
+        SPEC009_MANIFEST: manifestPath,
+        SPEC009_RUN_ID: runId,
+        SPEC009_OWNER: owner,
+      },
+    },
+  );
+  try {
+    if (res.error) throw res.error;
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toContain('T095_I4_ACCEPT_FAIL_CLOSED_PASS');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
