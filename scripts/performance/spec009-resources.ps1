@@ -163,13 +163,13 @@ function Test-Spec009ProcessClosed {
     if (-not $probe) {
         return @($lookupErrors | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenId*' }).Count -eq 0
     }
-    try { if ($probe.HasExited) { return $true } } catch { return $false }
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
         try {
             $stat=[IO.File]::ReadAllText('/proc/'+$Identity.pid+'/stat')
             $fields=$stat.Substring($stat.LastIndexOf(') ')+2) -split ' '
             # Zombies have finished executing and closed descriptors, but are
-            # not necessarily reaped yet. Birth must still match the receipt.
+            # not necessarily reaped yet. Birth must still match the receipt
+            # before accepting HasExited, so recycled-PID zombies stay unclosed.
             return ($fields[0] -in @('Z','X') -and ('linux:'+$fields[19]) -ceq $Identity.started)
         } catch {
             $cause=$_.Exception
@@ -178,6 +178,8 @@ function Test-Spec009ProcessClosed {
             # The process may have vanished after Get-Process returned a stale
             # object. Only a new, unambiguous kernel absence proves closure.
         }
+    } else {
+        try { if ($probe.HasExited) { return $true } } catch { return $false }
     }
     $afterErrors=@()
     $after=Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue -ErrorVariable +afterErrors
