@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createConnection } from 'node:net';
 import { CacheCoalescer } from '../../src/shared/cache/cache-coalescer.js';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +13,75 @@ import {
   waitSpec009Envelope,
   prepareSpec009Write,
 } from '../support/spec009-two-api-fixture.js';
+
+// Submit the real HTTP burst in two writes. Per-fetch socket/URL setup on a
+// two-CPU CI runner otherwise spreads arrival beyond the unchanged 100ms queue
+// deadline, so the producer cannot deterministically exercise all 128 places.
+function httpBurst(host: string, port: number, cookies: string[]) {
+  return new Promise<Awaited<ReturnType<typeof spec009Exchange>>[]>((resolve, reject) => {
+    let buffer = Buffer.alloc(0);
+    const replies: Awaited<ReturnType<typeof spec009Exchange>>[] = [];
+    const socket = createConnection({ host, port });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(Error('TEST_HTTP_BURST_DEADLINE'));
+    }, 8000);
+    socket.on('connect', () =>
+      socket.write(
+        cookies
+          .map(
+            (cookie) =>
+              `GET /api/v1/catalogs/specialties HTTP/1.1\r\nHost: ${host}:${port}\r\nCookie: ${cookie}\r\nX-Correlation-ID: ${randomUUID()}\r\nConnection: keep-alive\r\n\r\n`,
+          )
+          .join(''),
+      ),
+    );
+    socket.on('data', (data) => {
+      buffer = Buffer.concat([buffer, data]);
+      try {
+        while (replies.length < cookies.length) {
+          const end = buffer.indexOf('\r\n\r\n');
+          if (end < 0) break;
+          const lines = buffer.subarray(0, end).toString('utf8').split('\r\n');
+          const status = Number(/^HTTP\/1\.1 (\d{3}) /.exec(lines.shift()!)?.[1]);
+          const headers = new Headers(
+            lines.map((line) => {
+              const colon = line.indexOf(':');
+              return [line.slice(0, colon), line.slice(colon + 1).trim()] as [string, string];
+            }),
+          );
+          if (!Number.isInteger(status) || !headers.has('content-length'))
+            throw Error('TEST_HTTP_BURST_INVALID_RESPONSE');
+          const length = Number(headers.get('content-length'));
+          if (buffer.length < end + 4 + length) break;
+          replies.push({
+            status,
+            headers,
+            body: JSON.parse(buffer.subarray(end + 4, end + 4 + length).toString('utf8')),
+          });
+          buffer = buffer.subarray(end + 4 + length);
+        }
+        if (replies.length === cookies.length) {
+          clearTimeout(timer);
+          socket.destroy();
+          resolve(replies);
+        }
+      } catch (error) {
+        clearTimeout(timer);
+        socket.destroy();
+        reject(error);
+      }
+    });
+    socket.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    socket.on('close', () => {
+      clearTimeout(timer);
+      if (replies.length !== cookies.length) reject(Error('TEST_HTTP_BURST_INCOMPLETE'));
+    });
+  });
+}
 
 it('T051 bounds HTTP 256+128 and SQL saturation on two APIs without classifying it as abuse', async () => {
   await withSpec009GenerationDatabase(
@@ -38,14 +108,17 @@ it('T051 bounds HTTP 256+128 and SQL saturation on two APIs without classifying 
         await blocker.query('BEGIN');
         await blocker.query('LOCK TABLE cache_generations IN ACCESS EXCLUSIVE MODE');
         locked = true;
-        const pending = Array.from({ length: 800 }, (_, i) =>
-          spec009Exchange(
-            apis.instances[i % 2]!,
-            actors.patients[i % 100]!.cookie,
-            '/catalogs/specialties',
+        settlement = Promise.all(
+          apis.instances.map((api, index) =>
+            httpBurst(
+              api.host,
+              api.port,
+              Array.from({ length: 400 }, (_, i) => actors.patients[(i * 2 + index) % 100]!.cookie),
+            ),
           ),
+        ).then((replies) =>
+          replies.flat().map((value) => ({ status: 'fulfilled' as const, value })),
         );
-        settlement = Promise.allSettled(pending);
         await delay(300);
         const until = performance.now() + 1250;
         let pressure;
