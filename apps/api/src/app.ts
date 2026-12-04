@@ -89,6 +89,7 @@ import {
 } from './shared/observability/correlation.js';
 import { createHttpLogger, createLogger } from './shared/observability/logger.js';
 import { createMetrics } from './shared/observability/metrics.js';
+import { createCachePerformanceTracker } from './shared/observability/cache-performance.js';
 import { createOperationRegistry } from './shared/observability/operation-registry.js';
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
 import { createReportsRouter, reportPersistenceErrors } from './modules/reports/reports.routes.js';
@@ -486,7 +487,14 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   );
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
-  apiRouter.use(createDiagnosticsRouter(authzDeps, clock, () => metrics.snapshot()));
+  apiRouter.use(
+    createDiagnosticsRouter(
+      authzDeps,
+      clock,
+      () => metrics.snapshot(),
+      () => performanceTracker.snapshot(),
+    ),
+  );
   apiRouter.use(createReportsRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   apiRouter.use(createReportExportRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
@@ -518,6 +526,26 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     { router: apiRouter, prefix },
   ]);
   const metrics = createMetrics(registry);
+  const performanceTracker = createCachePerformanceTracker({
+    instance: metrics.snapshot().instance,
+    clock: () => clock().getTime(),
+    readState: () => cache?.snapshotResources().health.state ?? 'CLOSED',
+    readResources: () => {
+      const cacheSnap = cache?.snapshotResources();
+      const resSnap = db.resources?.snapshot();
+      return {
+        poolTotal: db.pool.totalCount,
+        poolIdle: db.pool.idleCount,
+        poolWaiting: db.pool.waitingCount,
+        dedicated: resSnap ? resSnap.notifications.pair + resSnap.notifications.recovery : 0,
+        redisClients: cacheSnap?.redis.ready ?? 0,
+        inFlight: resSnap?.http.active ?? 0,
+        admissionWaiting: resSnap?.http.waiting ?? 0,
+        refreshInFlight: cacheSnap?.origin.active ?? 0,
+        refreshQueued: cacheSnap?.publication.queued ?? 0,
+      };
+    },
+  });
   const httpLogger = createHttpLogger(logger, registry.resolve);
 
   app.use((_req, res, next) => {

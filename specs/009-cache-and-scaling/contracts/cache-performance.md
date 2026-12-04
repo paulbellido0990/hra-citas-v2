@@ -1,6 +1,6 @@
 # SPEC-009 — Contratos de caché y rendimiento
 
-**Estado:** diseño futuro remediado el 03/12/2026 sobre Clarify 42533a2, no rutas implementadas. [Spec](../spec.md) fija aceptación; [research R1–R10](../research.md) decide mecanismos; [modelo](../data-model.md) define datos. No modificar los OpenAPI de SPEC-001–008 en Plan.
+**Estado:** negociación `A3` y suplemento acotado implementados conforme a `performance.schema.json` (conservado intacto, `F-007`) y formalizados en `specs/008-reports-audit/contracts/reports-openapi.json`; [Spec](../spec.md) fija aceptación; [research R1–R10](../research.md) decide mecanismos; [modelo](../data-model.md) define datos.
 
 ## 1. Compatibilidad HTTP
 

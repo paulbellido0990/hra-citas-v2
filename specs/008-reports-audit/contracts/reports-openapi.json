@@ -1065,12 +1065,24 @@
                   "type": "string",
                   "format": "uuid"
                 }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 6
+                }
               }
             },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Metrics"
+                }
+              },
+              "application/vnd.hra.performance.v1+json": {
+                "schema": {
+                  "$ref": "../../009-cache-and-scaling/contracts/performance.schema.json"
                 }
               }
             }
@@ -1083,6 +1095,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -1175,6 +1190,39 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error406": {
+        "description": "NOT_ACCEPTABLE en negociación Accept.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "Vary": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 6
             }
           }
         },
