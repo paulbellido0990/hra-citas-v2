@@ -532,23 +532,53 @@ export async function withSpec009Oracle<T>(
   work: (prisma: PrismaClient) => Promise<T>,
 ): Promise<T> {
   await f.verifyTarget(f.connection);
+  const applicationName = 'spec009-maintenance-oracle:' + randomUUID();
+  const identities: { pid: number; started: string }[] = [];
+  const identifying: Promise<void>[] = [];
   const pool = new Pool({
     connectionString: f.connection,
     max: 1,
     connectionTimeoutMillis: 1000,
-    application_name: 'spec009-maintenance-oracle',
+    application_name: applicationName,
   });
   pool.on('error', () => {});
+  pool.on('connect', (client) => {
+    const identity = client
+      .query<{ pid: number; started: string }>(
+        'SELECT pg_backend_pid() AS pid,backend_start::text AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()',
+      )
+      .then((result) => {
+        assert.equal(result.rows.length, 1, 'Oracle identity missing');
+        identities.push(result.rows[0]!);
+        assert.ok(identities.length <= 4, 'Oracle identity bound');
+      });
+    identifying.push(identity);
+    void identity.catch(() => {});
+  });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     return await work(prisma);
   } finally {
+    // Local end is not remote closure. Reobserve only this incarnation using
+    // the original 1s connection/cleanup budget, starting BEFORE local close.
+    const deadline = performance.now() + 1000;
     await prisma.$disconnect();
     await pool.end();
-    const remaining = await f.client.query(
-      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name='spec009-maintenance-oracle'",
-    );
-    assert.equal(remaining.rows[0].n, 0, 'Oracle closure not proved');
+    await Promise.all(identifying);
+    let remaining = -1;
+    do {
+      const observation = {
+        text: 'SELECT count(s.pid)::int AS n,count(e.pid)::int AS matched FROM pg_stat_activity s LEFT JOIN unnest($2::int[],$3::timestamptz[]) AS e(pid,started) ON s.pid=e.pid AND s.backend_start=e.started WHERE s.application_name=$1',
+        values: [applicationName, identities.map((i) => i.pid), identities.map((i) => i.started)],
+        query_timeout: Math.max(1, Math.ceil(deadline - performance.now())),
+      };
+      const observed = await f.client.query(observation);
+      remaining = observed.rows[0].n;
+      assert.equal(observed.rows[0].matched, remaining, 'Unknown oracle incarnation');
+      if (remaining === 0) break;
+      if (performance.now() < deadline) await delay(5);
+    } while (performance.now() < deadline);
+    assert.equal(remaining, 0, 'Oracle closure not proved');
   }
 }
 export async function seedSpec009Actors(f: Fixture, patientCount = 2) {

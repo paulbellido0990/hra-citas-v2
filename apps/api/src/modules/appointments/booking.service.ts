@@ -6,7 +6,6 @@ import { resolveCorrelationId } from '../../shared/observability/correlation.js'
 import { isSlotAttendable, loadBookableSlot } from './appointment-eligibility.js';
 import type { AppointmentTransactionContext } from './appointment-transaction.js';
 import { hasPendingExpiryReconciliation } from './appointment-impact-sweep.js';
-import { assertDemoEligibility } from './demo-eligibility.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -80,10 +79,15 @@ export async function confirmAppointment(
   ),
 ) {
   const { tx, now } = context;
-  if (request.modality !== 'REFERRED') {
-    await assertDemoEligibility(tx, request.patientId, request.modality, now);
-  }
-  const slot = await loadBookableSlot(tx, request.slotId, now);
+  const slot = await loadBookableSlot(
+    tx,
+    request.slotId,
+    now,
+    request.modality !== 'REFERRED'
+      ? { patientId: request.patientId, modality: request.modality }
+      : undefined,
+  );
+
   if (request.referral && request.referral.specialtyId !== slot.specialtyId) {
     throw new HttpError(
       409,

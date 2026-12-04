@@ -120,24 +120,33 @@ async function lockAndCheckActor(
     options.targetId ?? accountId,
     permission,
   );
-  const session = await tx.session.findUnique({
-    where: { id: sessionId },
-    select: {
-      accountId: true,
-      status: true,
-      authLevel: true,
-      idleExpiresAt: true,
-      absoluteExpiresAt: true,
-      account: { select: { status: true, mfaStatus: true, contactVerifiedAt: true } },
-    },
-  });
+  // Account/session/RBAC rows remain locked above in COM-014 order. Read
+  // session and account together at the same final decision point; Prisma's
+  // relation lookup required two SQL round trips while holding HRA (T049).
+  const [session] = await tx.$queryRaw<
+    {
+      accountId: string;
+      status: string;
+      authLevel: string;
+      idleExpiresAt: Date;
+      absoluteExpiresAt: Date;
+      accountStatus: string;
+      mfaStatus: string;
+      contactVerifiedAt: Date | null;
+    }[]
+  >`
+    SELECT s.account_id AS "accountId",s.status,s.auth_level AS "authLevel",
+      s.idle_expires_at AS "idleExpiresAt",s.absolute_expires_at AS "absoluteExpiresAt",
+      a.status AS "accountStatus",a.mfa_status AS "mfaStatus",a.contact_verified_at AS "contactVerifiedAt"
+    FROM sessions s JOIN digital_accounts a ON a.id=s.account_id WHERE s.id=${sessionId}::uuid
+  `;
   const now = clock();
   if (
     !session ||
     session.accountId !== accountId ||
     session.status !== 'ACTIVE' ||
-    session.account.status !== 'ACTIVE' ||
-    !session.account.contactVerifiedAt ||
+    session.accountStatus !== 'ACTIVE' ||
+    !session.contactVerifiedAt ||
     session.idleExpiresAt <= now ||
     session.absoluteExpiresAt <= now
   ) {
@@ -148,7 +157,7 @@ async function lockAndCheckActor(
   if (
     session.authLevel === 'MFA_PENDING' ||
     ((options.requireMfa || roles.some((role) => role.is_privileged)) &&
-      (session.authLevel !== 'MFA_VERIFIED' || session.account.mfaStatus !== 'ENABLED'))
+      (session.authLevel !== 'MFA_VERIFIED' || session.mfaStatus !== 'ENABLED'))
   ) {
     throw new HttpError(401, 'MFA_REQUIRED', 'Se requiere una sesión con MFA vigente.');
   }
