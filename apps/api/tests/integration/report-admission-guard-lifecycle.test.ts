@@ -749,3 +749,112 @@ it.each(['repair', 'shutdown'] as const)(
   },
   120000,
 );
+
+it.each(['repair', 'shutdown'] as const)(
+  'waits for a timed-out release cleanup within the original %s deadline before retrying full CAS without releasing uncertainty',
+  async (mode) => {
+    const { ReportAdmissionGuardService } = await import(guardPath);
+    await withSpec009GenerationDatabase(async (f) => {
+      const db = await setup(f);
+      const guard = new ReportAdmissionGuardService(db.pool, db.resources, db.independent);
+      let entered!: () => void;
+      let unblock!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const releaseAborted = new Promise<void>((resolve) => {
+        unblock = resolve;
+      });
+      const nativeConnect = db.pool.connect.bind(db.pool);
+      let intercept = true;
+      const connect = vi.spyOn(db.pool, 'connect').mockImplementation((async () => {
+        const client = await nativeConnect();
+        const query = client.query.bind(client);
+        client.query = ((...args: unknown[]) => {
+          const text = typeof args[0] === 'string' ? args[0] : '';
+          if (intercept && text.includes('SELECT establishment_id AS')) {
+            intercept = false;
+            entered();
+            return releaseAborted.then(() => Reflect.apply(query, client, args));
+          }
+          return Reflect.apply(query, client, args);
+        }) as typeof client.query;
+        return client;
+      }) as typeof db.pool.connect);
+      let entry:
+        | {
+            establishmentId: string;
+            slot: number;
+            token: string;
+            ownerRunId: string;
+            ownerInstanceId: string;
+          }
+        | undefined;
+      try {
+        entry = await guard.acquire(
+          randomUUID(),
+          performance.now() + 8000,
+          new AbortController().signal,
+        );
+        // First release attempt times out while its SQL control transaction is still
+        // cleaning up in IndependentChannel (entries['R'] retains the rejected entry).
+        await guard.finish(entry, Promise.resolve(), performance.now() + 50);
+        await blocked;
+        await until(() => db.independent!.snapshot().suspended, 'suspended control absent');
+        expect(guard.snapshot()).toHaveLength(1);
+        expect(guard.snapshot()[0].state).toBe('RELEASE_PENDING');
+
+        // A short-budget repair that expires while cleanup is still unproved must
+        // retain durable ownership without renewing the deadline.
+        await guard.repairNow(performance.now() + 40);
+        expect(guard.snapshot()).toHaveLength(1);
+        expect(
+          (
+            await f.client.query(
+              'SELECT count(*)::int AS n FROM report_admission_guard WHERE token IS NOT NULL',
+            )
+          ).rows[0].n,
+        ).toBe(1);
+
+        // Now start repair/shutdown while the stale timed-out R entry is still
+        // pending cleanup, then allow the stale cleanup to finish within budget.
+        const second =
+          mode === 'shutdown' ? guard.close() : guard.repairNow(performance.now() + 1000);
+        setTimeout(() => unblock(), 30);
+        await second;
+
+        expect(
+          guard.snapshot(),
+          'must wait for stale release cleanup within budget and release by full CAS',
+        ).toHaveLength(0);
+        expect(
+          (
+            await f.client.query(
+              'SELECT count(*)::int AS n FROM report_admission_guard WHERE token IS NOT NULL',
+            )
+          ).rows[0].n,
+        ).toBe(0);
+      } finally {
+        unblock();
+        connect.mockRestore();
+        await db.resources!.reconcilePending();
+        await guard.close();
+        await db.disconnect();
+        const remaining = await f.client.query(
+          'SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',
+          ['spec009-pool:' + db.resources!.options.instanceId],
+        );
+        expect(remaining.rows[0].n).toBe(0);
+        if (entry)
+          await f.client.query('SELECT spec009_release_report_guard($1,$2::smallint,$3,$4,$5)', [
+            entry.establishmentId,
+            entry.slot,
+            entry.token,
+            entry.ownerRunId,
+            entry.ownerInstanceId,
+          ]);
+      }
+    });
+  },
+  120000,
+);

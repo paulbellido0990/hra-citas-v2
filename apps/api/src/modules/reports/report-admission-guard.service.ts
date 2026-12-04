@@ -207,6 +207,25 @@ export class ReportAdmissionGuardService {
       }),
     ]).finally(() => clearTimeout(timer));
   }
+  private async waitForControlClean(
+    kind: 'C' | 'R',
+    token: string,
+    deadline: number,
+  ): Promise<boolean> {
+    if (this.closed || performance.now() >= deadline) return false;
+    const clean = this.channel.whenClean(kind, token);
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      clean.then(() => {
+        settled = true;
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.max(0, deadline - performance.now()));
+      }),
+    ]).finally(() => clearTimeout(timer));
+    return settled && !this.closed && performance.now() < deadline;
+  }
   repairNow(deadline = performance.now() + 1000): Promise<void> {
     if (this.closed || performance.now() >= deadline) return Promise.resolve();
     // Joining an older pass alone can miss an entry that became eligible
@@ -221,6 +240,21 @@ export class ReportAdmissionGuardService {
           !entry.workClean ||
           (entry.state !== 'ACQUIRE_PENDING' && entry.state !== 'RELEASE_PENDING') ||
           performance.now() >= deadline
+        )
+          continue;
+        // Wait within the original remaining budget for any prior timed-out or
+        // failed release control operation on this token to finish cleanup so
+        // channel.run starts a fresh CAS attempt instead of returning its stale
+        // rejection. Unproved cleanup past deadline retains durable ownership.
+        if (!(await this.waitForControlClean('R', entry.token, deadline))) {
+          this.schedule();
+          continue;
+        }
+        if (
+          !this.entries.has(entry.token) ||
+          !entry.initiatorClean ||
+          !entry.workClean ||
+          (entry.state !== 'ACQUIRE_PENDING' && entry.state !== 'RELEASE_PENDING')
         )
           continue;
         try {
