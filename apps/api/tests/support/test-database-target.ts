@@ -656,7 +656,7 @@ export async function withSpec009GenerationDatabase<T>(
       });
     }
     await docker(['start', containerId]);
-    const deadline = performance.now() + 15_000;
+    const deadline = performance.now() + 30_000;
     for (;;) {
       try {
         // initdb's temporary server accepts Unix sockets but disables TCP.

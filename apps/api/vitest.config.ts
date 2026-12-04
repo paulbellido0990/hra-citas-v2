@@ -32,7 +32,7 @@ export default defineConfig({
           name: 'api',
           include: ['tests/**/*.test.ts'],
           exclude: [...configDefaults.exclude, ...isolated],
-          maxWorkers: Math.min(4, availableParallelism()),
+          maxWorkers: Math.min(2, availableParallelism()),
           sequence: { groupOrder: 0 },
         },
       },
