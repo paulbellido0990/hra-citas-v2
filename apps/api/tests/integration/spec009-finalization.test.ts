@@ -432,7 +432,7 @@ it('unifies closed-process observation with canonical Test-Spec009ProcessClosed 
         Write-Error -Message 'Simulated access denied' -ErrorId 'AccessDenied,Microsoft.PowerShell.Commands.GetProcessCommand'
       }
       $uncertainCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
-      Remove-Item Function:\Get-Process
+      Remove-Item Function:\\Get-Process
       Assert-Spec009Condition ($uncertainCount -eq 1) ('UNCERTAIN_EXPECTED_1_GOT_' + $uncertainCount)
 
       # 4. On Linux, an unreaped exited child (zombie Z) with matching birth proves closure (0),
@@ -469,7 +469,7 @@ it('unifies closed-process observation with canonical Test-Spec009ProcessClosed 
           $found
         }
         $staleCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
-        Remove-Item Function:\Get-Process
+        Remove-Item Function:\\Get-Process
         Assert-Spec009Condition ($staleCount -eq 0) ('STALE_PROBE_EXPECTED_0_GOT_' + $staleCount)
       }
 
