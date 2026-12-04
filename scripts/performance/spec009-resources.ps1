@@ -171,9 +171,17 @@ function Test-Spec009ProcessClosed {
             # Zombies have finished executing and closed descriptors, but are
             # not necessarily reaped yet. Birth must still match the receipt.
             return ($fields[0] -in @('Z','X') -and ('linux:'+$fields[19]) -ceq $Identity.started)
-        } catch { return $false }
+        } catch {
+            $cause=$_.Exception
+            while ($cause.InnerException) { $cause=$cause.InnerException }
+            if ($cause -isnot [IO.FileNotFoundException] -and $cause -isnot [IO.DirectoryNotFoundException]) { return $false }
+            # The process may have vanished after Get-Process returned a stale
+            # object. Only a new, unambiguous kernel absence proves closure.
+        }
     }
-    return $false
+    $afterErrors=@()
+    $after=Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue -ErrorVariable +afterErrors
+    return (-not $after -and @($afterErrors | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenId*' }).Count -eq 0)
 }
 
 function Stop-Spec009Processes {

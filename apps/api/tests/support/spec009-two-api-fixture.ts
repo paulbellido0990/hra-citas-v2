@@ -192,7 +192,7 @@ export async function startSpec009TwoApis(
       NotificationWorker.prototype.start=function(){ownedWorker=this;if(!cfg.manualWorkers)return workerStart.call(this)};
       const cfg=JSON.parse(readFileSync(${JSON.stringify(api.privateConfig)},'utf8'));
       if(cfg.observeCache){
-        process.on('uncaughtExceptionMonitor',error=>writeFileSync(cfg.control+'.fatal',JSON.stringify({name:error?.name,duplicateRelease:error?.message==='SQL lease already returned.',frames:String(error?.stack??'').split('\\n').slice(1,5)}),{mode:0o600}));
+        process.on('uncaughtExceptionMonitor',error=>writeFileSync(cfg.control+'.fatal',JSON.stringify({name:error?.name,duplicateRelease:error?.message==='SQL lease already returned.',frames:String(error?.stack??'').split('\\n').filter(line=>line.trimStart().startsWith('at ')).slice(0,4)}),{mode:0o600}));
         process.on('exit',code=>writeFileSync(cfg.control+'.exit',String(code),{mode:0o600}));
       }
 
@@ -246,7 +246,7 @@ export async function startSpec009TwoApis(
       const peak=(key,value)=>pressure[key]=Math.max(pressure[key],value);
       const captureFailure=(stage,error)=>{
         if(!cfg.observeCache)return;const code=value=>typeof value==='string'&&/^[A-Z0-9_]{3,40}$/.test(value)?value:undefined;
-        const entry={stage,code:code(error?.code)??({'Nested SQL checkout is forbidden.':'NESTED_SQL_CHECKOUT','Independent control cannot be awaited while retaining a SQL lease.':'CONTROL_WITH_SQL_HELD'}[error?.message]),sqlState:code(error?.meta?.code??error?.meta?.driverAdapterError?.cause?.originalCode??error?.cause?.code),type:['Error','RateLimiterRes','PrismaClientKnownRequestError','HttpError','DriverAdapterError','ResourceBusy'].includes(error?.constructor?.name)?error.constructor.name:undefined,frames:error instanceof Error?String(error.stack??'').split('\\n').slice(1,4):undefined};
+        const entry={stage,code:code(error?.code)??({'Nested SQL checkout is forbidden.':'NESTED_SQL_CHECKOUT','Independent control cannot be awaited while retaining a SQL lease.':'CONTROL_WITH_SQL_HELD'}[error?.message]),sqlState:code(error?.meta?.code??error?.meta?.driverAdapterError?.cause?.originalCode??error?.cause?.code),type:['Error','RateLimiterRes','PrismaClientKnownRequestError','HttpError','DriverAdapterError','ResourceBusy'].includes(error?.constructor?.name)?error.constructor.name:undefined,frames:error instanceof Error?String(error.stack??'').split('\\n').filter(line=>line.trimStart().startsWith('at ')).slice(0,3):undefined};
         const previous=failures.find(row=>row.stage===entry.stage&&row.code===entry.code&&row.sqlState===entry.sqlState);
         if(previous)previous.count++;else if(failures.length<16)failures.push({...entry,count:1});
       };

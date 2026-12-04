@@ -100,6 +100,40 @@ it('retains four original tracker entries and physical global ownership through 
       expect(guard.snapshot()).toHaveLength(0);
     } finally {
       await guard.close();
+      if (guard.snapshot().length) {
+        const tokens = Object.getOwnPropertyDescriptor(db.resources, 'tokens')?.value as
+          Set<{ state: string; identity?: unknown }> | undefined;
+        console.info(
+          'SPEC009_GUARD_CLEANUP_DIAGNOSTIC',
+          JSON.stringify({
+            entries: guard
+              .snapshot()
+              .map(
+                ({
+                  state,
+                  initiatorClean,
+                  workClean,
+                  slot,
+                }: {
+                  state: string;
+                  initiatorClean: boolean;
+                  workClean: boolean;
+                  slot?: number;
+                }) => ({
+                  state,
+                  initiatorClean,
+                  workClean,
+                  hasSlot: slot !== undefined,
+                }),
+              ),
+            admission: db.resources!.snapshot(),
+            control: db.independent!.snapshot(),
+            unknownIdentities: tokens
+              ? [...tokens].filter((t) => t.state === 'CLEANUP_PENDING' && !t.identity).length
+              : undefined,
+          }),
+        );
+      }
       await db.disconnect();
     }
   });

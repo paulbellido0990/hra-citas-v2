@@ -66,7 +66,7 @@ async function scenario(mode: string) {
   // Real child with a readiness barrier; no network or SQL, including PG-down cases.
   writeFileSync(
     entryFile,
-    `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); ${mode === 'exit-during-stop' ? `setInterval(()=>{if(require('node:fs').existsSync(${JSON.stringify(releaseFile)}))process.exit(0)},5);` : 'setInterval(() => {}, 1000);'}`,
+    `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); ${['exit-during-stop', 'exit-after-probe'].includes(mode) ? `setInterval(()=>{if(require('node:fs').existsSync(${JSON.stringify(releaseFile)}))process.exit(0)},5);` : 'setInterval(() => {}, 1000);'}`,
   );
   const manifest = {
     manifestVersion: 1,
@@ -141,6 +141,23 @@ async function scenario(mode: string) {
         }
       }
 
+      if ($p.mode -eq 'exit-after-probe') {
+        $receipt=@(Get-Spec009Events -Manifest $m -Context $c | Where-Object type -eq 'PROCESS_CREATED')[-1].data
+        $script:nativeGetProcess=Get-Command Get-Process -CommandType Cmdlet
+        $script:probeInjected=$false
+        function Get-Process {
+          [CmdletBinding()]param([int[]]$Id)
+          $found=@(& $script:nativeGetProcess @PSBoundParameters)
+          if (-not $script:probeInjected -and $Id -contains $child.Id) {
+            $script:probeInjected=$true
+            [IO.File]::WriteAllText($p.release,'EXIT')
+            Assert-Spec009Condition ($child.WaitForExit(1000)) 'CONTROLLED_EXIT_UNPROVEN'
+            return [pscustomobject]@{Id=$child.Id;HasExited=$false}
+          }
+          $found
+        }
+        Assert-Spec009Condition (Test-Spec009ProcessClosed -Identity $receipt) 'KERNEL_ABSENCE_AFTER_STALE_PROBE_UNPROVEN'
+      }
       if ($p.mode -eq 'partial') {
         try {
           Invoke-Spec009Finalized -Manifest $m -Context $c -Work { throw 'Provision partial failure' }
@@ -267,6 +284,7 @@ describe('SPEC-009 causal early finalization, Setup only (T007–T009)', () => {
     'resume',
     'failed-mode',
     'exit-during-stop',
+    'exit-after-probe',
   ])('%s', (mode) => scenario(mode), 30_000);
 });
 
