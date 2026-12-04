@@ -14,11 +14,18 @@ $context = [pscustomobject]@{ runId=$env:SPEC009_RUN_ID; owner=$env:SPEC009_OWNE
 $run = [IO.File]::ReadAllText($Manifest) | ConvertFrom-Json
 switch ($Mode) {
     'Preflight' {
-        if ($Stage -ne 'Basic') { throw 'SPEC009_STAGE_NOT_YET_IMPLEMENTED' }
         Assert-Spec009Manifest -Manifest $run -Context $context
-        # Measurements are supplied by the explicit supervisor, never inferred
-        # from a successful ACCEPT. No resource connection is made here.
-        Test-Spec009Basic -Manifest $run -Context $context -Facts $run.basicFacts
+        switch ($Stage) {
+            'Basic' {
+                # Measurements are supplied by the explicit supervisor, never inferred
+                # from a successful ACCEPT. No resource connection is made here.
+                Test-Spec009Basic -Manifest $run -Context $context -Facts $run.basicFacts
+            }
+            'Volume' {
+                Test-Spec009Volume -Manifest $run -Context $context -Facts $run.volumeFacts
+            }
+            default { throw 'SPEC009_STAGE_NOT_YET_IMPLEMENTED' }
+        }
     }
     'Provision' {
         Test-Spec009Basic -Manifest $run -Context $context -Facts $run.basicFacts | Out-Null
