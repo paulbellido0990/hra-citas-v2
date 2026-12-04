@@ -1,4 +1,5 @@
 import { ResourceBusy } from './resource-admission.js';
+import { withSqlAccountingStage } from './query-observer.js';
 
 type Kind = 'A' | 'R' | 'C';
 interface Tracked<T> {
@@ -134,7 +135,17 @@ export class IndependentChannel {
     this.active = entry;
     let tracked: Tracked<unknown>;
     try {
-      tracked = this.options.execute(entry.work, entry.deadline, entry.controller.signal);
+      const stage =
+        entry.kind === 'A'
+          ? 'GUARD_CONTROL_A'
+          : entry.kind === 'C'
+            ? 'GUARD_CONTROL_C'
+            : 'GUARD_CONTROL_R';
+      tracked = this.options.execute(
+        () => withSqlAccountingStage(stage, entry.work),
+        entry.deadline,
+        entry.controller.signal,
+      );
     } catch (error) {
       this.reject(entry, error);
       this.finish(entry);

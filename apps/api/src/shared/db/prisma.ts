@@ -12,6 +12,7 @@ import {
   type BackendIdentity,
 } from './resource-admission.js';
 import { IndependentChannel } from './independent-channel.js';
+import { currentSqlAccountingStage, type SqlQueryObserver } from './query-observer.js';
 
 const poolLogger = createLogger();
 
@@ -20,6 +21,7 @@ export interface DatabaseContext {
   prisma: PrismaClient;
   resources?: ResourceAdmission;
   independent?: IndependentChannel;
+  observer?: SqlQueryObserver;
   disconnect: () => Promise<void>;
 }
 
@@ -34,7 +36,7 @@ const managedPrisma = new WeakMap<
 export const admissionForPool = (pool: Pool) => managedPools.get(pool);
 export const admissionForPrisma = (prisma: PrismaClient) => managedPrisma.get(prisma);
 
-function managePool(pool: Pool, resources: ResourceAdmission) {
+function managePool(pool: Pool, resources: ResourceAdmission, observer?: SqlQueryObserver) {
   const nativeConnect = pool.connect.bind(pool);
   const metadata = new WeakMap<
     PoolClient,
@@ -60,10 +62,28 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
       const rawQuery = client.query.bind(client);
       client.query = ((...args: unknown[]) => {
         current.inFlight++;
+        const started = observer ? performance.now() : 0;
+        const stage = observer ? currentSqlAccountingStage() : undefined;
         try {
-          return Reflect.apply(rawQuery, client, args);
+          const result = Reflect.apply(rawQuery, client, args);
+          if (observer) {
+            if (result && typeof (result as Promise<unknown>).then === 'function') {
+              void (result as Promise<unknown>).then(
+                () => {
+                  observer.observeQuery(client, args[0], performance.now() - started, undefined, stage);
+                },
+                (err: unknown) => {
+                  observer.observeQuery(client, args[0], performance.now() - started, err, stage);
+                },
+              );
+            } else {
+              observer.observeQuery(client, args[0], performance.now() - started, undefined, stage);
+            }
+          }
+          return result;
         } catch (error) {
           current.inFlight--;
+          observer?.observeQuery(client, args[0], performance.now() - started, error, stage);
           throw error;
         }
       }) as PoolClient['query'];
@@ -91,6 +111,7 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
     prepareClient(client);
   });
   async function checkout(): Promise<PoolClient> {
+    const checkoutStart = observer ? performance.now() : 0;
     const scope = resources.current();
     const unavailable = () => {
       if (scope) scope.tracker.capacityFailure = true;
@@ -110,6 +131,7 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
         if (terminal) return;
         terminal = true;
         clearTimeout(timer);
+        if (observer) observer.observeCheckout(performance.now() - checkoutStart);
         if (error) reject(error);
         else resolve(client!);
       };
@@ -213,7 +235,7 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
 
 export function createDatabaseContext(
   connectionString: string,
-  options: { resources?: ResourceOptions } = {},
+  options: { resources?: ResourceOptions; observer?: SqlQueryObserver } = {},
 ): DatabaseContext {
   const resourceOptions =
     options.resources ??
@@ -244,7 +266,7 @@ export function createDatabaseContext(
       ? { max: 24, application_name: `spec009-pool:${resources.options.instanceId}` }
       : {}),
   });
-  if (resources) managePool(pool, resources);
+  if (resources) managePool(pool, resources, options.observer);
   // Readiness can release a client into the pool before Prisma connects.
   pool.on('error', () => {
     poolLogger.warn({ event: 'pg_idle_client_error' }, 'Se perdió un cliente ocioso del pool.');
@@ -269,6 +291,7 @@ export function createDatabaseContext(
     prisma,
     resources,
     independent,
+    observer: options.observer,
     disconnect: async () => {
       resources?.close();
       await independent?.close();

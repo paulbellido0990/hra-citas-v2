@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { HttpError } from '../../shared/http/errors.js';
 import type { ResourceAdmission } from '../../shared/db/resource-admission.js';
 import type { IndependentChannel } from '../../shared/db/independent-channel.js';
+import type { SqlQueryObserver } from '../../shared/db/query-observer.js';
 import {
   assertReportGuardBootstrap,
   claimReportGuard,
@@ -44,6 +45,7 @@ export class ReportAdmissionGuardService {
     private readonly pool: Pool,
     private readonly resources: ResourceAdmission,
     private readonly channel: IndependentChannel,
+    private readonly observer?: SqlQueryObserver,
   ) {}
   snapshot() {
     return [...this.entries.values()].map((entry) => ({
@@ -232,6 +234,7 @@ export class ReportAdmissionGuardService {
     // after that pass visited it. Cover it using only this caller's original
     // remaining budget; no deadline renewal or release of uncertain work.
     if (this.repairing) return this.repairing.then(() => this.repairNow(deadline));
+    this.observer?.recordGuardRepair();
     void this.resources.reconcilePending().catch(() => {});
     this.repairing = (async () => {
       for (const entry of [...this.entries.values()]) {

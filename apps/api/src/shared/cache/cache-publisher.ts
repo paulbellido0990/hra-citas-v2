@@ -66,6 +66,7 @@ interface PublisherOptions {
   script: string;
   runId: string;
   random?: () => number;
+  onDiscarded?: () => void;
 }
 
 export class CachePublisher {
@@ -82,7 +83,10 @@ export class CachePublisher {
     return { active: this.active ? 1 : 0, queued: this.queue.length, pending: this.jobs.size };
   }
   enqueue(publication: Publication): boolean {
-    if (this.closed || this.jobs.size >= 16) return false;
+    if (this.closed || this.jobs.size >= 16) {
+      this.options.onDiscarded?.();
+      return false;
+    }
     let envelope: CacheEnvelope | null;
     try {
       const origin = JSON.parse(publication.envelope) as { observedAt: string };
@@ -174,18 +178,26 @@ export class CachePublisher {
         'acquire',
         job.token,
       ]);
-      if (locked !== 1 || job.controller.signal.aborted) return;
+      if (locked !== 1 || job.controller.signal.aborted) {
+        this.options.onDiscarded?.();
+        return;
+      }
       const checkedAt = performance.now();
       const current = await publication.recheck(job.controller.signal, job.deadline);
       if (
         job.controller.signal.aborted ||
         current.vectorDigest !== publication.vectorDigest ||
         !Number.isFinite(current.now.getTime())
-      )
+      ) {
+        this.options.onDiscarded?.();
         return;
+      }
       const envelope = job.envelope!;
       const now = current.now.getTime() + (performance.now() - checkedAt);
-      if (now < Date.parse(envelope.observedAt)) return;
+      if (now < Date.parse(envelope.observedAt)) {
+        this.options.onDiscarded?.();
+        return;
+      }
       const expiration = Math.min(
         Date.parse(envelope.validUntil),
         Date.parse(envelope.observedAt) +
@@ -196,8 +208,11 @@ export class CachePublisher {
           ),
       );
       const ttl = Math.floor(expiration - now);
-      if (ttl <= 0) return;
-      await this.command(job, [
+      if (ttl <= 0) {
+        this.options.onDiscarded?.();
+        return;
+      }
+      const published = await this.command(job, [
         'EVAL',
         this.options.script,
         '2',
@@ -208,8 +223,10 @@ export class CachePublisher {
         publication.envelope,
         String(ttl),
       ]);
+      if (published !== 1) this.options.onDiscarded?.();
     } catch {
       /* Auxiliary failure is a discarded publication, never a read result. */
+      if (publication) this.options.onDiscarded?.();
     } finally {
       if (
         publication &&

@@ -14,6 +14,7 @@ const isolated = [
   'tests/integration/report-global-admission.test.ts',
   'tests/integration/cache-two-api-workers.test.ts',
   'tests/integration/notification-contention.test.ts',
+  'tests/integration/cache-sql-accounting.test.ts',
 ];
 export default defineConfig({
   envDir: false,

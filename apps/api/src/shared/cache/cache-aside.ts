@@ -2,6 +2,7 @@ import { HttpError } from '../http/errors.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import type { DatabaseContext } from '../db/prisma.js';
 import { ResourceBusy } from '../db/resource-admission.js';
+import { withSqlAccountingStage, type SqlQueryObserver } from '../db/query-observer.js';
 import { CacheHealth } from './cache-health.js';
 import { CacheCoalescer } from './cache-coalescer.js';
 import {
@@ -49,9 +50,15 @@ export class CacheAside {
     private readonly redis: RedisRuntime,
     private readonly runId: string,
     script: string,
+    private readonly observer?: SqlQueryObserver,
   ) {
     if (!db.resources) throw new Error('Managed SQL admission required for shared cache');
-    this.publisher = new CachePublisher({ redis, runId, script });
+    this.publisher = new CachePublisher({
+      redis,
+      runId,
+      script,
+      onDiscarded: () => this.observer?.recordPublishDiscarded(),
+    });
     this.health = new CacheHealth({
       probe: () => redis.probe(),
       ready: () => redis.snapshot().ready === 5,
@@ -113,10 +120,12 @@ export class CacheAside {
     reader: Reader<T>,
     establishmentId: string,
   ): Promise<Gate | null> {
-    const vector = await readCacheGenerationVector(
-      (statement) => tx.$queryRaw(statement),
-      establishmentId,
-      reader.family,
+    const vector = await withSqlAccountingStage('CACHE_VECTOR', () =>
+      readCacheGenerationVector(
+        (statement) => tx.$queryRaw(statement),
+        establishmentId,
+        reader.family,
+      ),
     );
     if (!vector) return null;
     const query = canonicalCacheQuery(
@@ -130,7 +139,10 @@ export class CacheAside {
     );
     if (!query.eligible) return null;
     const monotonic = performance.now();
-    const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    const [clock] = await withSqlAccountingStage(
+      'CACHE_GATE',
+      () => tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`,
+    );
     if (!clock || !Number.isFinite(clock.now.getTime())) return null;
     return { context: { ...query, vectorDigest: vector.digest }, now: clock.now, monotonic };
   }
@@ -150,7 +162,9 @@ export class CacheAside {
     reader: Reader<T>,
     gate: Gate | null,
   ): Promise<Source<T>> {
-    const value = await reader.load(tx, gate ? this.now(gate) : undefined);
+    const value = await withSqlAccountingStage('CACHE_PAYLOAD', () =>
+      reader.load(tx, gate ? this.now(gate) : undefined),
+    );
     if (!gate) return { value, gate, envelope: null };
     const empty =
       !!value &&
@@ -221,8 +235,8 @@ export class CacheAside {
     // Starts after HTTP receipt, on the primary. Leases/locks are returned
     // before any network wait. Missing technical rows bypass cache safely.
     const initial = await this.db.prisma.$transaction(async (tx) => {
-      await reader.authorize(tx);
-      const scope = await reader.scope(tx);
+      await withSqlAccountingStage('AUTH_INITIAL', () => reader.authorize(tx));
+      const scope = await withSqlAccountingStage('CACHE_GATE', () => reader.scope(tx));
       return scope ? this.gate(tx, reader, scope) : null;
     });
     if (!initial) return (await this.snapshot(reader)).value;
@@ -252,8 +266,8 @@ export class CacheAside {
     // authority; revoked session/role/grant/MFA cannot inherit another reader.
     let final = await this.db.prisma.$transaction(
       async (tx) => {
-        await reader.authorize(tx);
-        const scope = await reader.scope(tx);
+        await withSqlAccountingStage('AUTH_FINAL', () => reader.authorize(tx));
+        const scope = await withSqlAccountingStage('CACHE_GATE', () => reader.scope(tx));
         const current = scope ? await this.gate(tx, reader, scope) : null;
         const accepted =
           current && envelope
@@ -302,12 +316,17 @@ export class CacheAside {
           'background',
           () =>
             this.db.prisma.$transaction(async (tx) => {
-              const vector = await readCacheGenerationVector(
-                (statement) => tx.$queryRaw(statement),
-                gate.context.establishmentId,
-                gate.context.family,
+              const vector = await withSqlAccountingStage('CACHE_RECHECK', () =>
+                readCacheGenerationVector(
+                  (statement) => tx.$queryRaw(statement),
+                  gate.context.establishmentId,
+                  gate.context.family,
+                ),
               );
-              const [clock] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+              const [clock] = await withSqlAccountingStage(
+                'CACHE_RECHECK',
+                () => tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`,
+              );
               if (!vector || !clock) throw new Error('CACHE_RECHECK_UNAVAILABLE');
               return { vectorDigest: vector.digest, now: clock.now };
             }),
@@ -320,6 +339,9 @@ export class CacheAside {
         }
       },
     });
+  }
+  drainPublications() {
+    return this.publisher.drain();
   }
   snapshotResources() {
     return {
