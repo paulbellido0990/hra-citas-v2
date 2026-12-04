@@ -1,9 +1,32 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { createCachePerformanceTracker } from '../../src/shared/observability/cache-performance.js';
 import { createReportHttpFixture } from '../integration/report-http-fixture.js';
 import { schedulingOrigin } from './scheduling-http-fixture.js';
+import { withSpec009GenerationDatabase } from '../support/test-database-target.js';
+import {
+  seedSpec009Actors,
+  spec009Exchange,
+  startSpec009TwoApis,
+  waitSpec009Envelope,
+} from '../support/spec009-two-api-fixture.js';
+
+const repoRoot = resolve(import.meta.dirname, '../../../..');
+const performanceSchema = JSON.parse(
+  readFileSync(
+    resolve(repoRoot, 'specs/009-cache-and-scaling/contracts/performance.schema.json'),
+    'utf8',
+  ),
+) as Record<string, unknown>;
+const ajv = new Ajv2020({ strict: true, strictRequired: false });
+ajv.addFormat('uuid', (v) => z.uuid().safeParse(v).success);
+ajv.addFormat('date-time', (v) => z.iso.datetime({ offset: true }).safeParse(v).success);
+const validatePerformance = ajv.compile(performanceSchema);
 
 const VENDOR = 'application/vnd.hra.performance.v1+json';
 const ROUTE = '/api/v1/admin/observability/metrics';
@@ -98,7 +121,11 @@ describe('T072/T073/T074 diagnostics negotiation integration & bounds', () => {
         .expect(400)
         .expect('Cache-Control', 'no-store');
 
-      // 6. CORS Origin + Vendor Accept accumulates Vary: Origin, Accept
+      // 5b. Exercise real HTTP traffic (/health and /catalogs/specialties) before fetching vendor supplement
+      await web.get('/health').expect(200);
+      await web.get('/api/v1/catalogs/specialties').set('Cookie', readerCookie).expect(200);
+
+      // 6. CORS Origin + Vendor Accept accumulates Vary: Origin, Accept and exposes live non-empty HTTP operations
       const okVendor = await web
         .get(ROUTE)
         .set('Cookie', readerCookie)
@@ -109,6 +136,29 @@ describe('T072/T073/T074 diagnostics negotiation integration & bounds', () => {
       expect(okVendor.headers['vary']).toMatch(/\bOrigin\b/i);
       expect(okVendor.headers['vary']).toMatch(/\bAccept\b/i);
       expect(okVendor.body.schemaVersion).toBe(1);
+      expect(validatePerformance(okVendor.body), ajv.errorsText(validatePerformance.errors)).toBe(
+        true,
+      );
+      expect(okVendor.body.counterSaturated).toBe(false);
+      expect(okVendor.body.operations.length).toBeGreaterThan(0);
+      expect(okVendor.body.operations.length).toBeLessThanOrEqual(32);
+      const opsByName = new Map(
+        (
+          okVendor.body.operations as Array<{
+            operation: string;
+            completed: number;
+            success: number;
+            conflict: number;
+            securityDenied: number;
+            abuse: number;
+            overloadRejected: number;
+          }>
+        ).map((op) => [op.operation, op]),
+      );
+      expect(opsByName.get('HEALTH')?.success).toBeGreaterThanOrEqual(1);
+      expect(opsByName.get('CATALOG_SPECIALTIES')?.success).toBeGreaterThanOrEqual(1);
+      expect(opsByName.get('OBSERVABILITY_METRICS')?.securityDenied).toBeGreaterThanOrEqual(4);
+      expect(opsByName.get('OBSERVABILITY_METRICS')?.conflict).toBeGreaterThanOrEqual(3);
 
       // 7. Revoking grant immediately rejects before delivering snapshot or 406
       await f.db.prisma.reportScope.updateMany({
@@ -179,4 +229,134 @@ describe('T072/T073/T074 diagnostics negotiation integration & bounds', () => {
     expect(rotated.counterSaturated).toBe(false);
     expect(rotated.cache.every((c) => c.eligible === 0 && c.validHit === 0)).toBe(true);
   });
+
+  it('populates non-empty live cache and HTTP operation metrics via real shared-cache HTTP traffic with zero PII', async () => {
+    await withSpec009GenerationDatabase(
+      async (f) => {
+        let actors!: Awaited<ReturnType<typeof seedSpec009Actors>>;
+        const apis = await startSpec009TwoApis(f, {
+          cacheMode: 'shared',
+          prepare: async () => {
+            actors = await seedSpec009Actors(f, 2);
+            await f.client.query(
+              `INSERT INTO report_scopes(account_id,establishment_id,action,generation,updated_at)
+               VALUES($1,$2,'diagnostics_read',$3,clock_timestamp())`,
+              [actors.admission.accountId, f.hraId, randomUUID()],
+            );
+          },
+        });
+        try {
+          const api0 = apis.instances[0]!;
+          // 1. Real /health
+          const healthRes = await fetch(`${api0.url}/health`, {
+            signal: AbortSignal.timeout(5000),
+          });
+          expect(healthRes.status).toBe(200);
+
+          // 2. Real unauthenticated security denial on metrics
+          const unauthRes = await fetch(`${api0.url}${ROUTE}`, {
+            headers: { accept: VENDOR },
+            signal: AbortSignal.timeout(5000),
+          });
+          expect(unauthRes.status).toBe(401);
+
+          // 3. Real cold miss -> publish -> warm hit for specialties and rooms on api0
+          const coldSpec = await spec009Exchange(
+            api0,
+            actors.patient.cookie,
+            '/catalogs/specialties?limit=20',
+          );
+          expect(coldSpec.status).toBe(200);
+          await waitSpec009Envelope(f, 'specialties');
+          const warmSpec = await spec009Exchange(
+            api0,
+            actors.patient2.cookie,
+            '/catalogs/specialties?limit=20',
+          );
+          expect(warmSpec.status).toBe(200);
+
+          const coldRooms = await spec009Exchange(
+            api0,
+            actors.patient.cookie,
+            '/catalogs/consultation-rooms?limit=20',
+          );
+          expect(coldRooms.status).toBe(200);
+          await waitSpec009Envelope(f, 'rooms');
+          const warmRooms = await spec009Exchange(
+            api0,
+            actors.patient2.cookie,
+            '/catalogs/consultation-rooms?limit=20',
+          );
+          expect(warmRooms.status).toBe(200);
+
+          // 4. Query authorized vendor performance supplement from api0
+          const perfReply = await fetch(`${api0.url}${ROUTE}`, {
+            headers: {
+              cookie: actors.admission.cookie,
+              accept: VENDOR,
+            },
+            signal: AbortSignal.timeout(5000),
+          });
+          expect(perfReply.status).toBe(200);
+          expect(perfReply.headers.get('cache-control')).toBe('no-store');
+          expect(perfReply.headers.get('vary')).toMatch(/\bAccept\b/i);
+          expect(perfReply.headers.get('content-type')).toMatch(
+            /^application\/vnd\.hra\.performance\.v1\+json; charset=utf-8/i,
+          );
+          const rawBody = await perfReply.text();
+          expect(Buffer.byteLength(rawBody, 'utf8')).toBeLessThanOrEqual(256 * 1024);
+          const body = JSON.parse(rawBody) as {
+            state: string;
+            counterSaturated: boolean;
+            cache: Array<{
+              family: string;
+              eligible: number;
+              validHit: number;
+              miss: number;
+              redisLatency: { count: number; totalMs: number; maxMs: number };
+            }>;
+            operations: Array<{
+              operation: string;
+              completed: number;
+              success: number;
+              securityDenied: number;
+            }>;
+            resources: { redisClients: number };
+          };
+          expect(validatePerformance(body), ajv.errorsText(validatePerformance.errors)).toBe(true);
+          expect(body.state).toBe('NORMAL');
+          expect(body.counterSaturated).toBe(false);
+          expect(body.resources.redisClients).toBe(5);
+
+          const specCache = body.cache.find((c) => c.family === 'specialties')!;
+          expect(specCache.eligible).toBeGreaterThanOrEqual(2);
+          expect(specCache.miss).toBeGreaterThanOrEqual(1);
+          expect(specCache.validHit).toBeGreaterThanOrEqual(1);
+          expect(specCache.redisLatency.count).toBeGreaterThanOrEqual(2);
+
+          const roomsCache = body.cache.find((c) => c.family === 'rooms')!;
+          expect(roomsCache.eligible).toBeGreaterThanOrEqual(2);
+          expect(roomsCache.miss).toBeGreaterThanOrEqual(1);
+          expect(roomsCache.validHit).toBeGreaterThanOrEqual(1);
+          expect(roomsCache.redisLatency.count).toBeGreaterThanOrEqual(2);
+
+          expect(body.operations.length).toBeGreaterThan(0);
+          expect(body.operations.length).toBeLessThanOrEqual(32);
+          const ops = new Map(body.operations.map((o) => [o.operation, o]));
+          expect(ops.get('HEALTH')?.success).toBeGreaterThanOrEqual(1);
+          expect(ops.get('CATALOG_SPECIALTIES')?.success).toBeGreaterThanOrEqual(2);
+          expect(ops.get('CATALOG_ROOMS')?.success).toBeGreaterThanOrEqual(2);
+          expect(ops.get('OBSERVABILITY_METRICS')?.securityDenied).toBeGreaterThanOrEqual(1);
+
+          // Zero PII, secrets, raw keys or runId leakage
+          expect(rawBody).not.toContain(actors.patient.email);
+          expect(rawBody).not.toContain(actors.admission.accountId);
+          expect(rawBody).not.toContain('hra:spec009:');
+        } finally {
+          await apis.close();
+        }
+      },
+      { redis: true, twoApis: true },
+    );
+  }, 120_000);
 });

@@ -250,6 +250,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   const app = express();
   app.use((req, res, next) => metrics.middleware(req, res, next));
+  app.use((req, res, next) => performanceTracker.middleware(req, res, next));
   app.use(correlationMiddleware);
   app.use((req, res, next) => httpLogger(req, res, next));
   app.disable('x-powered-by');
@@ -336,7 +337,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       resources: db.resources,
       audit: auditRepository,
       logger,
-      markRejected: (req, res) => registry.markAdmissionRejected(req, res),
+      markRejected: (req, res) => {
+        registry.markAdmissionRejected(req, res);
+        performanceTracker.markOverloadRejected(res);
+      },
     }),
   );
   installReportExportBodyParser(app, auditExportRejection);
@@ -407,6 +411,12 @@ export function createApp(options: CreateAppOptions): CreatedApp {
         }),
         cacheConfiguration.SPEC009_RUN_ID,
         readFileSync(new URL('./shared/cache/cache-quota.lua', import.meta.url), 'utf8'),
+        db.observer,
+        {
+          recordCache: (family, field) => performanceTracker.recordCache(family, field),
+          recordRedisLatency: (family, durationMs) =>
+            performanceTracker.recordRedisLatency(family, durationMs),
+        },
       )
     : undefined;
 
@@ -529,6 +539,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const performanceTracker = createCachePerformanceTracker({
     instance: metrics.snapshot().instance,
     clock: () => clock().getTime(),
+    registry,
     readState: () => cache?.snapshotResources().health.state ?? 'CLOSED',
     readResources: () => {
       const cacheSnap = cache?.snapshotResources();
@@ -555,7 +566,12 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(createNotFoundHandler());
   app.use(csrf.csrfErrorHandler);
   app.use(protectedReports, reportPersistenceErrors);
-  app.use(createErrorHandler(db.resources, (req, res) => registry.markAdmissionRejected(req, res)));
+  app.use(
+    createErrorHandler(db.resources, (req, res) => {
+      registry.markAdmissionRejected(req, res);
+      performanceTracker.markOverloadRejected(res);
+    }),
+  );
 
   return {
     app,

@@ -191,7 +191,19 @@ describe('T072/T073/T074 A3 Accept negotiation contract & closed schema', () => 
       expect(Buffer.byteLength(JSON.stringify(vendor.body), 'utf8')).toBeLessThanOrEqual(
         256 * 1024,
       );
+      expect(vendor.body.operations.length).toBeGreaterThan(0);
       expect(vendor.body.operations.length).toBeLessThanOrEqual(32);
+      const unmatchedOp = (
+        vendor.body.operations as Array<{ operation: string; completed: number; conflict: number }>
+      ).find((o) => o.operation === 'UNMATCHED_OR_PRE_ROUTING');
+      expect(unmatchedOp).toBeDefined();
+      expect(unmatchedOp!.completed).toBeGreaterThanOrEqual(1);
+      expect(unmatchedOp!.conflict).toBeGreaterThanOrEqual(1);
+      const obsOp = (
+        vendor.body.operations as Array<{ operation: string; completed: number; success: number }>
+      ).find((o) => o.operation === 'OBSERVABILITY_METRICS');
+      expect(obsOp).toBeDefined();
+      expect(obsOp!.success).toBeGreaterThanOrEqual(1);
       expect(JSON.stringify(vendor.body)).not.toContain('PRIVATE_SENTINEL_12345');
     } finally {
       await f.dispose();

@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import type { RequestHandler, Response } from 'express';
 import type { CacheFamily } from '../cache/cache-generations.js';
+import { httpErrorCodeForResponse } from '../http/errors.js';
+import type { Operation, createOperationRegistry } from './operation-registry.js';
+
+export interface CachePerformanceRecorder {
+  recordCache(family: CacheFamily, field: CacheMetricField): void;
+  recordRedisLatency(family: CacheFamily, durationMs: number): void;
+}
 
 export type CacheServiceState = 'NORMAL' | 'DEGRADED' | 'RECOVERING' | 'CLOSED';
 export type CacheMetricField =
@@ -124,10 +132,76 @@ function clampNonNegInt(value: number): number {
   return Math.min(MAX_SAFE, Math.floor(value));
 }
 
+export function mapRegistryOperationToPerformanceId(op: Operation): string {
+  const name = op.operation;
+  if (name === 'HEALTH') return 'HEALTH';
+  if (name === 'READY') return 'READY';
+  if (name === 'UNMATCHED' || name === 'PRE_ROUTING') return 'UNMATCHED_OR_PRE_ROUTING';
+  if (name === 'API.V1.AUTH.CSRF-TOKEN') return 'AUTH_CSRF';
+  if (name === 'API.V1.AUTH.LOGIN') return 'AUTH_LOGIN';
+  if (name === 'API.V1.AUTH.LOGOUT') return 'AUTH_LOGOUT';
+  if (name === 'API.V1.AUTH.ME') return 'AUTH_ME';
+  if (name.startsWith('API.V1.AUTH.MFA')) return 'AUTH_MFA';
+  if (name === 'API.V1.CATALOGS.SPECIALTIES') return 'CATALOG_SPECIALTIES';
+  if (name === 'API.V1.CATALOGS.CONSULTATION-ROOMS') return 'CATALOG_ROOMS';
+  if (name === 'API.V1.ESTABLISHMENT') return 'CATALOG_ESTABLISHMENT';
+  if (name === 'API.V1.SCHEDULING.AVAILABILITY') return 'SCHEDULING_AVAILABILITY';
+  if (name.startsWith('API.V1.ADMIN.SCHEDULING')) return 'ADMIN_SCHEDULING';
+  if (name === 'API.V1.PATIENT-PORTAL.SUMMARY') return 'PATIENT_PORTAL_SUMMARY';
+  if (name.startsWith('API.V1.PATIENT-PORTAL')) return 'PATIENT_PORTAL_OTHER';
+  if (name === 'API.V1.APPOINTMENTS') {
+    return op.method === 'POST' ? 'APPOINTMENTS_CONFIRM' : 'APPOINTMENTS_LIST';
+  }
+  if (name.endsWith('.CANCEL') && name.startsWith('API.V1.APPOINTMENTS.')) {
+    return 'APPOINTMENTS_CANCEL';
+  }
+  if (name.endsWith('.RESCHEDULE') && name.startsWith('API.V1.APPOINTMENTS.')) {
+    return 'APPOINTMENTS_RESCHEDULE';
+  }
+  if (name.startsWith('API.V1.APPOINTMENTS')) return 'APPOINTMENTS_OTHER';
+  if (name.startsWith('API.V1.ADMIN.APPOINTMENTS')) return 'ADMIN_APPOINTMENTS';
+  if (name.startsWith('API.V1.REFERRALS')) return 'REFERRALS_PATIENT';
+  if (name.startsWith('API.V1.ADMIN.REFERRALS')) return 'REFERRALS_ADMIN';
+  if (name === 'API.V1.ADMIN.REPORTS.APPOINTMENTS') return 'REPORTS_APPOINTMENTS';
+  if (name === 'API.V1.ADMIN.REPORTS.REFERRALS') return 'REPORTS_REFERRALS';
+  if (name.startsWith('API.V1.ADMIN.REPORTS.') && name.endsWith('.EXPORT')) {
+    return 'REPORTS_EXPORT';
+  }
+  if (name.startsWith('API.V1.ADMIN.REPORTS')) return 'REPORTS_ADMIN';
+  if (name === 'API.V1.ADMIN.OBSERVABILITY.METRICS') return 'OBSERVABILITY_METRICS';
+  if (name.startsWith('API.V1.ADMIN.AUDIT-LOGS')) return 'ADMIN_AUDIT';
+  if (name.startsWith('API.V1.ADMIN.NOTIFICATIONS')) return 'ADMIN_NOTIFICATIONS';
+  if (name.startsWith('API.V1.ADMIN.')) return 'ADMIN_OTHER';
+  return 'OTHER_OPERATION';
+}
+
+export function classifyHttpPerformanceOutcome(
+  res: Response,
+  finished: boolean,
+  overloadMarked: boolean,
+): PerformanceOutcomeField {
+  if (!finished) return 'interrupted';
+  const status = res.statusCode;
+  const code = httpErrorCodeForResponse(res);
+  if (
+    overloadMarked ||
+    code === 'REPORT_BUSY' ||
+    (status === 503 && (code === 'SERVICE_UNAVAILABLE' || code === 'REPORT_UNAVAILABLE'))
+  ) {
+    return 'overloadRejected';
+  }
+  if (status === 429) return 'abuse';
+  if (status === 401 || status === 403) return 'securityDenied';
+  if (status >= 500) return 'technicalFailure';
+  if (status >= 400) return 'conflict';
+  return 'success';
+}
+
 export interface CachePerformanceOptions {
   instance?: string;
   clock?: () => number;
   counterMax?: number;
+  registry?: ReturnType<typeof createOperationRegistry>;
   readState?: () => CacheServiceState;
   readResources?: () => Partial<PerformanceResourceSnapshot>;
 }
@@ -145,6 +219,11 @@ export function createCachePerformanceTracker(options: CachePerformanceOptions =
     FAMILIES.map((family) => [family, emptyFamily(family)]),
   );
   const ops = new Map<string, PerformanceOperationCounters>();
+  const overloadMarkedResponses = new WeakSet<Response>();
+
+  function markOverloadRejected(res: Response) {
+    overloadMarkedResponses.add(res);
+  }
 
   // Fixed bounded in-memory budget: 3 families + <=32 operations (~16 KiB, << 4 MiB limit).
   const budgetBytes = 64 * 1024;
@@ -239,8 +318,32 @@ export function createCachePerformanceTracker(options: CachePerformanceOptions =
     };
   }
 
+  const middleware: RequestHandler = (req, res, next) => {
+    const registry = options.registry;
+    if (!registry) {
+      next();
+      return;
+    }
+    function complete() {
+      res.removeListener('close', cancel);
+      const opId = mapRegistryOperationToPerformanceId(registry!.resolve(req, res));
+      const outcome = classifyHttpPerformanceOutcome(res, true, overloadMarkedResponses.has(res));
+      recordOperation(opId, outcome);
+    }
+    function cancel() {
+      res.removeListener('finish', complete);
+      const opId = mapRegistryOperationToPerformanceId(registry!.resolve(req, res));
+      recordOperation(opId, 'interrupted');
+    }
+    res.once('finish', complete);
+    res.once('close', cancel);
+    next();
+  };
+
   return {
     budgetBytes,
+    middleware,
+    markOverloadRejected,
     recordCache,
     recordRedisLatency,
     recordOperation,

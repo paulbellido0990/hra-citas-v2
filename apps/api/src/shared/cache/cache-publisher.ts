@@ -5,6 +5,7 @@ import {
   type CacheContext,
   type CacheEnvelope,
 } from './cache-envelope.js';
+import type { CacheFamily } from './cache-generations.js';
 import { buildCacheKey } from './cache-key.js';
 
 export interface CacheTransport {
@@ -23,7 +24,7 @@ export class CacheReadAttempt {
       throw new Error('Invalid foreground Redis budget.');
     this.deadline = performance.now() + budgetMs;
   }
-  async get(key: string) {
+  async get(key: string, onError?: () => void) {
     if (this.attempted) return null;
     this.attempted = true;
     const remaining = Math.min(750, this.deadline - performance.now());
@@ -32,6 +33,7 @@ export class CacheReadAttempt {
       const value = await this.redis.command(['GET', key], remaining);
       return typeof value === 'string' || Buffer.isBuffer(value) ? value : null;
     } catch {
+      onError?.();
       return null;
     }
   }
@@ -66,7 +68,7 @@ interface PublisherOptions {
   script: string;
   runId: string;
   random?: () => number;
-  onDiscarded?: () => void;
+  onDiscarded?: (family?: CacheFamily) => void;
 }
 
 export class CachePublisher {
@@ -84,7 +86,7 @@ export class CachePublisher {
   }
   enqueue(publication: Publication): boolean {
     if (this.closed || this.jobs.size >= 16) {
-      this.options.onDiscarded?.();
+      this.options.onDiscarded?.(publication.context.family);
       return false;
     }
     let envelope: CacheEnvelope | null;
@@ -179,7 +181,7 @@ export class CachePublisher {
         job.token,
       ]);
       if (locked !== 1 || job.controller.signal.aborted) {
-        this.options.onDiscarded?.();
+        this.options.onDiscarded?.(publication.context.family);
         return;
       }
       const checkedAt = performance.now();
@@ -189,13 +191,13 @@ export class CachePublisher {
         current.vectorDigest !== publication.vectorDigest ||
         !Number.isFinite(current.now.getTime())
       ) {
-        this.options.onDiscarded?.();
+        this.options.onDiscarded?.(publication.context.family);
         return;
       }
       const envelope = job.envelope!;
       const now = current.now.getTime() + (performance.now() - checkedAt);
       if (now < Date.parse(envelope.observedAt)) {
-        this.options.onDiscarded?.();
+        this.options.onDiscarded?.(publication.context.family);
         return;
       }
       const expiration = Math.min(
@@ -209,7 +211,7 @@ export class CachePublisher {
       );
       const ttl = Math.floor(expiration - now);
       if (ttl <= 0) {
-        this.options.onDiscarded?.();
+        this.options.onDiscarded?.(publication.context.family);
         return;
       }
       const published = await this.command(job, [
@@ -223,10 +225,10 @@ export class CachePublisher {
         publication.envelope,
         String(ttl),
       ]);
-      if (published !== 1) this.options.onDiscarded?.();
+      if (published !== 1) this.options.onDiscarded?.(publication.context.family);
     } catch {
       /* Auxiliary failure is a discarded publication, never a read result. */
-      if (publication) this.options.onDiscarded?.();
+      if (publication) this.options.onDiscarded?.(publication.context.family);
     } finally {
       if (
         publication &&

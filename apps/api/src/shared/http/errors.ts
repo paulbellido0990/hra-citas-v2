@@ -24,6 +24,12 @@ export class HttpError extends Error {
   }
 }
 
+const responseErrorCodes = new WeakMap<Response, string>();
+
+export function httpErrorCodeForResponse(res: Response): string | undefined {
+  return responseErrorCodes.get(res);
+}
+
 export function sendApiError(
   res: Response,
   statusCode: number,
@@ -31,6 +37,7 @@ export function sendApiError(
   message: string,
   retryAfterSeconds?: number,
 ): void {
+  responseErrorCodes.set(res, code);
   if (typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0) {
     res.setHeader('Retry-After', String(Math.ceil(retryAfterSeconds)));
   }

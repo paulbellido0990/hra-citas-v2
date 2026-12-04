@@ -3,6 +3,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import type { DatabaseContext } from '../db/prisma.js';
 import { ResourceBusy } from '../db/resource-admission.js';
 import { withSqlAccountingStage, type SqlQueryObserver } from '../db/query-observer.js';
+import type { CachePerformanceRecorder } from '../observability/cache-performance.js';
 import { CacheHealth } from './cache-health.js';
 import { CacheCoalescer } from './cache-coalescer.js';
 import {
@@ -51,13 +52,17 @@ export class CacheAside {
     private readonly runId: string,
     script: string,
     private readonly observer?: SqlQueryObserver,
+    private readonly performance?: CachePerformanceRecorder,
   ) {
     if (!db.resources) throw new Error('Managed SQL admission required for shared cache');
     this.publisher = new CachePublisher({
       redis,
       runId,
       script,
-      onDiscarded: () => this.observer?.recordPublishDiscarded(),
+      onDiscarded: (family) => {
+        this.observer?.recordPublishDiscarded();
+        if (family) this.performance?.recordCache(family, 'publishDropped');
+      },
     });
     this.health = new CacheHealth({
       probe: () => redis.probe(),
@@ -229,9 +234,25 @@ export class CacheAside {
       throw error;
     }
   }
+  private isExpiredEnvelope(raw: string | Buffer, expected: CacheContext): boolean {
+    try {
+      const text =
+        typeof raw === 'string' ? raw : new TextDecoder('utf-8', { fatal: true }).decode(raw);
+      const parsed = JSON.parse(text) as { observedAt?: unknown };
+      if (typeof parsed?.observedAt !== 'string') return false;
+      const observedAt = new Date(parsed.observedAt);
+      if (!Number.isFinite(observedAt.getTime())) return false;
+      return decodeCacheEnvelope(raw, expected, observedAt) !== null;
+    } catch {
+      return false;
+    }
+  }
   private async readOwned<T>(reader: Reader<T>): Promise<T> {
     if (this.closed) throw new ResourceBusy();
-    if (!this.health.usable) return this.uncached(reader);
+    if (!this.health.usable) {
+      this.performance?.recordCache(reader.family, 'fallback');
+      return this.uncached(reader);
+    }
     // Starts after HTTP receipt, on the primary. Leases/locks are returned
     // before any network wait. Missing technical rows bypass cache safely.
     const initial = await this.db.prisma.$transaction(async (tx) => {
@@ -240,14 +261,36 @@ export class CacheAside {
       return scope ? this.gate(tx, reader, scope) : null;
     });
     if (!initial) return (await this.snapshot(reader)).value;
-    if (!this.health.usable) return this.uncached(reader);
-    const raw = await new CacheReadAttempt(this.redis).get(this.key(initial));
+    this.performance?.recordCache(reader.family, 'eligible');
+    if (!this.health.usable) {
+      this.performance?.recordCache(reader.family, 'fallback');
+      return this.uncached(reader);
+    }
+    const getStart = performance.now();
+    let redisErrored = false;
+    const raw = await new CacheReadAttempt(this.redis).get(this.key(initial), () => {
+      redisErrored = true;
+    });
+    this.performance?.recordRedisLatency(reader.family, performance.now() - getStart);
+    if (redisErrored) this.performance?.recordCache(reader.family, 'redisError');
     // A failed transport has already discarded publication and marked this
     // instance degraded. Re-enter the original authorized SQL path; a fresh
     // cache candidate and its extra generation/final transactions are unused.
-    if (!this.health.usable) return this.uncached(reader);
+    if (!this.health.usable) {
+      this.performance?.recordCache(reader.family, 'fallback');
+      return this.uncached(reader);
+    }
     let envelope = decodeCacheEnvelope(raw, initial.context, this.now(initial));
-    if (raw !== null && !envelope) this.publisher.enqueueDeletion(this.key(initial));
+    const hadRedisCandidate = raw !== null && envelope !== null;
+    if (raw === null) {
+      this.performance?.recordCache(reader.family, 'miss');
+    } else if (!envelope) {
+      this.performance?.recordCache(
+        reader.family,
+        this.isExpiredEnvelope(raw, initial.context) ? 'expired' : 'corrupt',
+      );
+      this.publisher.enqueueDeletion(this.key(initial));
+    }
     let origin: Source<T> | undefined;
     if (!envelope) {
       try {
@@ -281,9 +324,17 @@ export class CacheAside {
             publication: origin,
             acceptedUntil: Date.parse(accepted.validUntil),
             gate: current,
+            acceptedFromRedis: hadRedisCandidate && !origin,
           };
+        if (hadRedisCandidate && !origin) {
+          if (current && current.context.vectorDigest !== initial.context.vectorDigest) {
+            this.performance?.recordCache(reader.family, 'invalidation');
+          } else {
+            this.performance?.recordCache(reader.family, 'expired');
+          }
+        }
         const source = await this.source(tx, reader, current);
-        return { value: source.value, publication: source };
+        return { value: source.value, publication: source, acceptedFromRedis: false };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -294,8 +345,11 @@ export class CacheAside {
       final.gate &&
       this.now(final.gate).getTime() >= final.acceptedUntil
     ) {
+      if (final.acceptedFromRedis) this.performance?.recordCache(reader.family, 'expired');
       const fresh = await this.snapshot(reader);
-      final = { value: fresh.value, publication: fresh };
+      final = { value: fresh.value, publication: fresh, acceptedFromRedis: false };
+    } else if (final.acceptedFromRedis) {
+      this.performance?.recordCache(reader.family, 'validHit');
     }
     const publication = final.publication;
     if (this.health.usable && publication?.gate && publication.envelope)
