@@ -483,11 +483,20 @@ export async function startSpec009TwoApis(
       });
       if (open) listeners++;
     }
-    const backends = (
-      await f.client.query(
-        `SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name LIKE 'spec009-pool:%' OR application_name LIKE 'spec009-notify:%'`,
-      )
-    ).rows[0].n as number;
+    const countBackends = async () =>
+      (
+        await f.client.query(
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name LIKE 'spec009-pool:%' OR application_name LIKE 'spec009-notify:%'`,
+        )
+      ).rows[0].n as number;
+    let backends = await countBackends();
+    if (processes === 0 && listeners === 0 && backends > 0) {
+      const deadline = performance.now() + 1000;
+      while (backends > 0 && performance.now() < deadline) {
+        await delay(20);
+        backends = await countBackends();
+      }
+    }
     return { processes, listeners, backends };
   };
   try {
