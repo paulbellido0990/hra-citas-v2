@@ -151,18 +151,18 @@ it('T069/T070/T071 gates 100000 referrals behind Preflight -Stage Volume and pag
         },
       });
       try {
-        const [{ id: hraId }] = (
+        const hraId = (
           await f.client.query<{ id: string }>('SELECT id FROM hra_establishment WHERE singleton_key=1')
-        ).rows;
-        const [{ id: originId }] = (
+        ).rows[0]!.id;
+        const originId = (
           await f.client.query<{ id: string }>('SELECT id FROM referral_origins LIMIT 1')
-        ).rows;
-        const [{ id: specialtyId }] = (
+        ).rows[0]!.id;
+        const specialtyId = (
           await f.client.query<{ id: string }>('SELECT id FROM specialties WHERE is_active=true LIMIT 1')
-        ).rows;
-        const [{ id: patientId }] = (
+        ).rows[0]!.id;
+        const patientId = (
           await f.client.query<{ id: string }>('SELECT id FROM hospital_records LIMIT 1')
-        ).rows;
+        ).rows[0]!.id;
 
         const seedStart = performance.now();
         for (let offset = 0; offset < ENTRY_COUNT; offset += CHUNK_SIZE) {
