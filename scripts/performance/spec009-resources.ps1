@@ -153,21 +153,55 @@ function Assert-Spec009ProcessIdentity {
     Assert-Spec009Condition ((Get-Spec009ProcessStamp $Child) -ceq $Identity.started -and [IO.Path]::GetFullPath($Child.Path) -ieq $Identity.executable -and (Get-FileHash -LiteralPath $Child.Path -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $Identity.executableDigest) 'PROCESS_IDENTITY'
 }
 
+# Kernel termination is separate from identity validation and from SQL cleanup.
+# A child may exit between reading its birth stamp and signalling it. Unknown
+# access errors or a live recycled PID never constitute proof or permit a kill.
+function Test-Spec009ProcessClosed {
+    param($Identity)
+    $lookupErrors=@()
+    $probe=Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue -ErrorVariable +lookupErrors
+    if (-not $probe) {
+        return @($lookupErrors | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenId*' }).Count -eq 0
+    }
+    try { if ($probe.HasExited) { return $true } } catch { return $false }
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+        try {
+            $stat=[IO.File]::ReadAllText('/proc/'+$Identity.pid+'/stat')
+            $fields=$stat.Substring($stat.LastIndexOf(') ')+2) -split ' '
+            # Zombies have finished executing and closed descriptors, but are
+            # not necessarily reaped yet. Birth must still match the receipt.
+            return ($fields[0] -in @('Z','X') -and ('linux:'+$fields[19]) -ceq $Identity.started)
+        } catch { return $false }
+    }
+    return $false
+}
+
 function Stop-Spec009Processes {
     param($Manifest, $Context)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
     $events=@(Get-Spec009Events -Manifest $Manifest -Context $Context)
     $problems=@()
     foreach ($event in @($events | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
-        $identity = $event.data
-        $child = Get-Process -Id $identity.pid -ErrorAction SilentlyContinue
-        if (-not $child -or $child.HasExited) { continue }
+        $identity=$event.data
+        if (Test-Spec009ProcessClosed -Identity $identity) { continue }
+        $stage='lookup';$failure=$null
         try {
-            # PID alone is insufficient; a recycled PID is never signalled.
+            $child=Get-Process -Id $identity.pid -ErrorAction Stop
+            $stage='identity'
             Assert-Spec009ProcessIdentity -Child $child -Identity $identity
-            $child.Kill()
+            $stage='signal'
+            if (-not $child.HasExited) { $child.Kill() }
+            $stage='wait'
             Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
-        } catch { $problems += 'PROCESS_CLOSE_UNPROVEN' }
+        } catch { $failure=$_.Exception.GetType().FullName }
+        # Reobserve kernel termination after TOCTOU failures. This does not
+        # release a guard: its remote PID/start/application proof still follows.
+        if (Test-Spec009ProcessClosed -Identity $identity) {
+            Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_CLOSED_PROVEN' -Data @{pid=$identity.pid;incarnation=$identity.incarnation;started=$identity.started;stage=$stage;oracle='kernel termination'}
+        } else {
+            Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_STOP_UNPROVEN' -Data @{pid=$identity.pid;incarnation=$identity.incarnation;stage=$stage;failureType=$failure}
+            $problems+='PROCESS_CLOSE_UNPROVEN'
+        }
     }
     Assert-Spec009Condition ($problems.Count -eq 0) 'PROCESS_CLOSE_UNPROVEN'
 }

@@ -13,7 +13,7 @@ function Repair-Spec009GuardOwner {
     Assert-Spec009Condition ($receipts.Count -eq 1) 'EXACT_PROCESS_RECEIPT_REQUIRED'
     $identity = $receipts[0].data
     $child = Get-Process -Id $identity.pid -ErrorAction SilentlyContinue
-    if ($child -and -not $child.HasExited) {
+    if ($child -and -not $child.HasExited -and -not (Test-Spec009ProcessClosed -Identity $identity)) {
         # A matching live incarnation can reopen work. Inaccessibility, heartbeat
         # or age never establishes death. A recycled PID is never signalled.
         if ((Get-Spec009ProcessStamp $child) -ceq $identity.started) {

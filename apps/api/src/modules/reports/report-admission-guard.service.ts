@@ -39,6 +39,7 @@ export class ReportAdmissionGuardService {
   private timer?: ReturnType<typeof setTimeout>;
   private closed = false;
   private closing = false;
+  private shutdown?: Promise<void>;
   constructor(
     private readonly pool: Pool,
     private readonly resources: ResourceAdmission,
@@ -252,7 +253,11 @@ export class ReportAdmissionGuardService {
     });
     return this.repairing;
   }
-  async close() {
+  close(): Promise<void> {
+    return (this.shutdown ??= this.closeOwned());
+  }
+  private async closeOwned() {
+    const deadline = performance.now() + 1000;
     this.closing = true;
     for (const entry of this.entries.values()) {
       if (entry.state === 'HELD') {
@@ -260,7 +265,12 @@ export class ReportAdmissionGuardService {
         entry.workClean = true;
       }
     }
-    await this.repairNow();
+    // An existing sweep can have skipped an earlier entry whose cleanup just
+    // became confirmed. Join it, then cover eligible entries with only the
+    // remainder of the original 1s shutdown budget, never a renewed deadline.
+    const prior = this.repairing;
+    if (prior) await prior;
+    await this.repairNow(deadline);
     this.closed = true;
     clearTimeout(this.timer);
     this.timer = undefined;

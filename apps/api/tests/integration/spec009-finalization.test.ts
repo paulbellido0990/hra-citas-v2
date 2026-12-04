@@ -61,11 +61,12 @@ async function scenario(mode: string) {
   const secretFile = path.join(root, 'credentials.json');
   const entryFile = path.join(root, `${randomUUID()}.cjs`);
   const readyFile = path.join(root, 'child.ready');
+  const releaseFile = path.join(root, 'child.release');
   writeFileSync(secretFile, '{}', { mode: 0o600 });
   // Real child with a readiness barrier; no network or SQL, including PG-down cases.
   writeFileSync(
     entryFile,
-    `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
+    `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); ${mode === 'exit-during-stop' ? `setInterval(()=>{if(require('node:fs').existsSync(${JSON.stringify(releaseFile)}))process.exit(0)},5);` : 'setInterval(() => {}, 1000);'}`,
   );
   const manifest = {
     manifestVersion: 1,
@@ -125,6 +126,21 @@ async function scenario(mode: string) {
         Start-Sleep -Milliseconds 10
       }
       if ($p.mode -eq 'resume') { [Environment]::Exit(23) }
+      if ($p.mode -eq 'exit-during-stop') {
+        $script:originalStamp=(Get-Command Get-Spec009ProcessStamp).ScriptBlock
+        $script:exitInjected=$false
+        function Get-Spec009ProcessStamp {
+          param($Process)
+          $stamp=& $script:originalStamp $Process
+          if (-not $script:exitInjected) {
+            $script:exitInjected=$true
+            [IO.File]::WriteAllText($p.release,'EXIT')
+            Assert-Spec009Condition ($Process.WaitForExit(1000)) 'CONTROLLED_EXIT_UNPROVEN'
+          }
+          return $stamp
+        }
+      }
+
       if ($p.mode -eq 'partial') {
         try {
           Invoke-Spec009Finalized -Manifest $m -Context $c -Work { throw 'Provision partial failure' }
@@ -187,6 +203,7 @@ async function scenario(mode: string) {
         node: process.execPath,
         entry: entryFile,
         ready: readyFile,
+        release: releaseFile,
       }),
     },
   );
@@ -249,6 +266,7 @@ describe('SPEC-009 causal early finalization, Setup only (T007–T009)', () => {
     'unavailable',
     'resume',
     'failed-mode',
+    'exit-during-stop',
   ])('%s', (mode) => scenario(mode), 30_000);
 });
 
