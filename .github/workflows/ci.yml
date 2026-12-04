@@ -71,7 +71,9 @@ jobs:
     name: Workspace lint, typecheck, build, test & compose
     needs: detect-changes
     if: needs.detect-changes.outputs.code_changed == 'true'
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/009-cache-and-scaling')
+        && 'spec009-t060-wsl2' || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -80,7 +82,7 @@ jobs:
           POSTGRES_PASSWORD: hra_ci_synthetic_password
           POSTGRES_DB: hra_citas_v2_ci
         ports:
-          - 5432:5432
+          - 15432:5432
         options: >-
           --health-cmd="pg_isready -U hra_ci -d hra_citas_v2_ci"
           --health-interval=5s
@@ -89,22 +91,22 @@ jobs:
       mailpit:
         image: axllent/mailpit:v1.24
         ports:
-          - 1025:1025
-          - 8025:8025
+          - 11025:1025
+          - 18025:8025
         env:
           MP_MAX_MESSAGES: 500
           MP_SMTP_AUTH_ACCEPT_ANY: 1
           MP_SMTP_AUTH_ALLOW_INSECURE: 1
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:5432/hra_citas_v2_ci
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
       TRUST_PROXY: 'false'
       COOKIE_SECURE: 'false'
       CSRF_SECRET: ci_synthetic_csrf_secret_minimum_32_characters_value
       MFA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 1025
-      MAILPIT_UI_PORT: 8025
+      SMTP_PORT: 11025
+      MAILPIT_UI_PORT: 18025
       SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
     steps:
       - name: Checkout repository
@@ -146,7 +148,12 @@ jobs:
         run: npm test
 
       - name: Install Playwright Chromium for E2E & WCAG 2.2 AA tests
-        run: npx --workspace apps/web playwright install --with-deps chromium
+        run: |
+          if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+            npx --workspace apps/web playwright install --with-deps chromium
+          else
+            npx --workspace apps/web playwright install chromium
+          fi
 
       - name: Run Web Playwright E2E and WCAG 2.2 AA accessibility tests
         run: npm run test:e2e
