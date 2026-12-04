@@ -419,3 +419,77 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     expect((await check(manifest)).status).toBe(1);
   });
 });
+
+describe('testMaintenanceUrl strict CI PostgreSQL port guard', () => {
+  async function evalMaintenance(
+    source: string,
+    requiredPort: string | undefined,
+    env: { CI?: string; NODE_ENV?: string },
+  ) {
+    const { testMaintenanceUrl } = await import('../support/test-database-target.js');
+    const prevCi = process.env.CI;
+    const prevNodeEnv = process.env.NODE_ENV;
+    if (env.CI === undefined) delete process.env.CI;
+    else process.env.CI = env.CI;
+    if (env.NODE_ENV === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = env.NODE_ENV;
+    try {
+      return testMaintenanceUrl(source, requiredPort);
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  }
+
+  it.each(['5432', '15432'])(
+    'accepts explicit CI synthetic PostgreSQL port %s under CI=true, NODE_ENV=test, loopback, hra_ci, and hra_citas_v2_ci',
+    async (port) => {
+      const url = await evalMaintenance(
+        `postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:${port}/hra_citas_v2_ci`,
+        '5433',
+        { CI: 'true', NODE_ENV: 'test' },
+      );
+      expect(url.port).toBe(port);
+      expect(url.pathname).toBe('/postgres');
+    },
+  );
+
+  it.each([
+    {
+      label: 'arbitrary port 15433',
+      url: 'postgresql://hra_ci:pw@127.0.0.1:15433/hra_citas_v2_ci',
+      env: { CI: 'true', NODE_ENV: 'test' },
+    },
+    {
+      label: 'CI not true',
+      url: 'postgresql://hra_ci:pw@127.0.0.1:15432/hra_citas_v2_ci',
+      env: { CI: 'false', NODE_ENV: 'test' },
+    },
+    {
+      label: 'NODE_ENV not test',
+      url: 'postgresql://hra_ci:pw@127.0.0.1:15432/hra_citas_v2_ci',
+      env: { CI: 'true', NODE_ENV: 'development' },
+    },
+    {
+      label: 'personal database hra_citas_v2',
+      url: 'postgresql://hra_ci:pw@127.0.0.1:15432/hra_citas_v2',
+      env: { CI: 'true', NODE_ENV: 'test' },
+    },
+    {
+      label: 'non-synthetic user postgres',
+      url: 'postgresql://postgres:pw@127.0.0.1:15432/hra_citas_v2_ci',
+      env: { CI: 'true', NODE_ENV: 'test' },
+    },
+    {
+      label: 'non-loopback host',
+      url: 'postgresql://hra_ci:pw@10.0.0.5:15432/hra_citas_v2_ci',
+      env: { CI: 'true', NODE_ENV: 'test' },
+    },
+  ])('rejects disallowed CI target ($label)', async ({ url, env }) => {
+    await expect(evalMaintenance(url, '5433', env)).rejects.toThrow(
+      'Test fixtures require the loopback PostgreSQL service.',
+    );
+  });
+});

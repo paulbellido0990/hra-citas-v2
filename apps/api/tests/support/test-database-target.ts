@@ -26,14 +26,20 @@ export interface ExclusiveTestServer {
   databaseOwner: string;
 }
 
+const ALLOWED_CI_POSTGRES_PORTS = new Set(['5432', '15432']);
+
 export function testMaintenanceUrl(source: string | undefined, requiredPort?: string) {
   const url = new URL(source ?? '');
+  const allowedCiService =
+    process.env.CI === 'true' &&
+    process.env.NODE_ENV === 'test' &&
+    url.username === 'hra_ci' &&
+    url.pathname === '/hra_citas_v2_ci' &&
+    ALLOWED_CI_POSTGRES_PORTS.has(url.port);
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
     !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
-    (requiredPort !== undefined &&
-      url.port !== requiredPort &&
-      !(process.env.CI === 'true' && url.port === '5432' && url.pathname === '/hra_citas_v2_ci')) ||
+    (requiredPort !== undefined && url.port !== requiredPort && !allowedCiService) ||
     [...url.searchParams.keys()].some((key) => key !== 'schema')
   ) {
     throw new Error('Test fixtures require the loopback PostgreSQL service.');
