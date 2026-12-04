@@ -36,7 +36,7 @@ it('T049 captures the primary clock after the actual HRA lock wait and rejects e
         const offer = await publishSpec009Offer(f, apis, actors);
         const prepared = await prepareSpec009Write(apis.instances[0]!, actors.patient.cookie);
         await f.client.query(
-          "UPDATE sessions SET idle_expires_at=clock_timestamp()+interval '1 second' WHERE id=$1",
+          "UPDATE sessions SET absolute_expires_at=clock_timestamp()+interval '1 second', idle_expires_at=clock_timestamp()+interval '1 second' WHERE id=$1",
           [actors.patient.sessionId],
         );
         await blocker.query(
@@ -68,11 +68,11 @@ it('T049 captures the primary clock after the actual HRA lock wait and rejects e
           true,
         );
         let expired = false;
-        const frontier = performance.now() + 1500;
+        const frontier = performance.now() + 3000;
         do {
           expired = (
             await f.client.query(
-              'SELECT clock_timestamp()>=idle_expires_at AS expired FROM sessions WHERE id=$1',
+              'SELECT clock_timestamp()>=absolute_expires_at AS expired FROM sessions WHERE id=$1',
               [actors.patient.sessionId],
             )
           ).rows[0].expired;
