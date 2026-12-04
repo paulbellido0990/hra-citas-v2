@@ -619,91 +619,99 @@ it('stops with PostgreSQL unavailable, retains durable guard custody without ren
   });
 }, 120000);
 
-it('drains a newly eligible earlier guard after joining an in-flight shutdown sweep without extending its budget', async () => {
-  const { ReportAdmissionGuardService } = await import(guardPath);
-  await withSpec009GenerationDatabase(async (f) => {
-    const db = await setup(f),
-      guard = new ReportAdmissionGuardService(db.pool, db.resources, db.independent);
-    const entries = [];
-    let releaseCleanup!: () => void, releaseControl!: () => void, entered!: () => void;
-    const cleanup = new Promise<void>((resolve) => {
-      releaseCleanup = resolve;
-    });
-    const blocked = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const proceed = new Promise<void>((resolve) => {
-      releaseControl = resolve;
-    });
-    const native = db.pool.connect.bind(db.pool);
-    let intercept = true;
-    const connect = vi.spyOn(db.pool, 'connect').mockImplementation((async () => {
-      const client = await native();
-      const query = client.query.bind(client);
-      client.query = ((...args: unknown[]) => {
-        const text = typeof args[0] === 'string' ? args[0] : '';
-        if (intercept && text.includes('SELECT establishment_id AS')) {
-          intercept = false;
-          entered();
-          return proceed.then(() => Reflect.apply(query, client, args));
-        }
-        return Reflect.apply(query, client, args);
-      }) as typeof client.query;
-      return client;
-    }) as typeof db.pool.connect);
-    let first: Promise<void> | undefined,
-      second: Promise<void> | undefined,
-      closing: Promise<void> | undefined;
-    try {
-      for (let i = 0; i < 2; i++)
-        entries.push(
-          await guard.acquire(randomUUID(), performance.now() + 8000, new AbortController().signal),
+it.each(['repair', 'shutdown'] as const)(
+  'drains a newly eligible earlier guard after joining an in-flight %s sweep without extending its budget',
+  async (mode) => {
+    const { ReportAdmissionGuardService } = await import(guardPath);
+    await withSpec009GenerationDatabase(async (f) => {
+      const db = await setup(f),
+        guard = new ReportAdmissionGuardService(db.pool, db.resources, db.independent);
+      const entries = [];
+      let releaseCleanup!: () => void, releaseControl!: () => void, entered!: () => void;
+      const cleanup = new Promise<void>((resolve) => {
+        releaseCleanup = resolve;
+      });
+      const blocked = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const proceed = new Promise<void>((resolve) => {
+        releaseControl = resolve;
+      });
+      const native = db.pool.connect.bind(db.pool);
+      let intercept = true;
+      const connect = vi.spyOn(db.pool, 'connect').mockImplementation((async () => {
+        const client = await native();
+        const query = client.query.bind(client);
+        client.query = ((...args: unknown[]) => {
+          const text = typeof args[0] === 'string' ? args[0] : '';
+          if (intercept && text.includes('SELECT establishment_id AS')) {
+            intercept = false;
+            entered();
+            return proceed.then(() => Reflect.apply(query, client, args));
+          }
+          return Reflect.apply(query, client, args);
+        }) as typeof client.query;
+        return client;
+      }) as typeof db.pool.connect);
+      let first: Promise<void> | undefined,
+        second: Promise<void> | undefined,
+        closing: Promise<void> | undefined;
+      try {
+        for (let i = 0; i < 2; i++)
+          entries.push(
+            await guard.acquire(
+              randomUUID(),
+              performance.now() + 8000,
+              new AbortController().signal,
+            ),
+          );
+        first = guard.finish(entries[0], cleanup, performance.now() + 1000);
+        second = guard.finish(entries[1], Promise.resolve(), performance.now() + 1000);
+        await blocked;
+        releaseCleanup();
+        await until(
+          () => guard.snapshot()[0]?.state === 'RELEASE_PENDING',
+          'first cleanup not observed',
         );
-      first = guard.finish(entries[0], cleanup, performance.now() + 1000);
-      second = guard.finish(entries[1], Promise.resolve(), performance.now() + 1000);
-      await blocked;
-      releaseCleanup();
-      await until(
-        () => guard.snapshot()[0]?.state === 'RELEASE_PENDING',
-        'first cleanup not observed',
-      );
-      closing = guard.close();
-      releaseControl();
-      await closing;
-      await Promise.all([first, second]);
-      expect(
-        guard.snapshot(),
-        'shutdown must cover a formerly skipped entry after in-flight repair',
-      ).toHaveLength(0);
-      expect(
-        (
-          await f.client.query(
-            'SELECT count(*)::int AS n FROM report_admission_guard WHERE token IS NOT NULL',
-          )
-        ).rows[0].n,
-      ).toBe(0);
-    } finally {
-      releaseCleanup();
-      releaseControl();
-      await Promise.allSettled([first, second, closing].filter(Boolean));
-      connect.mockRestore();
-      await guard.close();
-      await db.disconnect();
-      // Safety teardown of this causal fixture only: no report work was opened.
-      // Physical absence is proved before releasing any remaining exact owner.
-      const remaining = await f.client.query(
-        'SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',
-        ['spec009-pool:' + db.resources!.options.instanceId],
-      );
-      expect(remaining.rows[0].n).toBe(0);
-      for (const entry of entries)
-        await f.client.query('SELECT spec009_release_report_guard($1,$2::smallint,$3,$4,$5)', [
-          entry.establishmentId,
-          entry.slot,
-          entry.token,
-          entry.ownerRunId,
-          entry.ownerInstanceId,
-        ]);
-    }
-  });
-}, 120000);
+        closing = mode === 'shutdown' ? guard.close() : guard.repairNow(performance.now() + 1000);
+        releaseControl();
+        await closing;
+        await Promise.all([first, second]);
+        expect(
+          guard.snapshot(),
+          'joined pass must cover a formerly skipped entry within the original deadline',
+        ).toHaveLength(0);
+        expect(
+          (
+            await f.client.query(
+              'SELECT count(*)::int AS n FROM report_admission_guard WHERE token IS NOT NULL',
+            )
+          ).rows[0].n,
+        ).toBe(0);
+      } finally {
+        releaseCleanup();
+        releaseControl();
+        await Promise.allSettled([first, second, closing].filter(Boolean));
+        connect.mockRestore();
+        await guard.close();
+        await db.disconnect();
+        // Safety teardown of this causal fixture only: no report work was opened.
+        // Physical absence is proved before releasing any remaining exact owner.
+        const remaining = await f.client.query(
+          'SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',
+          ['spec009-pool:' + db.resources!.options.instanceId],
+        );
+        expect(remaining.rows[0].n).toBe(0);
+        for (const entry of entries)
+          await f.client.query('SELECT spec009_release_report_guard($1,$2::smallint,$3,$4,$5)', [
+            entry.establishmentId,
+            entry.slot,
+            entry.token,
+            entry.ownerRunId,
+            entry.ownerInstanceId,
+          ]);
+      }
+    });
+  },
+  120000,
+);

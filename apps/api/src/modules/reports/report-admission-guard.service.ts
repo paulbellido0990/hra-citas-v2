@@ -208,8 +208,11 @@ export class ReportAdmissionGuardService {
     ]).finally(() => clearTimeout(timer));
   }
   repairNow(deadline = performance.now() + 1000): Promise<void> {
-    if (this.repairing) return this.repairing;
     if (this.closed || performance.now() >= deadline) return Promise.resolve();
+    // Joining an older pass alone can miss an entry that became eligible
+    // after that pass visited it. Cover it using only this caller's original
+    // remaining budget; no deadline renewal or release of uncertain work.
+    if (this.repairing) return this.repairing.then(() => this.repairNow(deadline));
     void this.resources.reconcilePending().catch(() => {});
     this.repairing = (async () => {
       for (const entry of [...this.entries.values()]) {
