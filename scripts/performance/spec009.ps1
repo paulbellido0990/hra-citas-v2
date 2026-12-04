@@ -26,6 +26,12 @@ switch ($Mode) {
             'Volume' {
                 Test-Spec009Volume -Manifest $run -Context $context -Facts $run.volumeFacts
             }
+            'Intensive' {
+                Test-Spec009Intensive -Manifest $run -Context $context -Facts $run.intensiveFacts
+            }
+            'Ready' {
+                Test-Spec009Ready -Manifest $run -Context $context -Facts $run.readyFacts
+            }
             default { throw 'SPEC009_STAGE_NOT_YET_IMPLEMENTED' }
         }
     }

@@ -18,6 +18,7 @@ const isolated = [
   'tests/integration/cache-pagination-scale.test.ts',
   'tests/integration/spec009-ledger.test.ts',
   'tests/integration/spec009-load-oracle.test.ts',
+  'tests/integration/spec009-fixture-validity.test.ts',
 ];
 export default defineConfig({
   envDir: false,
