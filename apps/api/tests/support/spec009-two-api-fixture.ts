@@ -1075,7 +1075,12 @@ export async function publishSpec009Offer(
 }
 export async function prepareSpec009Clock(f: Fixture) {
   await f.client.query(
-    'CREATE TABLE spec009_test_clock(observed_at timestamptz NOT NULL); INSERT INTO spec009_test_clock SELECT clock_timestamp()',
+    `CREATE TABLE spec009_test_clock(observed_at timestamptz NOT NULL);
+     INSERT INTO spec009_test_clock
+     SELECT GREATEST(
+       clock_timestamp(),
+       COALESCE((SELECT max(effective_from) + interval '1 second' FROM scheduling_policy_revisions), clock_timestamp())
+     )`,
   );
 }
 
