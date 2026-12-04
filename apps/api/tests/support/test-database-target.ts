@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { createServer, type Server } from 'node:net';
 import { existsSync, cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -533,7 +532,9 @@ export async function withSpec009GenerationDatabase<T>(
       throw Object.assign(new Error(`Exclusive TEST Docker operation failed: ${detail}`), {
         code:
           args[0] === 'start' &&
-          /failed to bind host port.+address already in use|ports are not available/s.test(detail)
+          /failed to bind host port.+address already in use|ports are not available|port is already allocated/s.test(
+            detail,
+          )
             ? 'SPEC009_TEST_PORT_COLLISION'
             : undefined,
       });
@@ -546,7 +547,7 @@ export async function withSpec009GenerationDatabase<T>(
   let initialized = false;
   let workStarted = false,
     retryProvision = false;
-  let portBlocker: Server | undefined;
+  let portBlockerContainerId: string | undefined;
   try {
     await ps(
       `
@@ -628,12 +629,25 @@ export async function withSpec009GenerationDatabase<T>(
     };
     await verifyContainer();
     if (options.injectPortConflictForRecoveryTest) {
-      portBlocker = createServer((socket) => socket.destroy());
-      await new Promise<void>((resolve, reject) => {
-        portBlocker!.once('error', reject);
-        portBlocker!.listen(port, '127.0.0.1', () => resolve());
+      portBlockerContainerId = await docker([
+        'run',
+        '-d',
+        '--pull=missing',
+        '--name',
+        `spec009-${runId}-port-blocker`,
+        ...labels,
+        '-p',
+        `127.0.0.1:${port}:5432`,
+        image,
+        'sh',
+        '-c',
+        'sleep 30',
+      ]);
+      await event('TEST_PORT_CONFLICT_INJECTED', {
+        port,
+        pid: process.pid,
+        blockerContainerId: portBlockerContainerId,
       });
-      await event('TEST_PORT_CONFLICT_INJECTED', { port, pid: process.pid });
     }
     await docker(['start', containerId]);
     const deadline = performance.now() + 15_000;
@@ -1120,7 +1134,12 @@ export async function withSpec009GenerationDatabase<T>(
     } else throw error;
   } finally {
     try {
-      if (portBlocker) await new Promise<void>((resolve) => portBlocker!.close(() => resolve()));
+      if (portBlockerContainerId) {
+        await execute('docker', ['rm', '-f', portBlockerContainerId], {
+          env: childEnvironment,
+          timeout: 15_000,
+        }).catch(() => {});
+      }
       await redisRuntime?.close();
       await Promise.allSettled([...additionalClients].map((connection) => connection.end()));
       await client?.end().catch(() => {});
