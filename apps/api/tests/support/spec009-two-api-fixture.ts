@@ -678,7 +678,14 @@ export async function startSpec009TwoApis(
               health?: { state: string; successes: number };
               origin: { active: number; queued: number; followers: number; keys: number };
               publication: { pending: number };
-              redis: { ready: number; pending: number; inFlight: number; queued: number };
+              redis: {
+                ready: number;
+                pending: number;
+                inFlight: number;
+                queued: number;
+                dataPending: number;
+                probePending: number;
+              };
             };
             admission: {
               http: { active: number; waiting: number };

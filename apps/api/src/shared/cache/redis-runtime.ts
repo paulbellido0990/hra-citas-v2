@@ -80,13 +80,20 @@ export class RedisRuntime {
     await Promise.all(this.slots.map((slot) => this.connectSlot(slot)));
   }
   snapshot() {
-    const inFlight = this.slots.reduce((sum, slot) => sum + slot.active.size, 0);
-    const queued = this.slots.reduce((sum, slot) => sum + slot.waiting.length, 0);
+    const dataSlots = this.slots.slice(0, 4);
+    const probeSlot = this.slots[4]!;
+    const dataInFlight = dataSlots.reduce((sum, slot) => sum + slot.active.size, 0);
+    const dataQueued = dataSlots.reduce((sum, slot) => sum + slot.waiting.length, 0);
+    const probePending = probeSlot.active.size + probeSlot.waiting.length;
+    const inFlight = dataInFlight + probeSlot.active.size;
+    const queued = dataQueued + probeSlot.waiting.length;
     return {
       ready: this.slots.filter((slot) => slot.ready).length,
       inFlight,
       queued,
       pending: inFlight + queued,
+      dataPending: dataInFlight + dataQueued,
+      probePending,
       connecting: this.slots.filter((slot) => slot.connecting).length,
     };
   }

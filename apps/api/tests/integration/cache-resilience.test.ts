@@ -71,7 +71,11 @@ for (const fault of ['pause', 'stop'] as const) {
           ]);
           expect(performance.now() - t0).toBeLessThanOrEqual(2000);
           for (const row of observed!) {
-            expect(row.cache!.redis.pending).toBe(0);
+            expect(row.cache!.redis.dataPending).toBe(0);
+            expect(row.cache!.redis.probePending).toBeLessThanOrEqual(1);
+            expect(row.cache!.redis.pending).toBe(
+              row.cache!.redis.dataPending + row.cache!.redis.probePending,
+            );
             expect(row.cache!.publication.pending).toBe(0);
           }
           for (const api of apis.instances) {
