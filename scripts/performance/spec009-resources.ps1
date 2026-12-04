@@ -184,6 +184,16 @@ function Test-Spec009ProcessClosed {
     return (-not $after -and @($afterErrors | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenId*' }).Count -eq 0)
 }
 
+function Get-Spec009UnclosedProcessCount {
+    param($Manifest, $Context)
+    Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
+    $unclosed = 0
+    foreach ($event in @(Get-Spec009Events -Manifest $Manifest -Context $Context | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
+        if (-not (Test-Spec009ProcessClosed -Identity $event.data)) { $unclosed++ }
+    }
+    return $unclosed
+}
+
 function Stop-Spec009Processes {
     param($Manifest, $Context)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context

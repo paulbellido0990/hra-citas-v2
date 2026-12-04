@@ -465,11 +465,7 @@ export async function startSpec009TwoApis(
     })());
   const observeClosed = async () => {
     const processes = Number(
-      await f.supervise(`$alive=0
-      foreach($event in @(Get-Spec009Events -Manifest $m -Context $c | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
-        $child=Get-Process -Id $event.data.pid -ErrorAction SilentlyContinue
-        if($child -and -not $child.HasExited -and (Get-Spec009ProcessStamp $child) -ceq $event.data.started) {$alive++}
-      }; $alive`),
+      await f.supervise('Get-Spec009UnclosedProcessCount -Manifest $m -Context $c'),
     );
     let listeners = 0;
     for (const api of instances) {

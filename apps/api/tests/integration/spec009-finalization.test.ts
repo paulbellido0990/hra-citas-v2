@@ -338,3 +338,176 @@ it('finalizes a real port-conflicted provision before creating a fresh run and c
   );
   expect(calls).toBe(1);
 }, 90000);
+
+it('unifies closed-process observation with canonical Test-Spec009ProcessClosed across live, stale, zombie, recycled and uncertain states (T050)', async () => {
+  const fixtureSource = readFileSync(
+    path.join(repo, 'apps/api/tests/support/spec009-two-api-fixture.ts'),
+    'utf8',
+  );
+  expect(fixtureSource).toContain('Get-Spec009UnclosedProcessCount -Manifest $m -Context $c');
+
+  const root = mkdtempSync(path.join(os.tmpdir(), 'spec009-observe-closed-'));
+  const runId = randomUUID();
+  const owner = 'spec009-observe-closed-test';
+  const secretFile = path.join(root, 'credentials.json');
+  const entryFile = path.join(root, `${randomUUID()}.cjs`);
+  const readyFile = path.join(root, 'child.ready');
+  const releaseFile = path.join(root, 'child.release');
+  writeFileSync(secretFile, '{}', { mode: 0o600 });
+  writeFileSync(
+    entryFile,
+    `require('node:fs').writeFileSync(${JSON.stringify(readyFile)}, String(process.pid)); setInterval(()=>{if(require('node:fs').existsSync(${JSON.stringify(releaseFile)}))process.exit(0)},5);`,
+  );
+  const manifest = {
+    manifestVersion: 1,
+    runId,
+    owner,
+    codeSha: 'a'.repeat(40),
+    configurationSha: 'b'.repeat(64),
+    runDirectory: root,
+    secretFile,
+    environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
+    closure: { retentionDays: 7, stopIndependentOfAccept: true, preservePendingEvidence: true },
+    resources: {
+      postgres: {
+        host: '127.0.0.1',
+        port: 59431,
+        database: `hra_test_spec009_${runId.replaceAll('-', '')}`,
+        container: `spec009-${runId}-pg`,
+        incarnation: randomUUID(),
+        exclusive: true,
+        owner,
+        runId,
+      },
+      redis: {
+        host: '127.0.0.1',
+        port: 59432,
+        database: 0,
+        container: `spec009-${runId}-redis`,
+        incarnation: randomUUID(),
+        exclusive: true,
+        owner,
+        runId,
+      },
+    },
+    topology: { instances: 1 },
+    resourcesMeasured: {},
+    phases: [],
+    windows: {},
+    clock: {},
+  };
+  const context = { runId, owner, repositoryRoot: repo };
+  const result = await observeSupervisorExit(
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `
+    $ErrorActionPreference = 'Stop'
+    $p = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-finalization.ps1')
+    $m = $p.manifest; $c = $p.context
+    try {
+      Initialize-Spec009Manifest -Manifest $m -Context $c
+      $child = Start-Spec009BaseProcess -Manifest $m -Context $c -Node $p.node -EntryFile $p.entry
+      $deadline = [DateTime]::UtcNow.AddSeconds(5)
+      while (-not (Test-Path -LiteralPath $p.ready)) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'Readiness barrier failed' }
+        Start-Sleep -Milliseconds 10
+      }
+      $receipt = @(Get-Spec009Events -Manifest $m -Context $c | Where-Object type -eq 'PROCESS_CREATED')[-1].data
+      # 1. Live process must report unclosed=1 even if a stale PROCESS_CLOSED_PROVEN event exists.
+      Write-Spec009Event -Manifest $m -Context $c -Type 'PROCESS_CLOSED_PROVEN' -Data @{pid=$receipt.pid;incarnation=$receipt.incarnation;started=$receipt.started;stage='synthetic';oracle='stale'}
+      $liveCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
+      Assert-Spec009Condition ($liveCount -eq 1) ('LIVE_EXPECTED_1_GOT_' + $liveCount)
+
+      # 2. Recycled PID (different birth stamp on a live PID) must NOT prove closure.
+      $recycled = [pscustomobject]@{pid=$receipt.pid;incarnation=$receipt.incarnation;started='different-birth-stamp'}
+      Assert-Spec009Condition (-not (Test-Spec009ProcessClosed -Identity $recycled)) 'RECYCLED_PID_FALSELY_CLOSED'
+
+      # 3. Unknown lookup error must retain uncertainty (unclosed=1).
+      $script:nativeGetProcess = Get-Command Get-Process -CommandType Cmdlet
+      function Get-Process {
+        [CmdletBinding()]param([int[]]$Id)
+        Write-Error -Message 'Simulated access denied' -ErrorId 'AccessDenied,Microsoft.PowerShell.Commands.GetProcessCommand'
+      }
+      $uncertainCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
+      Remove-Item Function:\Get-Process
+      Assert-Spec009Condition ($uncertainCount -eq 1) ('UNCERTAIN_EXPECTED_1_GOT_' + $uncertainCount)
+
+      # 4. On Linux, an unreaped exited child (zombie Z) with matching birth proves closure (0),
+      #    whereas mismatched birth on that zombie retains uncertainty (false).
+      if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+        [IO.File]::WriteAllText($p.release, 'EXIT')
+        $zDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        $sawZombie = $false
+        while ([DateTime]::UtcNow -lt $zDeadline) {
+          if (Test-Path ('/proc/' + $child.Id + '/stat')) {
+            $stat = [IO.File]::ReadAllText('/proc/' + $child.Id + '/stat')
+            $fields = $stat.Substring($stat.LastIndexOf(') ') + 2) -split ' '
+            if ($fields[0] -in @('Z','X')) { $sawZombie = $true; break }
+          } else { break }
+          Start-Sleep -Milliseconds 10
+        }
+        $afterExitCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
+        Assert-Spec009Condition ($afterExitCount -eq 0) ('LINUX_ZOMBIE_OR_EXIT_EXPECTED_0_GOT_' + $afterExitCount)
+        if ($sawZombie) {
+          Assert-Spec009Condition (-not (Test-Spec009ProcessClosed -Identity $recycled)) 'LINUX_ZOMBIE_WRONG_BIRTH_FALSELY_CLOSED'
+        }
+      } else {
+        # 5. Stale probe after real exit (HasExited=false) must re-observe kernel absence -> 0.
+        $script:probeInjected = $false
+        function Get-Process {
+          [CmdletBinding()]param([int[]]$Id)
+          $found = @(& $script:nativeGetProcess @PSBoundParameters)
+          if (-not $script:probeInjected -and $Id -contains $child.Id) {
+            $script:probeInjected = $true
+            [IO.File]::WriteAllText($p.release, 'EXIT')
+            Assert-Spec009Condition ($child.WaitForExit(1000)) 'CONTROLLED_EXIT_UNPROVEN'
+            return [pscustomobject]@{Id=$child.Id;HasExited=$false}
+          }
+          $found
+        }
+        $staleCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
+        Remove-Item Function:\Get-Process
+        Assert-Spec009Condition ($staleCount -eq 0) ('STALE_PROBE_EXPECTED_0_GOT_' + $staleCount)
+      }
+
+      Stop-Spec009Run -Manifest $m -Context $c
+      $finalCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
+      Assert-Spec009Condition ($finalCount -eq 0) ('FINAL_EXPECTED_0_GOT_' + $finalCount)
+      'OBSERVE_CLOSED_UNIFIED_PASS'
+    } finally {
+      Stop-Spec009Run -Manifest $m -Context $c
+    }
+  `,
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 25_000,
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        TEMP: os.tmpdir(),
+        SPEC009_REPO: repo,
+      },
+      input: JSON.stringify({
+        manifest,
+        context,
+        node: process.execPath,
+        entry: entryFile,
+        ready: readyFile,
+        release: releaseFile,
+      }),
+    },
+  );
+  try {
+    if (result.error) throw result.error;
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('OBSERVE_CLOSED_UNIFIED_PASS');
+  } finally {
+    if (result.status === 0) {
+      rmSync(root, { recursive: true });
+    }
+  }
+}, 30_000);
