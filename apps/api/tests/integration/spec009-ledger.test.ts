@@ -34,11 +34,18 @@ describe('T075/T077/T079 ledger integration, clock calibration and Collect on fa
         accredited: boolean;
         jumped: boolean;
         regressed: boolean;
+        uncertain?: boolean;
+        preemptedSamples?: number;
+        cleanSamples?: number;
+        maxReadWidthMs?: number;
         maxDriftMs: number;
+        reason?: string;
       };
-      expect(clockData.accredited).toBe(true);
-      expect(clockData.jumped).toBe(false);
-      expect(clockData.regressed).toBe(false);
+      const clockDiag = JSON.stringify(clockData);
+      expect(clockData.accredited, clockDiag).toBe(true);
+      expect(clockData.jumped, clockDiag).toBe(false);
+      expect(clockData.regressed, clockDiag).toBe(false);
+      expect(clockData.uncertain, clockDiag).toBe(false);
 
       // 2. Write valid manifest + ledger.ndjson (including generator crash after EMIT + late FIN)
       const secretFile = join(dir, 'credentials.json');

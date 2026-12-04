@@ -1,3 +1,7 @@
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import {
   buildMacrocycle21_6_3,
@@ -7,6 +11,15 @@ import {
   evaluateRunLedger,
   validateClockCalibration,
 } from '../load/spec009-ledger.js';
+
+const execFileAsync = promisify(execFile);
+const repoRoot = resolve(import.meta.dirname, '../../../..');
+const clockScript = resolve(repoRoot, 'scripts/performance/spec009-clock.ps1');
+
+function pwshBinary() {
+  if (process.platform === 'win32') return 'powershell.exe';
+  return existsSync('/home/usuario/.local/pwsh/pwsh') ? '/home/usuario/.local/pwsh/pwsh' : 'pwsh';
+}
 
 describe('T075/T077/T079 A1/A2 exact integer evaluator and append-only EMIT/FIN/RECONCILE ledger', () => {
   it('enforces all quickstart §4 exact integer mix boundaries without floating-point rounding', () => {
@@ -283,4 +296,90 @@ describe('T075/T077/T079 A1/A2 exact integer evaluator and append-only EMIT/FIN/
         .valid,
     ).toBe(false);
   });
+
+  it('bracketed clock calibration detects real jump/regression and marks preemption uncertain without accrediting it', async () => {
+    const runClock = async (
+      brackets: Array<{ monoBefore: number; utcMs: number; monoAfter: number }>,
+    ) => {
+      const b64 = Buffer.from(JSON.stringify(brackets), 'utf8').toString('base64');
+      const { stdout } = await execFileAsync(
+        pwshBinary(),
+        [
+          '-NoProfile',
+          '-File',
+          clockScript,
+          '-Samples',
+          '3',
+          '-MaxAllowedDriftMs',
+          '250',
+          '-InputBracketsBase64',
+          b64,
+        ],
+        { timeout: 15_000 },
+      );
+      return JSON.parse(stdout.trim()) as {
+        accredited: boolean;
+        jumped: boolean;
+        regressed: boolean;
+        uncertain: boolean;
+        preemptedSamples: number;
+        cleanSamples: number;
+        maxDriftMs: number;
+        maxDriftLowerBoundMs: number;
+      };
+    };
+
+    // 1. Clean tight brackets -> accredited
+    const ok = await runClock([
+      { monoBefore: 0.0, utcMs: 1_700_000_000_000, monoAfter: 0.4 },
+      { monoBefore: 25.0, utcMs: 1_700_000_000_025, monoAfter: 25.4 },
+      { monoBefore: 50.0, utcMs: 1_700_000_000_050, monoAfter: 50.4 },
+    ]);
+    expect(ok).toMatchObject({
+      accredited: true,
+      jumped: false,
+      regressed: false,
+      uncertain: false,
+      preemptedSamples: 0,
+      cleanSamples: 3,
+    });
+
+    // 2. Real UTC jump (+300 ms > 250 ms threshold) on tight brackets -> jumped & not accredited
+    const jumped = await runClock([
+      { monoBefore: 0.0, utcMs: 1_700_000_000_000, monoAfter: 0.4 },
+      { monoBefore: 25.0, utcMs: 1_700_000_000_325, monoAfter: 25.4 },
+      { monoBefore: 50.0, utcMs: 1_700_000_000_350, monoAfter: 50.4 },
+    ]);
+    expect(jumped).toMatchObject({
+      accredited: false,
+      jumped: true,
+      regressed: false,
+    });
+    expect(jumped.maxDriftLowerBoundMs).toBeGreaterThan(250);
+
+    // 3. Real UTC regression (dUtc < 0) -> regressed & not accredited
+    const regressed = await runClock([
+      { monoBefore: 0.0, utcMs: 1_700_000_000_100, monoAfter: 0.4 },
+      { monoBefore: 25.0, utcMs: 1_700_000_000_080, monoAfter: 25.4 },
+      { monoBefore: 50.0, utcMs: 1_700_000_000_105, monoAfter: 50.4 },
+    ]);
+    expect(regressed).toMatchObject({
+      accredited: false,
+      regressed: true,
+    });
+
+    // 4. Thread preemption (>250 ms gap between monoBefore & monoAfter) -> uncertain, NOT accredited, NOT misclassified as proven jump
+    const preempted = await runClock([
+      { monoBefore: 0.0, utcMs: 1_700_000_000_000, monoAfter: 0.4 },
+      { monoBefore: 25.0, utcMs: 1_700_000_000_335, monoAfter: 335.5 },
+      { monoBefore: 360.0, utcMs: 1_700_000_000_360, monoAfter: 360.4 },
+    ]);
+    expect(preempted).toMatchObject({
+      accredited: false,
+      uncertain: true,
+      jumped: false,
+      regressed: false,
+      preemptedSamples: 1,
+    });
+  }, 30_000);
 });

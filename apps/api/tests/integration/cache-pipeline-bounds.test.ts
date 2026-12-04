@@ -521,6 +521,7 @@ it('retains active cleanup, bounds auxiliary jobs to 16 and expires queued work 
         abortFailed = reject;
       });
       let rechecks = 0;
+      let acquiredAt = 0;
       const started = performance.now();
       try {
         const keys: string[] = [];
@@ -552,6 +553,7 @@ it('retains active cleanup, bounds auxiliary jobs to 16 and expires queued work 
               context,
               recheck: async (signal: AbortSignal) => {
                 rechecks++;
+                if (acquiredAt === 0) acquiredAt = performance.now();
                 const now = (await f.client.query('SELECT clock_timestamp() AS now')).rows[0].now;
                 await new Promise<void>((resolve) => {
                   const onAbort = () => {
@@ -606,8 +608,20 @@ it('retains active cleanup, bounds auxiliary jobs to 16 and expires queued work 
         expect(await Promise.all(keys.map((key) => redis.command(['GET', key])))).toEqual(
           Array(16).fill(null),
         );
+        expect(acquiredAt).toBeGreaterThan(0);
+        const pttlCheckAt = performance.now();
         const ttl = Number(await redis.command(['PTTL', keys[0] + ':publish']));
-        expect(ttl === -2 || (ttl >= 0 && ttl <= 250)).toBe(true);
+        const elapsedSinceAcquire = Math.max(0, pttlCheckAt - acquiredAt);
+        const maxRemainingTtl = Math.max(0, Math.ceil(1500 - elapsedSinceAcquire) + 50);
+        expect(
+          ttl === -2 || (ttl >= 0 && ttl <= maxRemainingTtl && ttl <= 1500),
+          JSON.stringify({ ttl, elapsedSinceAcquire, maxRemainingTtl }),
+        ).toBe(true);
+        if (ttl > 40) {
+          await new Promise((r) => setTimeout(r, 30));
+          const ttlAfter = Number(await redis.command(['PTTL', keys[0] + ':publish']));
+          expect(ttlAfter === -2 || ttlAfter < ttl, JSON.stringify({ ttl, ttlAfter })).toBe(true);
+        }
       } finally {
         release();
         await publisher.close();

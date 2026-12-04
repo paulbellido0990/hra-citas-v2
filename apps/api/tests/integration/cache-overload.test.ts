@@ -584,26 +584,38 @@ it('T051/T055 separates REPORT_BUSY and shared PostgreSQL abuse rejection while 
         first = Promise.allSettled([
           spec009Exchange(apis.instances[0]!, actors.admission.cookie, path),
         ]);
-        const end = performance.now() + 1000;
+        const blockerPid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))
+          .rows[0]!.pid;
+        const end = performance.now() + 2000;
         let held = false;
+        let blockedOnLock = false;
         do {
-          held =
-            (
-              await f.client.query(
-                'SELECT count(*)::int AS n FROM report_admission_guard WHERE token IS NOT NULL',
-              )
-            ).rows[0].n === 1;
-          if (held) break;
+          const observed = (
+            await f.client.query<{ guards: number; blocked: boolean }>(
+              `SELECT
+                 (SELECT count(*)::int FROM report_admission_guard WHERE token IS NOT NULL) AS guards,
+                 EXISTS(
+                   SELECT 1 FROM pg_stat_activity
+                   WHERE application_name = $1 AND $2 = ANY(pg_blocking_pids(pid))
+                 ) AS blocked`,
+              ['spec009-pool:' + apis.instances[0]!.instanceId, blockerPid],
+            )
+          ).rows[0]!;
+          held = observed.guards === 1;
+          blockedOnLock = observed.blocked;
+          if (held && blockedOnLock) break;
           await delay(5);
         } while (performance.now() < end);
         expect(held).toBe(true);
+        expect(blockedOnLock).toBe(true);
         const busy = await spec009Exchange(apis.instances[1]!, actors.admission.cookie, path);
         expect(busy.status).toBe(429);
         expect(busy.body.code).toBe('REPORT_BUSY');
         expect(busy.headers.get('retry-after')).toBe('1');
+        // Keep blocker holding ACCESS EXCLUSIVE until first deterministically hits lock_timeout (500ms) -> 503
+        const reports = await first;
         await blocker.query('ROLLBACK');
         locked = false;
-        const reports = await first;
         expect(reports[0]!.status).toBe('fulfilled');
         if (reports[0]!.status === 'fulfilled') expect(reports[0]!.value.status).toBe(503);
         if (reports[0]!.status === 'fulfilled')
