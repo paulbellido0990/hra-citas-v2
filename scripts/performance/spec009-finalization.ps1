@@ -10,6 +10,11 @@ function Clear-Spec009Run {
     param($Manifest, $Context)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
     Stop-Spec009Run -Manifest $Manifest -Context $Context
+    $custodyFile = Join-Path $Manifest.runDirectory 'custody.json'
+    if (Test-Path -LiteralPath $custodyFile -PathType Leaf) {
+        $custodyDoc = [IO.File]::ReadAllText($custodyFile) | ConvertFrom-Json
+        if ($custodyDoc.status -ceq 'ACTIVE') { throw 'SPEC009_CUSTODY_ACTIVE' }
+    }
     $events = @(Get-Spec009Events -Manifest $Manifest -Context $Context)
     $resolved = @($events | Where-Object { $_.type -eq 'EVIDENCE_RECONCILED' } | ForEach-Object { $_.data.attempts })
     $pending = @($events | Where-Object { $_.type -eq 'EVIDENCE_PENDING' -and @($_.data.attempts | Where-Object { $_ -notin $resolved }).Count -gt 0 })

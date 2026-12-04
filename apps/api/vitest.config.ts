@@ -16,6 +16,8 @@ const isolated = [
   'tests/integration/notification-contention.test.ts',
   'tests/integration/cache-sql-accounting.test.ts',
   'tests/integration/cache-pagination-scale.test.ts',
+  'tests/integration/spec009-ledger.test.ts',
+  'tests/integration/spec009-load-oracle.test.ts',
 ];
 export default defineConfig({
   envDir: false,

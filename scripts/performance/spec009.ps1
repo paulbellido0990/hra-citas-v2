@@ -8,6 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'spec009-finalization.ps1')
 . (Join-Path $PSScriptRoot 'spec009-preflight.ps1')
+. (Join-Path $PSScriptRoot 'spec009-evidence.ps1')
+. (Join-Path $PSScriptRoot 'spec009-reconcile.ps1')
 
 Assert-Spec009Condition ([IO.Path]::IsPathRooted($Manifest)) 'ABSOLUTE_MANIFEST_REQUIRED'
 $context = [pscustomobject]@{ runId=$env:SPEC009_RUN_ID; owner=$env:SPEC009_OWNER; repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')) }
@@ -41,6 +43,8 @@ switch ($Mode) {
             } else { Start-Spec009BaseProcess -Manifest $run -Context $context -Node $run.setup.node -EntryFile $run.setup.entry | Out-Null }
         } catch { Stop-Spec009Run -Manifest $run -Context $context; throw }
     }
+    'Collect' { Invoke-Spec009Collect -Manifest $run -Context $context }
+    'Reconcile' { Invoke-Spec009Reconcile -Manifest $run -Context $context }
     'Stop' { Stop-Spec009Run -Manifest $run -Context $context }
     'Clean' { Clear-Spec009Run -Manifest $run -Context $context }
     default {
