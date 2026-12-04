@@ -20,7 +20,10 @@ interface Reader<T> {
   authorize: (tx: Prisma.TransactionClient) => Promise<void>;
   /** Uses the domain's existing anchor/predicate rules before GET. */
   scope: (tx: Prisma.TransactionClient) => Promise<string | null>;
-  load: (tx: Prisma.TransactionClient) => Promise<T>;
+  load: (tx: Prisma.TransactionClient, now?: Date) => Promise<T>;
+  project?: (value: T) => unknown;
+  restore?: (payload: unknown, now: Date, validUntil: Date) => T;
+  boundary?: (value: T) => Date | null;
 }
 interface Gate {
   context: CacheContext;
@@ -91,7 +94,7 @@ export class CacheAside {
     reader: Reader<T>,
     gate: Gate | null,
   ): Promise<Source<T>> {
-    const value = await reader.load(tx);
+    const value = await reader.load(tx, gate ? this.now(gate) : undefined);
     if (!gate) return { value, gate, envelope: null };
     const empty =
       !!value &&
@@ -99,12 +102,24 @@ export class CacheAside {
       'items' in value &&
       Array.isArray(value.items) &&
       value.items.length === 0;
+    const boundary = reader.boundary?.(value);
+    if (reader.boundary && !boundary) return { value, gate, envelope: null };
     const observedAt = gate.now.toISOString(),
-      validUntil = new Date(gate.now.getTime() + cacheTtlMs(reader.family, empty)).toISOString();
+      validUntil = new Date(
+        Math.min(
+          gate.now.getTime() + cacheTtlMs(reader.family, empty),
+          boundary?.getTime() ?? Infinity,
+        ),
+      ).toISOString();
     return {
       value,
       gate,
-      envelope: encodeCacheEnvelope(gate.context, value, observedAt, validUntil),
+      envelope: encodeCacheEnvelope(
+        gate.context,
+        reader.project ? reader.project(value) : value,
+        observedAt,
+        validUntil,
+      ),
     };
   }
   private async snapshot<T>(reader: Reader<T>) {
@@ -146,7 +161,7 @@ export class CacheAside {
     }
     // Final transaction is caller-specific. A shared result never shares access
     // authority; revoked session/role/grant/MFA cannot inherit another reader.
-    const final = await this.db.prisma.$transaction(
+    let final = await this.db.prisma.$transaction(
       async (tx) => {
         await reader.authorize(tx);
         const scope = await reader.scope(tx);
@@ -155,12 +170,30 @@ export class CacheAside {
           current && envelope
             ? decodeCacheEnvelope(JSON.stringify(envelope), current.context, this.now(current))
             : null;
-        if (accepted) return { value: accepted.payload as T, publication: origin };
+        if (accepted)
+          return {
+            value: reader.restore
+              ? reader.restore(accepted.payload, this.now(current!), new Date(accepted.validUntil))
+              : (accepted.payload as T),
+            publication: origin,
+            acceptedUntil: Date.parse(accepted.validUntil),
+            gate: current,
+          };
         const source = await this.source(tx, reader, current);
         return { value: source.value, publication: source };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
+    // A cache candidate can expire during COMMIT/lease cleanup. Recheck its
+    // primary clock plus elapsed monotonic time after the lease is returned.
+    if (
+      final.acceptedUntil &&
+      final.gate &&
+      this.now(final.gate).getTime() >= final.acceptedUntil
+    ) {
+      const fresh = await this.snapshot(reader);
+      final = { value: fresh.value, publication: fresh };
+    }
     const publication = final.publication;
     if (publication?.gate && publication.envelope)
       this.publish(publication.gate, publication.envelope);

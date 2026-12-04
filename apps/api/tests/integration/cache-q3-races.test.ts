@@ -8,6 +8,7 @@ import {
   startSpec009TwoApis,
   spec009Exchange,
   waitSpec009Envelope,
+  publishSpec009Offer,
 } from '../support/spec009-two-api-fixture.js';
 
 for (const phase of ['snapshot', 'publish'] as const) {
@@ -198,3 +199,86 @@ it('T037 rollback leaves vector/data unchanged and recovered old Redis bytes rem
     { redis: true, twoApis: true },
   );
 }, 120000);
+
+for (const phase of ['snapshot', 'publish'] as const) {
+  it(`T048 offer Q3 remains coherent across ${phase} and all 65 primary generations`, async () => {
+    await withSpec009GenerationDatabase(
+      async (f) => {
+        let actors!: Awaited<ReturnType<typeof seedSpec009Actors>>;
+        const apis = await startSpec009TwoApis(f, {
+          cacheMode: 'shared',
+          prepare: async () => {
+            actors = await seedSpec009Actors(f);
+          },
+        });
+        try {
+          const offer = await publishSpec009Offer(f, apis, actors);
+          const vector = () =>
+            readCacheGenerationVector(
+              async (q) => (await f.client.query(q.text, q.values)).rows,
+              f.hraId,
+              'offer',
+            );
+          const old = await vector();
+          expect(old!.entries).toHaveLength(65);
+          const digest = canonicalCacheQuery('offer', f.hraId, {
+            date: offer.day,
+            physicianId: offer.physicianId,
+            limit: '100',
+          }).queryDigest;
+          const trap = apis.arm(phase, 0, phase === 'publish' ? 'ack-lost' : undefined);
+          const pending = spec009Exchange(
+            apis.instances[0]!,
+            actors.patient.cookie,
+            offer.path + '&limit=100',
+          );
+          try {
+            await trap.wait();
+            await f.client.query(
+              "UPDATE physicians SET display_name='Medico sintetico actualizado' WHERE id=$1",
+              [offer.physicianId],
+            );
+            trap.release();
+            expect((await pending).status).toBe(200);
+            const fresh = await spec009Exchange(
+              apis.instances[1]!,
+              actors.patient.cookie,
+              offer.path + '&limit=100',
+            );
+            expect(fresh.status).toBe(200);
+            expect(
+              (fresh.body.items as { physicianName: string }[]).every(
+                (row) => row.physicianName === 'Medico sintetico actualizado',
+              ),
+            ).toBe(true);
+            const current = await vector();
+            expect(current!.digest).not.toBe(old!.digest);
+            const exact = async (key: string) => {
+              const end = performance.now() + 1600;
+              do {
+                const raw = await f.redis!.command(['GET', key]);
+                if (typeof raw === 'string') return JSON.parse(raw);
+                await delay(10);
+              } while (performance.now() < end);
+              throw new Error('Exact offer generation not published');
+            };
+            const active = await exact(buildCacheKey(f.runId, 'offer', current!.digest, digest));
+            expect(active.vectorDigest).toBe(current!.digest);
+            if (phase === 'publish') {
+              const residue = await exact(buildCacheKey(f.runId, 'offer', old!.digest, digest));
+              expect(residue.payload.items[0].physicianName).not.toBe(
+                'Medico sintetico actualizado',
+              );
+            }
+          } finally {
+            trap.release();
+            await pending.catch(() => {});
+          }
+        } finally {
+          await apis.close();
+        }
+      },
+      { redis: true, twoApis: true },
+    );
+  }, 120000);
+}

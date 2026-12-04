@@ -392,6 +392,23 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   const apiRouter = Router();
   const clock = options.clock ?? (() => new Date());
+  const cacheConfiguration =
+    db.resources && process.env.CACHE_MODE === 'shared'
+      ? parseSpec009Configuration(process.env)
+      : undefined;
+  const cache = cacheConfiguration
+    ? new CacheAside(
+        db,
+        new RedisRuntime({
+          url: cacheConfiguration.REDIS_URL,
+          runId: cacheConfiguration.SPEC009_RUN_ID,
+          owner: db.resources!.options.instanceId,
+        }),
+        cacheConfiguration.SPEC009_RUN_ID,
+        readFileSync(new URL('./shared/cache/cache-quota.lua', import.meta.url), 'utf8'),
+      )
+    : undefined;
+
   const auditQuery = new AuditQueryService(db.prisma, auditRepository, clock);
   apiRouter.use(createAuditRouter(auditQuery, authzDeps));
   apiRouter.use(createCsrfRouter(csrf));
@@ -413,7 +430,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     },
   );
   apiRouter.use(csrf.csrfProtectionMiddleware);
-  apiRouter.use(schedulingRouter(authzDeps, options.clock, notificationSource));
+  apiRouter.use(schedulingRouter(authzDeps, options.clock, notificationSource, cache));
   apiRouter.use(appointmentsRouter(authzDeps, options.clock, notificationSource));
   apiRouter.use(
     referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock, notificationSource),
@@ -473,22 +490,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createReportsRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   apiRouter.use(createReportExportRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
-  const cacheConfiguration =
-    db.resources && process.env.CACHE_MODE === 'shared'
-      ? parseSpec009Configuration(process.env)
-      : undefined;
-  const cache = cacheConfiguration
-    ? new CacheAside(
-        db,
-        new RedisRuntime({
-          url: cacheConfiguration.REDIS_URL,
-          runId: cacheConfiguration.SPEC009_RUN_ID,
-          owner: db.resources!.options.instanceId,
-        }),
-        cacheConfiguration.SPEC009_RUN_ID,
-        readFileSync(new URL('./shared/cache/cache-quota.lua', import.meta.url), 'utf8'),
-      )
-    : undefined;
   const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock, cache);
   const consultationRoomService = new ConsultationRoomService(
     db.prisma,

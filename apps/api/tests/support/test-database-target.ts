@@ -181,6 +181,7 @@ export async function withSpec009GenerationDatabase<T>(
     redis?: boolean;
     http?: boolean;
     twoApis?: boolean;
+    postgresCpus?: 1 | 8;
     injectPortConflictForRecoveryTest?: boolean;
     retryFrom?: { attempt: number; runId: string; directory: string };
   } = {},
@@ -271,6 +272,7 @@ export async function withSpec009GenerationDatabase<T>(
         httpPort: options.http ? port + 2 : null,
         apiPorts: options.twoApis ? [port + 2, port + 3] : [],
         maxConnections: 80,
+        postgresCpus: options.postgresCpus ?? 1,
         memory: 512 * 1024 * 1024,
         redis: options.redis
           ? {
@@ -315,6 +317,7 @@ export async function withSpec009GenerationDatabase<T>(
       postgres: {
         host: '127.0.0.1',
         port,
+        cpus: options.postgresCpus ?? 1,
         database,
         container: containerName,
         incarnation,
@@ -585,7 +588,7 @@ export async function withSpec009GenerationDatabase<T>(
       '--memory',
       '512m',
       '--cpus',
-      '1',
+      String(options.postgresCpus ?? 1),
       '-p',
       `127.0.0.1:${port}:5432`,
       '--mount',

@@ -218,3 +218,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     JSON.stringify(assertSpec009WriterInventory(path.resolve(import.meta.dirname, '../../../..'))),
   );
 }
+
+/** Causal SQL writer cases shared by the trigger and consumer oracles. */
+export const spec009OfferWriterSql: Record<Spec009WriterTable, string> = {
+  specialties: "UPDATE specialties SET name=name || ' TEST'",
+  consultation_rooms: 'UPDATE consultation_rooms SET updated_at=clock_timestamp()',
+  hra_establishment: "UPDATE hra_establishment SET name=name || ' TEST'",
+  physicians: "UPDATE physicians SET display_name=display_name || ' TEST'",
+  physician_specialties: 'UPDATE physician_specialties SET is_active=NOT is_active',
+  physician_availability: 'UPDATE physician_availability SET is_active=NOT is_active',
+  scheduling_policy_revisions: 'UPDATE scheduling_policy_revisions SET horizon_days=horizon_days-1',
+  scheduling_shift_windows: 'UPDATE scheduling_shift_windows SET max_capacity=max_capacity-1',
+  scheduling_calendar_overrides: 'UPDATE scheduling_calendar_overrides SET local_date=local_date+1',
+  schedules: 'UPDATE schedules SET version=version+1',
+  schedule_revisions: 'UPDATE schedule_revisions SET revision=revision+10',
+  schedule_revision_slots: 'UPDATE schedule_revision_slots SET ordinal=ordinal+100',
+  availability_slots: `UPDATE availability_slots s SET ends_at=s.ends_at-interval '1 minute'
+          WHERE NOT EXISTS (SELECT 1 FROM appointment_assignments a WHERE a.slot_id=s.id)`,
+  schedule_occupancies: "UPDATE schedule_occupancies SET ends_at=ends_at-interval '1 minute'",
+  schedule_exceptions: "UPDATE schedule_exceptions SET reason_code='SPEC009_UPDATED'",
+  slot_suppressions: "UPDATE slot_suppressions SET reason_code='SPEC009_UPDATED'",
+  appointment_occupancies: 'DELETE FROM appointment_occupancies',
+};
