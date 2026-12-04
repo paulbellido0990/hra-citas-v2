@@ -13,6 +13,7 @@ export const SQL_OPERATION_CATEGORIES = Object.freeze([
   'GUARD_CONTROL_A',
   'GUARD_REPAIR',
   'HRA_LOCK',
+  'RATE_LIMITER',
   'DOMAIN_READ',
   'DOMAIN_WRITE',
   'TX_CONTROL',
@@ -108,8 +109,11 @@ export function classifySqlStatement(rawSql: string, stage?: SqlOperationCategor
   if (/\bclock_timestamp\s*\(/i.test(trimmed)) {
     return { category: 'CACHE_GATE', isHraLock: false, isTriggerDml: false };
   }
-  if (/\breport_admission_guards\b/i.test(trimmed)) {
+  if (/\breport_admission_guard(?:s)?\b/i.test(trimmed)) {
     return { category: 'GUARD_CONTROL_C', isHraLock: false, isTriggerDml: false };
+  }
+  if (/\brate_limits\b/i.test(trimmed)) {
+    return { category: 'RATE_LIMITER', isHraLock: false, isTriggerDml: false };
   }
   if (/\b(sessions|accounts|account_roles|mfa_factors)\b/i.test(trimmed)) {
     return { category: 'AUTH_INITIAL', isHraLock: false, isTriggerDml: false };
