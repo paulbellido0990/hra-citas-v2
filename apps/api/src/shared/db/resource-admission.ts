@@ -15,6 +15,7 @@ export interface ResourceOptions {
   verifyClosed?: (identity: BackendIdentity) => Promise<boolean>;
 }
 interface ScopeOptions {
+  backgroundPriority?: 'durable' | 'auxiliary';
   deadline?: number;
   signal?: AbortSignal;
   detached?: boolean;
@@ -27,6 +28,7 @@ type Tracker = {
 };
 type Scope = ScopeOptions & { kind: WorkClass; http?: HttpWorkToken; tracker: Tracker };
 type Waiter = {
+  priority: number;
   deadline: number;
   resolve: (release: () => void) => void;
   reject: (error: Error) => void;
@@ -57,7 +59,7 @@ class Gate {
     private readonly maximum: number,
     private readonly queueMaximum: number,
   ) {}
-  take(deadline: number, signal?: AbortSignal): Promise<() => void> {
+  take(deadline: number, signal?: AbortSignal, priority = 0): Promise<() => void> {
     if (this.closed || signal?.aborted || performance.now() >= deadline)
       return Promise.reject(new ResourceBusy());
     if (this.active < this.maximum) {
@@ -73,6 +75,7 @@ class Gate {
         signal?.removeEventListener('abort', waiter.abort);
       };
       const waiter: Waiter = {
+        priority,
         deadline,
         resolve: (release) => {
           remove();
@@ -89,7 +92,9 @@ class Gate {
         signal,
         abort: () => waiter.reject(new ResourceBusy()),
       };
-      this.waiting.push(waiter);
+      const before = this.waiting.findIndex((entry) => entry.priority < priority);
+      if (before < 0) this.waiting.push(waiter);
+      else this.waiting.splice(before, 0, waiter);
       signal?.addEventListener('abort', waiter.abort, { once: true });
     });
   }
@@ -380,6 +385,7 @@ export class ResourceAdmission {
     return this.storage.run(
       {
         kind,
+        backgroundPriority: options.backgroundPriority ?? current?.backgroundPriority,
         http: current?.http,
         tracker: current?.tracker ?? { tokens: new Set(), done: false },
         deadline: Math.min(options.deadline ?? Infinity, current?.deadline ?? Infinity),
@@ -456,7 +462,11 @@ export class ResourceAdmission {
     const deadline = Math.min(performance.now() + 1000, scope?.deadline ?? Infinity);
     let release: () => void;
     try {
-      release = await this.gates[kind].take(deadline, scope?.signal);
+      release = await this.gates[kind].take(
+        deadline,
+        scope?.signal,
+        kind === 'background' && scope?.backgroundPriority !== 'auxiliary' ? 1 : 0,
+      );
     } catch (error) {
       if (scope && error instanceof ResourceBusy) scope.tracker.capacityFailure = true;
       throw error;

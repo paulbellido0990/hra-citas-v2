@@ -1,3 +1,4 @@
+import { admissionForPrisma } from '../../shared/db/prisma.js';
 import {
   Prisma,
   type NotificationReason,
@@ -54,6 +55,12 @@ export class NotificationDispatchService {
   }
 
   async processNotification(notificationId: string): Promise<DispatchOutcome> {
+    const resources = admissionForPrisma(this.prisma)?.resources;
+    const work = () => this.processNotificationAdmitted(notificationId);
+    return resources ? resources.scope('background', work) : work();
+  }
+
+  private async processNotificationAdmitted(notificationId: string): Promise<DispatchOutcome> {
     const clockRaw = Prisma.raw(
       this.test?.useResourceClock ? 'spec007_test_now()' : 'clock_timestamp()',
     );

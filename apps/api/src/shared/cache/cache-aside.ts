@@ -307,7 +307,7 @@ export class CacheAside {
               if (!vector || !clock) throw new Error('CACHE_RECHECK_UNAVAILABLE');
               return { vectorDigest: vector.digest, now: clock.now };
             }),
-          { signal, deadline },
+          { signal, deadline, backgroundPriority: 'auxiliary' },
         );
         try {
           return await work.result;

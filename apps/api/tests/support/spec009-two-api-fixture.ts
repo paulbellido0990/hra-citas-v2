@@ -54,6 +54,7 @@ export async function startSpec009TwoApis(
     databaseClock?: boolean;
     traceContention?: boolean;
     observeCache?: boolean;
+    manualWorkers?: boolean;
     prepare?: () => Promise<void>;
   } = {},
 ) {
@@ -152,6 +153,7 @@ export async function startSpec009TwoApis(
       databaseClock: options.databaseClock ?? false,
       traceContention: options.traceContention ?? false,
       observeCache: options.observeCache ?? false,
+      manualWorkers: options.manualWorkers ?? false,
       control: path.join(controlDirectory, String(index)),
       ...api,
     });
@@ -177,6 +179,17 @@ export async function startSpec009TwoApis(
       import {getCorrelationId} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/observability/correlation.js')).href)};
       import {SessionService} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/auth/session.service.js')).href)};
       import {LoginService} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/auth/login.service.js')).href)};
+      import {ReportAdmissionGuardService} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/reports/report-admission-guard.service.js')).href)};
+      import {NotificationWorker} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/notifications/notification-worker.js')).href)};
+      import {sweepAppointmentImpacts} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/appointments/appointment-impact-sweep.js')).href)};
+      import {AuditRepository} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/audit/audit.repository.js')).href)};
+      import {NotificationSourceRepository} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/notifications/notification-source.repository.js')).href)};
+      import {NotificationResourceSession} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/notifications/notification-resource-session.js')).href)};
+      const notifyCommit=NotificationResourceSession.prototype.commit;
+      NotificationResourceSession.prototype.commit=async function(){await barrier('notification-before-commit');await notifyCommit.call(this);await barrier('notification-commit')};
+      let ownedWorker;
+      const workerStart=NotificationWorker.prototype.start;
+      NotificationWorker.prototype.start=function(){ownedWorker=this;if(!cfg.manualWorkers)return workerStart.call(this)};
       const cfg=JSON.parse(readFileSync(${JSON.stringify(api.privateConfig)},'utf8'));
       if(cfg.observeCache){
         process.on('uncaughtExceptionMonitor',error=>writeFileSync(cfg.control+'.fatal',JSON.stringify({name:error?.name,duplicateRelease:error?.message==='SQL lease already returned.',frames:String(error?.stack??'').split('\\n').slice(1,5)}),{mode:0o600}));
@@ -201,7 +214,10 @@ export async function startSpec009TwoApis(
         for(const suffix of ['.active','.release']){try{unlinkSync(cfg.control+suffix)}catch{}}
         return plan;
       }
-      const cohorts={get:new Set(),origin:new Set()};
+      const cohorts={get:new Set(),origin:new Set(),report:new Set()};
+      let observedGuard;
+      const claimGuard=ReportAdmissionGuardService.prototype.acquire;
+      ReportAdmissionGuardService.prototype.acquire=async function(...args){observedGuard=this;const entry=await claimGuard.apply(this,args);try{await cohort('report');return entry}catch(error){await this.finish(entry,Promise.resolve(),performance.now()+1000);throw error}};
       function cohort(phase){
         if(!cfg.observeCache||!existsSync(cfg.control+'.hold-'+phase))return Promise.resolve();
         if(cohorts[phase].size>=256)return Promise.reject(Error('TEST_COHORT_BOUND'));
@@ -343,16 +359,26 @@ export async function startSpec009TwoApis(
       if(cfg.fault) {await started.close();process.exit(23);}
       const ready={runId,instanceId,pid:process.pid,host:address.address,port:address.port,url:'http://'+address.address+':'+address.port,node:process.versions.node,buildDigest:cfg.buildDigest,configurationProof:createHmac('sha256',cfg.handshakeKey).update(JSON.stringify(cfg.shared)).digest('hex'),bootstrap};
       writeFileSync(cfg.ready+'.tmp',JSON.stringify(ready),{mode:0o600});renameSync(cfg.ready+'.tmp',cfg.ready);
+      let backgroundWork;
       const timer=setInterval(()=>{
+        if(cfg.observeCache&&!backgroundWork&&existsSync(cfg.control+'.work-request')){
+          const request=JSON.parse(readFileSync(cfg.control+'.work-request','utf8'));unlinkSync(cfg.control+'.work-request');
+          let unscoped=0,maxBackground=0;const reserve=db.resources.reserve.bind(db.resources);
+          db.resources.reserve=function(){if(this.current()?.kind!=='background')unscoped++;maxBackground=Math.max(maxBackground,this.snapshot().sql.background);return reserve()};
+          backgroundWork=Promise.allSettled([ownedWorker.runCycle(),sweepAppointmentImpacts(db.prisma,new AuditRepository(db.prisma),undefined,new NotificationSourceRepository())]).then(results=>{
+            writeFileSync(cfg.control+'.work-'+request.token+'.reply',JSON.stringify({pid:process.pid,instanceId,unscoped,maxBackground,results:results.map(r=>({status:r.status,code:r.status==='rejected'?(r.reason?.code??'BACKGROUND_FAILED'):undefined}))}),{mode:0o600});
+          }).finally(()=>{db.resources.reserve=reserve;backgroundWork=undefined});
+        }
+
         if(pausedPublisher&&!existsSync(cfg.control+'.hold-publisher')){const held=pausedPublisher;pausedPublisher=undefined;clearTimeout(held.timer);held.pump.call(held.owner)}
-        for(const phase of ['get','origin'])if(cohorts[phase].size&&!existsSync(cfg.control+'.hold-'+phase))for(const entry of [...cohorts[phase]])entry.resolve();
+        for(const phase of ['get','origin','report'])if(cohorts[phase].size&&!existsSync(cfg.control+'.hold-'+phase))for(const entry of [...cohorts[phase]])entry.resolve();
         if(cfg.observeCache&&existsSync(cfg.control+'.inspect-request')){
           const request=JSON.parse(readFileSync(cfg.control+'.inspect-request','utf8'));unlinkSync(cfg.control+'.inspect-request');if(request.reset){for(const key of Object.keys(pressure))pressure[key]=0;failures.length=0}
-          writeFileSync(cfg.control+'.inspect-'+request.token+'.tmp',JSON.stringify({token:request.token,pid:process.pid,instanceId,clock:performance.now(),cache:observedCache?{...observedCache.snapshotResources(),dataCommands:observedCache.redis.slots.slice(0,4).reduce((n,slot)=>n+slot.active.size,0)}:undefined,admission:db.resources.snapshot(),pressure,failures,holds:{get:cohorts.get.size,origin:cohorts.origin.size}}),{mode:0o600});renameSync(cfg.control+'.inspect-'+request.token+'.tmp',cfg.control+'.inspect-'+request.token+'.reply');
+          writeFileSync(cfg.control+'.inspect-'+request.token+'.tmp',JSON.stringify({token:request.token,pid:process.pid,instanceId,clock:performance.now(),cache:observedCache?{...observedCache.snapshotResources(),dataCommands:observedCache.redis.slots.slice(0,4).reduce((n,slot)=>n+slot.active.size,0)}:undefined,admission:db.resources.snapshot(),guards:observedGuard?.snapshot().map(({state,initiatorClean,workClean})=>({state,initiatorClean,workClean})),control:db.independent.snapshot(),pressure,failures,holds:{get:cohorts.get.size,origin:cohorts.origin.size}}),{mode:0o600});renameSync(cfg.control+'.inspect-'+request.token+'.tmp',cfg.control+'.inspect-'+request.token+'.reply');
         }
         if(cfg.traceContention&&existsSync(cfg.control+'.trace-start')){unlinkSync(cfg.control+'.trace-start');traces.clear();tracing=true;writeFileSync(cfg.control+'.trace-ready','READY')}
         if(cfg.traceContention&&existsSync(cfg.control+'.trace-stop')){unlinkSync(cfg.control+'.trace-stop');tracing=false;writeFileSync(cfg.control+'.trace.json',JSON.stringify([...traces.values()]),{mode:0o600})}
-        if(!closing&&existsSync(cfg.stop)){closing=true;clearInterval(timer);void started.close().then(()=>{writeFileSync(cfg.closed,'CLOSED');process.exit(0)}).catch(()=>process.exit(1));}},20);
+        if(!closing&&existsSync(cfg.stop)){closing=true;clearInterval(timer);void Promise.resolve(backgroundWork).then(()=>started.close()).then(()=>{writeFileSync(cfg.closed,'CLOSED');process.exit(0)}).catch(()=>process.exit(1));}},20);
     `,
       { mode: 0o600 },
     );
@@ -414,9 +440,13 @@ export async function startSpec009TwoApis(
     void proofWork.catch(() => {});
   }, 25);
   let acknowledgements: ApiInstance[] = [];
+  let guardWork: Promise<void> | undefined, guardTimer: ReturnType<typeof setInterval> | undefined;
+  const physical = { peak: 0, samples: 0, errors: 0 };
   let closing: Promise<void> | undefined;
   const close = () =>
     (closing ??= (async () => {
+      if (guardTimer) clearInterval(guardTimer);
+      await guardWork;
       for (const api of instances) writeFileSync(api.stop, 'STOP', { mode: 0o600 });
       // Graceful shutdown first; identity-checked kill remains the bounded fallback.
       const deadline = performance.now() + 5000;
@@ -469,6 +499,34 @@ export async function startSpec009TwoApis(
         path: planPath,
       }),
     );
+    // External I2 control belongs to the owned topology, never to Express or
+    // another replica. The existing exclusive maintenance channel proves OS
+    // incarnation death AND remote SQL absence before the original CAS.
+    guardTimer = setInterval(() => {
+      if (guardWork || closing) return;
+      guardWork = (async () => {
+        const query = {
+          text: 'SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database()',
+          query_timeout: 750,
+        };
+        const sample = await f.client.query<{ n: number }>(query);
+        physical.peak = Math.max(physical.peak, sample.rows[0]!.n);
+        physical.samples++;
+        await f.supervise(
+          `. (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-guard-supervisor.ps1')
+          foreach($instance in $p.instances) {
+            $null=Repair-Spec009GuardOwner -Manifest $m -Context $c -InstanceId $instance -MaintenanceRole 'spec009_migrator'
+          }`,
+          { instances: acknowledgements.map((api) => api.instanceId) },
+        );
+      })()
+        .catch(() => {
+          physical.errors++; /* Unknown means retain, never release. */
+        })
+        .finally(() => {
+          guardWork = undefined;
+        });
+    }, 250).unref();
   } catch (error) {
     await close();
     const firstReady = existsSync(instances[0]!.ready);
@@ -485,8 +543,33 @@ export async function startSpec009TwoApis(
     operationsPath: path.join(root, 'operations.ndjson'),
     close,
     observeClosed,
+    physicalSnapshot: () => ({ ...physical }),
+    kill: async (index: number) => {
+      assert.ok(index === 0 || index === 1, 'Exact API slot');
+      const owner = acknowledgements[index]!;
+      await f.supervise(
+        `$receipt=@(Get-Spec009Events -Manifest $m -Context $c | Where-Object { $_.type -eq 'PROCESS_CREATED' -and $_.data.incarnation -ceq $p.instanceId })
+        Assert-Spec009Condition ($receipt.Count -eq 1) 'EXACT_PROCESS_RECEIPT_REQUIRED'
+        $identity=$receipt[0].data
+        Assert-Spec009Condition ($identity.pid -eq $p.pid) 'EXACT_API_PID'
+        if(-not (Test-Spec009ProcessClosed -Identity $identity)) {
+          $child=Get-Process -Id $identity.pid -ErrorAction Stop
+          Assert-Spec009ProcessIdentity -Child $child -Identity $identity
+          $child.Kill(); $null=$child.WaitForExit(5000)
+        }
+        Assert-Spec009Condition (Test-Spec009ProcessClosed -Identity $identity) 'PROCESS_CLOSE_UNPROVEN'`,
+        { instanceId: owner.instanceId, pid: owner.pid },
+      );
+    },
     arm: (
-      phase: 'get' | 'publish' | 'snapshot' | 'page' | 'origin',
+      phase:
+        | 'get'
+        | 'publish'
+        | 'snapshot'
+        | 'page'
+        | 'origin'
+        | 'notification-commit'
+        | 'notification-before-commit',
       index = 0,
       fault?: 'ack-lost',
     ) => {
@@ -524,7 +607,7 @@ export async function startSpec009TwoApis(
         release: () => writeFileSync(control + '.release', 'RELEASE', { mode: 0o600 }),
       };
     },
-    holdCachePhase: (phase: 'get' | 'origin' | 'publisher', index: number) => {
+    holdCachePhase: (phase: 'get' | 'origin' | 'publisher' | 'report', index: number) => {
       if (!options.observeCache || (index !== 0 && index !== 1))
         throw new Error('Owned bounded cohort required');
       const file = path.join(controlDirectory, index + '.hold-' + phase);
@@ -550,6 +633,26 @@ export async function startSpec009TwoApis(
       assert.equal(row.instanceId, acknowledgements[index]!.instanceId);
       return row;
     },
+    runWorkers: async (index: number) => {
+      assert.ok(options.observeCache && (index === 0 || index === 1));
+      const control = path.join(controlDirectory, String(index)),
+        token = randomUUID();
+      write(control + '.work-request.tmp', { token });
+      renameSync(control + '.work-request.tmp', control + '.work-request');
+      const end = performance.now() + 5000;
+      while (!existsSync(control + '.work-' + token + '.reply') && performance.now() < end)
+        await delay(5);
+      const result = JSON.parse(readFileSync(control + '.work-' + token + '.reply', 'utf8')) as {
+        pid: number;
+        instanceId: string;
+        unscoped: number;
+        maxBackground: number;
+        results: { status: string; code?: string }[];
+      };
+      assert.equal(result.pid, acknowledgements[index]!.pid);
+      assert.equal(result.instanceId, acknowledgements[index]!.instanceId);
+      return result;
+    },
     inspectCache: async (index: number, reset = false) => {
       if (!options.observeCache || (index !== 0 && index !== 1))
         throw new Error('Owned cache observer required');
@@ -564,6 +667,8 @@ export async function startSpec009TwoApis(
             readFileSync(control + '.inspect-' + token + '.reply', 'utf8'),
           ) as {
             token: string;
+            guards?: { state: string; initiatorClean: boolean; workClean: boolean }[];
+            control?: { active: number; pending: number; suspended: boolean };
             pressure: Record<string, number>;
             failures: { stage: string; code?: string; sqlState?: string; count: number }[];
             holds: { get: number; origin: number };
