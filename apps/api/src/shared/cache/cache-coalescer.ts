@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 type Entry = { promise: Promise<unknown>; followers: number };
 
 /** Institutional projections only. Each consumer still owns its primary
@@ -64,17 +65,21 @@ export class CacheCoalescer {
   private submit<T>(origin: () => Promise<T>): Promise<T> {
     if (this.active >= 8 && this.queue.length >= 16)
       return Promise.reject(new Error('CACHE_ORIGIN_SATURATED'));
+    // A queued function is invoked by the previous origin's completion.
+    // Resume its own request/authorization/HTTP token, never that predecessor.
+    const resume = AsyncLocalStorage.snapshot();
     return new Promise<T>((resolve, reject) => {
-      const start = () => {
-        this.active++;
-        void Promise.resolve()
-          .then(origin)
-          .then(resolve, reject)
-          .finally(() => {
-            this.active--;
-            this.queue.shift()?.();
-          });
-      };
+      const start = () =>
+        resume(() => {
+          this.active++;
+          void Promise.resolve()
+            .then(origin)
+            .then(resolve, reject)
+            .finally(() => {
+              this.active--;
+              this.queue.shift()?.();
+            });
+        });
       if (this.active < 8) start();
       else this.queue.push(start);
     });

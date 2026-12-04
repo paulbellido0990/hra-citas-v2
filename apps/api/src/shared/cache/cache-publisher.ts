@@ -251,12 +251,15 @@ export class CachePublisher {
       this.waiters.add(done);
     });
   }
-  async close() {
-    this.closed = true;
+  discard() {
     for (const job of [...this.jobs]) {
       job.controller.abort(new Error('CACHE_PUBLISHER_CLOSED'));
       if (this.active !== job) this.finish(job);
     }
+  }
+  async close() {
+    this.closed = true;
+    this.discard();
     await this.drain();
   }
 }

@@ -165,7 +165,7 @@ export async function withSpec009GenerationDatabase<T>(
       instanceId?: string,
     ) => Promise<{ instanceId: string; pid: number; status: string; guardToken?: string }>;
     pausePostgres: (paused: boolean) => Promise<void>;
-    redisControl: (action: 'pause' | 'unpause' | 'restart') => Promise<void>;
+    redisControl: (action: 'pause' | 'unpause' | 'restart' | 'stop' | 'start') => Promise<void>;
     restartGuardSupervisor: () => Promise<void>;
     custodyAndResumeGuard: () => Promise<{
       status: string;
@@ -908,7 +908,7 @@ export async function withSpec009GenerationDatabase<T>(
         await guard();
       },
       redisControl: async (action) => {
-        if (!options.redis || !['pause', 'unpause', 'restart'].includes(action))
+        if (!options.redis || !['pause', 'unpause', 'restart', 'stop', 'start'].includes(action))
           throw new Error('Owned Redis action required');
         await ps(
           `$receipts=@(Get-Spec009Events -Manifest $m -Context $c | Where-Object { $_.type -eq 'CONTAINER_CREATED' -and $_.data.kind -eq 'redis' })

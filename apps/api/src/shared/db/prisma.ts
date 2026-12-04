@@ -100,6 +100,7 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
     return new Promise<PoolClient>((resolve, reject) => {
       let client: PoolClient | undefined,
         returned = false,
+        discarded = false,
         terminal = false;
       const finish = (error?: unknown) => {
         if (terminal) return;
@@ -109,8 +110,10 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
         else resolve(client!);
       };
       const discard = () => {
-        if (client && !returned) client.release(true);
-        else if (!client) token.pending();
+        if (client && !returned) {
+          discarded = true;
+          client.release(true);
+        } else if (!client) token.pending();
       };
       const abort = () => {
         discard();
@@ -132,7 +135,13 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
             () => {},
           );
           client.release = (error?: Error | boolean) => {
-            if (returned) throw new Error('SQL lease already returned.');
+            if (returned) {
+              // pg-pool/Prisma still performs its own callback cleanup after
+              // administrative cancellation. Never return the physical lease
+              // twice, and retain the original token until remote closure.
+              if (discarded) return;
+              throw new Error('SQL lease already returned.');
+            }
             returned = true;
             scope?.signal?.removeEventListener('abort', abort);
             if (error || current.status !== 'I' || current.inFlight > 0 || current.ended) {

@@ -1,5 +1,6 @@
 import { Prisma, type AuditAction, type RoleCode } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
+import { ResourceBusy } from '../../shared/db/resource-admission.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import type { ReportSql } from '../reports/report-transaction.js';
 import type { ValidatedSessionContext } from '../auth/session.service.js';
@@ -180,10 +181,14 @@ export async function rethrowWithAccessAudit(
     targetId,
     ipAddress: actor.ipAddress,
     outcome: known ? 'DENIED' : 'FAILED',
-    reasonCode: known ? error.code : 'ACCESS_TRANSACTION_FAILED',
+    reasonCode: known
+      ? error.code
+      : error instanceof ResourceBusy
+        ? 'RESOURCE_CAPACITY'
+        : 'ACCESS_TRANSACTION_FAILED',
     metadata: { scope: 'rbac' },
   });
-  throw known
+  throw known || error instanceof ResourceBusy
     ? error
     : new HttpError(500, 'INTERNAL_SERVER_ERROR', 'No fue posible completar la operación.');
 }

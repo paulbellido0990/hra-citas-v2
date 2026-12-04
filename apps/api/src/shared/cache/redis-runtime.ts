@@ -53,6 +53,7 @@ export class RedisRuntime {
   }));
   private readonly idleWaiters = new Set<() => void>();
   private closed = false;
+  private failureObserver?: (reason: string) => void;
   private closing?: Promise<void>;
   constructor(private readonly options: RuntimeOptions) {
     const target = new URL(options.url);
@@ -67,6 +68,13 @@ export class RedisRuntime {
       throw new Error('Explicit exclusive Redis DB0 configuration required.');
   }
 
+  observeFailure(observer: (reason: string) => void) {
+    if (this.failureObserver) throw new Error('One cache health owner per Redis runtime');
+    this.failureObserver = observer;
+  }
+  suspendData() {
+    for (const slot of this.slots.slice(0, 4)) this.failSlot(slot, 'REDIS_DEGRADED');
+  }
   async start() {
     if (this.closed) throw new Error('REDIS_CLOSED');
     await Promise.all(this.slots.map((slot) => this.connectSlot(slot)));
@@ -187,6 +195,7 @@ export class RedisRuntime {
     for (const job of [...slot.active, ...slot.waiting]) this.finish(slot, job, new Error(reason));
     if (!this.closed && client) {
       this.options.onFailure?.(reason);
+      this.failureObserver?.(reason);
       this.scheduleReconnect(slot);
     }
   }
@@ -206,7 +215,7 @@ export class RedisRuntime {
     if (slot.connecting) return slot.connecting;
     const client = createRuntimeClient(
       this.options.url,
-      `spec009-${this.options.runId}-${slot.index}`,
+      `spec009-${this.options.runId}-${this.options.owner}-${slot.index}`,
     );
     slot.client = client;
     client.on('error', () => {
@@ -252,7 +261,9 @@ export class RedisRuntime {
             this.idleWaiters.delete(idle);
             resolve();
           };
-          const timer = setTimeout(idle, 250);
+          // Leave room inside the 250ms shutdown envelope for physical
+          // destruction and settlement of the five official-client sockets.
+          const timer = setTimeout(idle, 200);
           this.idleWaiters.add(idle);
         });
       const connecting = this.slots.flatMap((slot) => (slot.connecting ? [slot.connecting] : []));

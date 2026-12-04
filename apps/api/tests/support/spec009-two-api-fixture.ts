@@ -53,6 +53,7 @@ export async function startSpec009TwoApis(
     cacheMode?: 'off' | 'shared';
     databaseClock?: boolean;
     traceContention?: boolean;
+    observeCache?: boolean;
     prepare?: () => Promise<void>;
   } = {},
 ) {
@@ -150,6 +151,7 @@ export async function startSpec009TwoApis(
       proofDirectory,
       databaseClock: options.databaseClock ?? false,
       traceContention: options.traceContention ?? false,
+      observeCache: options.observeCache ?? false,
       control: path.join(controlDirectory, String(index)),
       ...api,
     });
@@ -165,6 +167,8 @@ export async function startSpec009TwoApis(
       import path from 'node:path';
       import {Prisma} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'generated/prisma/client.js')).href)};
       import {CacheCoalescer} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/cache/cache-coalescer.js')).href)};
+      import {CacheAside} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/cache/cache-aside.js')).href)};
+      import {CachePublisher} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/cache/cache-publisher.js')).href)};
       import {RedisRuntime} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/cache/redis-runtime.js')).href)};
       import {parseEnv} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'config/env.js')).href)};
       import {createDatabaseContext} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/db/prisma.js')).href)};
@@ -172,7 +176,13 @@ export async function startSpec009TwoApis(
       import {createLogger} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/observability/logger.js')).href)};
       import {getCorrelationId} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'shared/observability/correlation.js')).href)};
       import {SessionService} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/auth/session.service.js')).href)};
+      import {LoginService} from ${JSON.stringify(pathToFileURL(path.join(buildRoot, 'modules/auth/login.service.js')).href)};
       const cfg=JSON.parse(readFileSync(${JSON.stringify(api.privateConfig)},'utf8'));
+      if(cfg.observeCache){
+        process.on('uncaughtExceptionMonitor',error=>writeFileSync(cfg.control+'.fatal',JSON.stringify({name:error?.name,duplicateRelease:error?.message==='SQL lease already returned.',frames:String(error?.stack??'').split('\\n').slice(1,5)}),{mode:0o600}));
+        process.on('exit',code=>writeFileSync(cfg.control+'.exit',String(code),{mode:0o600}));
+      }
+
       const instanceId=process.env.SPEC009_INSTANCE_ID,runId=process.env.SPEC009_RUN_ID;
       const deadline=performance.now()+5000;
       while(!existsSync(cfg.registration)&&performance.now()<deadline) await delay(10);
@@ -191,6 +201,16 @@ export async function startSpec009TwoApis(
         for(const suffix of ['.active','.release']){try{unlinkSync(cfg.control+suffix)}catch{}}
         return plan;
       }
+      const cohorts={get:new Set(),origin:new Set()};
+      function cohort(phase){
+        if(!cfg.observeCache||!existsSync(cfg.control+'.hold-'+phase))return Promise.resolve();
+        if(cohorts[phase].size>=256)return Promise.reject(Error('TEST_COHORT_BOUND'));
+        return new Promise((resolve,reject)=>{
+          const entry={resolve:()=>{clearTimeout(entry.timer);cohorts[phase].delete(entry);resolve()},timer:undefined};
+          entry.timer=setTimeout(()=>{cohorts[phase].delete(entry);reject(Error('TEST_COHORT_NOT_RELEASED'))},750);
+          cohorts[phase].add(entry);
+        });
+      }
       const coalesce=CacheCoalescer.prototype.load;
       CacheCoalescer.prototype.load=function(key,origin){
         const result=coalesce.call(this,key,origin);
@@ -201,14 +221,45 @@ export async function startSpec009TwoApis(
       RedisRuntime.prototype.command=async function(args,budget){
         const plan=args[0]==='EVAL'&&args[5]==='publish'?await barrier('publish'):undefined;
         const result=await command.call(this,args,budget);
-        if(args[0]==='GET')await barrier('get');
+        if(args[0]==='GET'){await barrier('get');await cohort('get')}
         if(plan?.fault==='ack-lost')throw Error('TEST_ACK_LOST_AFTER_REAL_PUBLISH');
         return result;
       };
 
+      let pressure={httpActive:0,httpWaiting:0,originActive:0,originQueued:0,originKeys:0,followers:0,publisher:0,publisherRejected:0};const failures=[];
+      const peak=(key,value)=>pressure[key]=Math.max(pressure[key],value);
+      const captureFailure=(stage,error)=>{
+        if(!cfg.observeCache)return;const code=value=>typeof value==='string'&&/^[A-Z0-9_]{3,40}$/.test(value)?value:undefined;
+        const entry={stage,code:code(error?.code)??({'Nested SQL checkout is forbidden.':'NESTED_SQL_CHECKOUT','Independent control cannot be awaited while retaining a SQL lease.':'CONTROL_WITH_SQL_HELD'}[error?.message]),sqlState:code(error?.meta?.code??error?.meta?.driverAdapterError?.cause?.originalCode??error?.cause?.code),type:['Error','RateLimiterRes','PrismaClientKnownRequestError','HttpError','DriverAdapterError','ResourceBusy'].includes(error?.constructor?.name)?error.constructor.name:undefined,frames:error instanceof Error?String(error.stack??'').split('\\n').slice(1,4):undefined};
+        const previous=failures.find(row=>row.stage===entry.stage&&row.code===entry.code&&row.sqlState===entry.sqlState);
+        if(previous)previous.count++;else if(failures.length<16)failures.push({...entry,count:1});
+      };
+
+      const recordOrigin=(origin)=>{if(!cfg.observeCache)return;const s=origin.snapshot();peak('originActive',s.active);peak('originQueued',s.queued);peak('originKeys',s.keys);peak('followers',s.followers)};
+      let pausedPublisher;
+      if(cfg.observeCache){
+        const pump=CachePublisher.prototype.pump;
+        CachePublisher.prototype.pump=function(){
+          if(existsSync(cfg.control+'.hold-publisher')){
+            if(!pausedPublisher){const owner=this;pausedPublisher={owner,pump,timer:setTimeout(()=>{captureFailure('test',{code:'TEST_PUBLISHER_HOLD_TIMEOUT'});pausedPublisher=undefined;pump.call(owner)},750)}}
+            return;
+          }
+          return pump.call(this);
+        };
+        const enqueue=CachePublisher.prototype.enqueue;CachePublisher.prototype.enqueue=function(...args){const admitted=enqueue.apply(this,args);peak('publisher',this.snapshot().pending);if(!admitted)pressure.publisherRejected++;return admitted};
+        const submit=CacheCoalescer.prototype.submit;CacheCoalescer.prototype.submit=function(...args){const result=submit.apply(this,args);recordOrigin(this);return result};
+        const load=CacheCoalescer.prototype.load;CacheCoalescer.prototype.load=function(...args){const result=load.apply(this,args);recordOrigin(this);return result};
+      }
+      if(cfg.observeCache){const login=LoginService.prototype.login;LoginService.prototype.login=function(...args){return login.apply(this,args).catch(error=>{captureFailure('login',error);throw error})}}
+      if(cfg.observeCache){const close=RedisRuntime.prototype.close;RedisRuntime.prototype.close=function(...args){const started=performance.now(),before=this.snapshot();return close.apply(this,args).then(()=>{
+        writeFileSync(cfg.control+'.redis-close',JSON.stringify({pid:process.pid,instanceId,elapsedMs:performance.now()-started,before,after:this.snapshot()}),{mode:0o600});
+      })}}
+      let observedCache;
+      if(cfg.observeCache){const read=CacheAside.prototype.read;CacheAside.prototype.read=function(...args){observedCache=this;return read.apply(this,args).catch(error=>{captureFailure('cache',error);throw error})}}
       let ordinal=0,closing=false;
       const db=createDatabaseContext(env.DATABASE_URL,{resources:{runId,instanceId,verifyClosed:async(identity)=>{
-        if(closing) return false;
+        // Keep exact backend proofs available while draining. Process-wide
+        // guard repair still independently requires kernel proof of death.
         const filename=path.join(cfg.proofDirectory,instanceId+'-'+(++ordinal));
         const tmp=filename+'.tmp';writeFileSync(tmp,JSON.stringify({instanceId,identity,expiresAt:Date.now()+1000}),{mode:0o600});renameSync(tmp,filename+'.request');
         const end=performance.now()+1000;
@@ -254,10 +305,12 @@ export async function startSpec009TwoApis(
           };
         });
       }
+      if(cfg.observeCache){const check=db.resources.assertIndependentEntry.bind(db.resources);db.resources.assertIndependentEntry=()=>{try{return check()}catch(error){captureFailure('control-order',{code:'CONTROL_WITH_SQL_HELD'});throw error}}}
+      if(cfg.observeCache){const acquire=db.resources.acquireHttp.bind(db.resources);db.resources.acquireHttp=(...args)=>{const result=acquire(...args),s=db.resources.snapshot();peak('httpActive',s.http.active);peak('httpWaiting',s.http.waiting);return result}}
       const transaction=db.prisma.$transaction.bind(db.prisma);
       db.prisma.$transaction=(work,opts)=>{
         if(typeof work!=='function')return transaction(work,opts);
-        return (async()=>{if(opts?.isolationLevel==='RepeatableRead')await barrier('origin');const committed=await transaction(async(tx)=>{
+        return (async()=>{if(opts?.isolationLevel==='RepeatableRead'){await barrier('origin');await cohort('origin')}const committed=await transaction(async(tx)=>{
           const read=tx.$queryRaw.bind(tx);
           const instrumented=new Proxy(tx,{get(target,key){
             if(key==='$queryRaw')return async(...args)=>{
@@ -272,7 +325,9 @@ export async function startSpec009TwoApis(
           return work(instrumented);
         },opts);
         if(existsSync(cfg.control+'.commit-ack')&&committed?.body?.appointmentId&&[200,201].includes(committed.status)){unlinkSync(cfg.control+'.commit-ack');throw Error('TEST_COMMIT_ACK_LOST_AFTER_DURABLE_TRANSACTION');}
-        return committed;})();
+        return committed;})().catch(error=>{
+          captureFailure('transaction',error);throw error;
+        });
       };
       await db.prisma.$connect();
       const bootstrap=await db.resources.scope('foreground',async()=>{
@@ -289,6 +344,12 @@ export async function startSpec009TwoApis(
       const ready={runId,instanceId,pid:process.pid,host:address.address,port:address.port,url:'http://'+address.address+':'+address.port,node:process.versions.node,buildDigest:cfg.buildDigest,configurationProof:createHmac('sha256',cfg.handshakeKey).update(JSON.stringify(cfg.shared)).digest('hex'),bootstrap};
       writeFileSync(cfg.ready+'.tmp',JSON.stringify(ready),{mode:0o600});renameSync(cfg.ready+'.tmp',cfg.ready);
       const timer=setInterval(()=>{
+        if(pausedPublisher&&!existsSync(cfg.control+'.hold-publisher')){const held=pausedPublisher;pausedPublisher=undefined;clearTimeout(held.timer);held.pump.call(held.owner)}
+        for(const phase of ['get','origin'])if(cohorts[phase].size&&!existsSync(cfg.control+'.hold-'+phase))for(const entry of [...cohorts[phase]])entry.resolve();
+        if(cfg.observeCache&&existsSync(cfg.control+'.inspect-request')){
+          const request=JSON.parse(readFileSync(cfg.control+'.inspect-request','utf8'));unlinkSync(cfg.control+'.inspect-request');if(request.reset){for(const key of Object.keys(pressure))pressure[key]=0;failures.length=0}
+          writeFileSync(cfg.control+'.inspect-'+request.token+'.tmp',JSON.stringify({token:request.token,pid:process.pid,instanceId,clock:performance.now(),cache:observedCache?{...observedCache.snapshotResources(),dataCommands:observedCache.redis.slots.slice(0,4).reduce((n,slot)=>n+slot.active.size,0)}:undefined,admission:db.resources.snapshot(),pressure,failures,holds:{get:cohorts.get.size,origin:cohorts.origin.size}}),{mode:0o600});renameSync(cfg.control+'.inspect-'+request.token+'.tmp',cfg.control+'.inspect-'+request.token+'.reply');
+        }
         if(cfg.traceContention&&existsSync(cfg.control+'.trace-start')){unlinkSync(cfg.control+'.trace-start');traces.clear();tracing=true;writeFileSync(cfg.control+'.trace-ready','READY')}
         if(cfg.traceContention&&existsSync(cfg.control+'.trace-stop')){unlinkSync(cfg.control+'.trace-stop');tracing=false;writeFileSync(cfg.control+'.trace.json',JSON.stringify([...traces.values()]),{mode:0o600})}
         if(!closing&&existsSync(cfg.stop)){closing=true;clearInterval(timer);void started.close().then(()=>{writeFileSync(cfg.closed,'CLOSED');process.exit(0)}).catch(()=>process.exit(1));}},20);
@@ -462,6 +523,83 @@ export async function startSpec009TwoApis(
         },
         release: () => writeFileSync(control + '.release', 'RELEASE', { mode: 0o600 }),
       };
+    },
+    holdCachePhase: (phase: 'get' | 'origin' | 'publisher', index: number) => {
+      if (!options.observeCache || (index !== 0 && index !== 1))
+        throw new Error('Owned bounded cohort required');
+      const file = path.join(controlDirectory, index + '.hold-' + phase);
+      assert.ok(!existsSync(file), 'One cohort per phase/API');
+      writeFileSync(file, 'HOLD', { mode: 0o600 });
+      return () => {
+        if (existsSync(file)) unlinkSync(file);
+      };
+    },
+    redisClosure: (index: number) => {
+      if (!options.observeCache || (index !== 0 && index !== 1))
+        throw new Error('Owned Redis closure required');
+      const row = JSON.parse(
+        readFileSync(path.join(controlDirectory, index + '.redis-close'), 'utf8'),
+      ) as {
+        pid: number;
+        instanceId: string;
+        elapsedMs: number;
+        before: { pending: number };
+        after: { pending: number; ready: number; connecting: number };
+      };
+      assert.equal(row.pid, acknowledgements[index]!.pid);
+      assert.equal(row.instanceId, acknowledgements[index]!.instanceId);
+      return row;
+    },
+    inspectCache: async (index: number, reset = false) => {
+      if (!options.observeCache || (index !== 0 && index !== 1))
+        throw new Error('Owned cache observer required');
+      const control = path.join(controlDirectory, String(index)),
+        token = randomUUID();
+      write(control + '.inspect-request.tmp', { token, reset });
+      renameSync(control + '.inspect-request.tmp', control + '.inspect-request');
+      const end = performance.now() + 1500;
+      do {
+        if (existsSync(control + '.inspect-' + token + '.reply')) {
+          const reply = JSON.parse(
+            readFileSync(control + '.inspect-' + token + '.reply', 'utf8'),
+          ) as {
+            token: string;
+            pressure: Record<string, number>;
+            failures: { stage: string; code?: string; sqlState?: string; count: number }[];
+            holds: { get: number; origin: number };
+            pid: number;
+            instanceId: string;
+            clock: number;
+            cache?: {
+              dataCommands: number;
+              health?: { state: string; successes: number };
+              origin: { active: number; queued: number; followers: number; keys: number };
+              publication: { pending: number };
+              redis: { ready: number; pending: number; inFlight: number; queued: number };
+            };
+            admission: {
+              http: { active: number; waiting: number };
+              sql: Record<string, number>;
+              pendingCleanup: number;
+            };
+          };
+          if (reply.token === token) {
+            assert.equal(reply.instanceId, acknowledgements[index]!.instanceId);
+            assert.equal(reply.pid, acknowledgements[index]!.pid);
+            return reply;
+          }
+        }
+        await delay(5);
+      } while (performance.now() < end);
+      const fatal = existsSync(control + '.fatal')
+        ? readFileSync(control + '.fatal', 'utf8')
+        : undefined;
+      const exit = existsSync(control + '.exit')
+        ? readFileSync(control + '.exit', 'utf8')
+        : undefined;
+      throw new Error(
+        'Owned cache observation not acknowledged; ' + JSON.stringify({ fatal, exit }),
+      );
     },
     traceStart: async () => {
       if (!options.traceContention) throw new Error('Private TEST tracing required');

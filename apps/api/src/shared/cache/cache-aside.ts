@@ -2,6 +2,7 @@ import { HttpError } from '../http/errors.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import type { DatabaseContext } from '../db/prisma.js';
 import { ResourceBusy } from '../db/resource-admission.js';
+import { CacheHealth } from './cache-health.js';
 import { CacheCoalescer } from './cache-coalescer.js';
 import {
   cacheTtlMs,
@@ -41,6 +42,7 @@ interface Source<T> {
 export class CacheAside {
   private readonly origins = new CacheCoalescer();
   private readonly publisher: CachePublisher;
+  private readonly health: CacheHealth;
   private closed = false;
   constructor(
     private readonly db: DatabaseContext,
@@ -50,7 +52,61 @@ export class CacheAside {
   ) {
     if (!db.resources) throw new Error('Managed SQL admission required for shared cache');
     this.publisher = new CachePublisher({ redis, runId, script });
-    void redis.start().catch(() => {});
+    this.health = new CacheHealth({
+      probe: () => redis.probe(),
+      ready: () => redis.snapshot().ready === 5,
+      renew: (signal) => this.renew(signal),
+      discard: () => {
+        this.publisher.discard();
+        redis.suspendData();
+      },
+    });
+    redis.observeFailure(() => this.health.fail());
+    void redis.start().catch(() => this.health.fail());
+    this.health.start();
+  }
+  private async renew(signal: AbortSignal) {
+    const work = this.db.resources!.track(
+      'background',
+      () =>
+        this.db.prisma.$transaction(
+          async (tx) => {
+            const own = await tx.hraEstablishment.findUnique({
+              where: { singletonKey: 1 },
+              select: { id: true },
+            });
+            if (
+              !own ||
+              !(await readCacheGenerationVector(
+                (statement) => tx.$queryRaw(statement),
+                own.id,
+                'all',
+              ))
+            )
+              throw new Error('CACHE_RENEWAL_UNAVAILABLE');
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+            maxWait: 1000,
+            timeout: 1000,
+          },
+        ),
+      { signal, deadline: performance.now() + 1000 },
+    );
+    try {
+      await work.result;
+    } finally {
+      await work.cleanup;
+    }
+  }
+  private uncached<T>(reader: Reader<T>): Promise<T> {
+    if (this.closed) throw new ResourceBusy();
+    return this.db.prisma.$transaction(async (tx) => {
+      await reader.authorize(tx);
+      // Original canonical SQL read, without publishing a payload/vector pair.
+      // READ COMMITTED retains its existing authorization and decision point.
+      return reader.load(tx);
+    });
   }
   private async gate<T>(
     tx: Prisma.TransactionClient,
@@ -133,7 +189,35 @@ export class CacheAside {
     );
   }
   async read<T>(reader: Reader<T>): Promise<T> {
+    try {
+      try {
+        return await this.readOwned(reader);
+      } catch (error) {
+        const object = (value: unknown): Record<string, unknown> =>
+          value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+        const failure = object(error),
+          meta = object(failure.meta),
+          cause = object(object(meta.driverAdapterError).cause);
+        if (
+          failure.code !== 'P2034' &&
+          failure.code !== '40001' &&
+          meta.code !== '40001' &&
+          cause.originalCode !== '40001'
+        )
+          throw error;
+        // An aborted read snapshot publishes nothing. Execute the original
+        // authorized SQL read once, without a cached candidate or Redis retry.
+        return await this.uncached(reader);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'CACHE_ORIGIN_SATURATED')
+        throw new ResourceBusy();
+      throw error;
+    }
+  }
+  private async readOwned<T>(reader: Reader<T>): Promise<T> {
     if (this.closed) throw new ResourceBusy();
+    if (!this.health.usable) return this.uncached(reader);
     // Starts after HTTP receipt, on the primary. Leases/locks are returned
     // before any network wait. Missing technical rows bypass cache safely.
     const initial = await this.db.prisma.$transaction(async (tx) => {
@@ -142,6 +226,7 @@ export class CacheAside {
       return scope ? this.gate(tx, reader, scope) : null;
     });
     if (!initial) return (await this.snapshot(reader)).value;
+    if (!this.health.usable) return this.uncached(reader);
     const raw = await new CacheReadAttempt(this.redis).get(this.key(initial));
     let envelope = decodeCacheEnvelope(raw, initial.context, this.now(initial));
     if (raw !== null && !envelope) this.publisher.enqueueDeletion(this.key(initial));
@@ -195,7 +280,7 @@ export class CacheAside {
       final = { value: fresh.value, publication: fresh };
     }
     const publication = final.publication;
-    if (publication?.gate && publication.envelope)
+    if (this.health.usable && publication?.gate && publication.envelope)
       this.publish(publication.gate, publication.envelope);
     return final.value;
   }
@@ -234,6 +319,7 @@ export class CacheAside {
   }
   snapshotResources() {
     return {
+      health: this.health.snapshot(),
       origin: this.origins.snapshot(),
       publication: this.publisher.snapshot(),
       redis: this.redis.snapshot(),
@@ -241,7 +327,8 @@ export class CacheAside {
   }
   async close() {
     this.closed = true;
-    await this.publisher.close();
-    await this.redis.close();
+    this.health.stop();
+    await Promise.all([this.publisher.close(), this.redis.close()]);
+    await this.health.drain();
   }
 }
