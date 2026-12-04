@@ -40,7 +40,7 @@ export async function loadBookableSlot(
     throw new HttpError(
       403,
       'DEMO_ELIGIBILITY_REQUIRED',
-      'La modalidad no est? habilitada para este tr?mite.',
+      'La modalidad no está habilitada para este trámite.',
     );
   if (existing?.occupied) throw unavailableSlot();
   const [slot] = await tx.$queryRaw<Slot[]>`
