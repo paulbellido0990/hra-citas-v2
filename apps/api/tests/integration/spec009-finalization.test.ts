@@ -435,24 +435,40 @@ it('unifies closed-process observation with canonical Test-Spec009ProcessClosed 
       Remove-Item Function:\\Get-Process
       Assert-Spec009Condition ($uncertainCount -eq 1) ('UNCERTAIN_EXPECTED_1_GOT_' + $uncertainCount)
 
-      # 4. On Linux, an unreaped exited child (zombie Z) with matching birth proves closure (0),
-      #    whereas mismatched birth on that zombie retains uncertainty (false).
+      # 4. On Linux, an unreaped zombie (Z) with matching birth proves closure (true),
+      #    whereas mismatched birth on that exact zombie retains uncertainty (false).
       if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
         [IO.File]::WriteAllText($p.release, 'EXIT')
-        $zDeadline = [DateTime]::UtcNow.AddSeconds(5)
-        $sawZombie = $false
-        while ([DateTime]::UtcNow -lt $zDeadline) {
-          if (Test-Path ('/proc/' + $child.Id + '/stat')) {
-            $stat = [IO.File]::ReadAllText('/proc/' + $child.Id + '/stat')
-            $fields = $stat.Substring($stat.LastIndexOf(') ') + 2) -split ' '
-            if ($fields[0] -in @('Z','X')) { $sawZombie = $true; break }
-          } else { break }
-          Start-Sleep -Milliseconds 10
-        }
+        Assert-Spec009Condition ($child.WaitForExit(5000)) 'LINUX_EXIT_UNPROVEN'
         $afterExitCount = Get-Spec009UnclosedProcessCount -Manifest $m -Context $c
-        Assert-Spec009Condition ($afterExitCount -eq 0) ('LINUX_ZOMBIE_OR_EXIT_EXPECTED_0_GOT_' + $afterExitCount)
-        if ($sawZombie) {
-          Assert-Spec009Condition (-not (Test-Spec009ProcessClosed -Identity $recycled)) 'LINUX_ZOMBIE_WRONG_BIRTH_FALSELY_CLOSED'
+        Assert-Spec009Condition ($afterExitCount -eq 0) ('LINUX_EXIT_EXPECTED_0_GOT_' + $afterExitCount)
+        $zParent = $null
+        try {
+          $zsi = [Diagnostics.ProcessStartInfo]::new('python3')
+          $zsi.ArgumentList.Add('-c')
+          $zsi.ArgumentList.Add('import os,time; pid=os.fork(); os._exit(0) if pid==0 else (print(pid,flush=True), time.sleep(5))')
+          $zsi.RedirectStandardOutput = $true
+          $zParent = [Diagnostics.Process]::Start($zsi)
+          $zpid = [int]($zParent.StandardOutput.ReadLine().Trim())
+          $zDeadline = [DateTime]::UtcNow.AddSeconds(5)
+          $zBirth = $null
+          while ([DateTime]::UtcNow -lt $zDeadline) {
+            if (Test-Path ('/proc/' + $zpid + '/stat')) {
+              $zstat = [IO.File]::ReadAllText('/proc/' + $zpid + '/stat')
+              $zfields = $zstat.Substring($zstat.LastIndexOf(') ') + 2) -split ' '
+              if ($zfields[0] -in @('Z','X')) { $zBirth = 'linux:' + $zfields[19]; break }
+            }
+            Start-Sleep -Milliseconds 10
+          }
+          Assert-Spec009Condition ($null -ne $zBirth) 'LINUX_ZOMBIE_NOT_OBSERVED'
+          $zMatching = [pscustomobject]@{pid=$zpid;incarnation='z';started=$zBirth}
+          $zMismatched = [pscustomobject]@{pid=$zpid;incarnation='z';started='different-birth-stamp'}
+          Assert-Spec009Condition (Test-Spec009ProcessClosed -Identity $zMatching) 'LINUX_ZOMBIE_MATCHING_BIRTH_NOT_CLOSED'
+          Assert-Spec009Condition (-not (Test-Spec009ProcessClosed -Identity $zMismatched)) 'LINUX_ZOMBIE_WRONG_BIRTH_FALSELY_CLOSED'
+        } finally {
+          if ($zParent) {
+            try { $zParent.Kill($true); $zParent.WaitForExit(2000) | Out-Null } catch {}
+          }
         }
       } else {
         # 5. Stale probe after real exit (HasExited=false) must re-observe kernel absence -> 0.
