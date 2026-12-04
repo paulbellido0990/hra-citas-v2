@@ -237,14 +237,14 @@ it.each([100, 3])(
             started = performance.now();
           let peakLocks = 0,
             maxTransactionMs = 0,
-            maxBlockers = 0;
-          const waits: Record<string, number> = {};
+            maxBlockers: number | null = population === 3 ? 0 : null;
+          const waits: Record<string, number> | null = population === 3 ? {} : null;
           let peak = 0,
             observing: Promise<void> | undefined;
           const observeSql =
             population === 3
               ? "SELECT count(*)::int AS n,current_setting('max_connections')::int AS maximum,count(*) FILTER(WHERE wait_event_type='Lock')::int AS locks,coalesce(max(extract(epoch FROM clock_timestamp()-xact_start)*1000),0)::float AS transaction_ms,max(cardinality(pg_blocking_pids(pid)))::int AS blockers,jsonb_object_agg(pid::text,coalesce(wait_event_type,'CPU')||':'||coalesce(wait_event,'active')) AS waits FROM pg_stat_activity"
-              : "SELECT count(*)::int AS n,current_setting('max_connections')::int AS maximum,count(*) FILTER(WHERE wait_event_type='Lock')::int AS locks,coalesce(max(extract(epoch FROM clock_timestamp()-xact_start)*1000),0)::float AS transaction_ms,0::int AS blockers,'{}'::jsonb AS waits FROM pg_stat_activity";
+              : "SELECT count(*)::int AS n,current_setting('max_connections')::int AS maximum,count(*) FILTER(WHERE wait_event_type='Lock')::int AS locks,coalesce(max(extract(epoch FROM clock_timestamp()-xact_start)*1000),0)::float AS transaction_ms,NULL::int AS blockers,NULL::jsonb AS waits FROM pg_stat_activity";
           const observe = () => {
             if (observing) return;
             observing = f.client
@@ -253,9 +253,11 @@ it.each([100, 3])(
                 peak = Math.max(peak, result.rows[0].n);
                 peakLocks = Math.max(peakLocks, result.rows[0].locks);
                 maxTransactionMs = Math.max(maxTransactionMs, result.rows[0].transaction_ms);
-                maxBlockers = Math.max(maxBlockers, result.rows[0].blockers);
-                for (const wait of Object.values(result.rows[0].waits as Record<string, string>))
-                  waits[wait] = (waits[wait] ?? 0) + 1;
+                if (result.rows[0].blockers !== null)
+                  maxBlockers = Math.max(maxBlockers ?? 0, result.rows[0].blockers);
+                if (waits && result.rows[0].waits)
+                  for (const wait of Object.values(result.rows[0].waits as Record<string, string>))
+                    waits[wait] = (waits[wait] ?? 0) + 1;
                 expect(result.rows[0].maximum).toBe(80);
               })
               .finally(() => {
