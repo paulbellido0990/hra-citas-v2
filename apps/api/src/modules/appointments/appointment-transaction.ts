@@ -13,7 +13,10 @@ import {
 } from '../../shared/http/idempotency.middleware.js';
 import { secureCompareHexHashes, hashOpaqueToken } from '../../shared/security/tokens.js';
 import type { PermissionPair } from '../access-control/rbac-policy.js';
-import { authorizeInTransaction, type AccessActor } from '../access-control/transactional-authz.js';
+import {
+  authorizeAndLockInTransaction,
+  type AccessActor,
+} from '../access-control/transactional-authz.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import { lockSchedulingEstablishment } from '../medical-schedules/scheduling-transaction.js';
 
@@ -71,12 +74,19 @@ export async function runAppointmentTransaction<T>(options: {
         const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lock}::bigint)`;
         const targetId = await options.resolveTargetAccount?.(tx);
-        await authorizeInTransaction(tx, actor, permission, clock, { requireMfa, targetId });
+        const locks = await authorizeAndLockInTransaction(tx, actor, permission, clock, {
+          requireMfa,
+          targetId,
+        });
         const establishmentId = await lockSchedulingEstablishment(tx);
         const now =
           options.clock?.() ??
           (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
-        await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa, targetId });
+        await authorizeAndLockInTransaction(tx, actor, permission, () => now, {
+          requireMfa,
+          targetId,
+          locks,
+        });
         const context = { tx, now, establishmentId, barrier, sourceCapture: options.sourceCapture };
         const authorized = await options.authorizeObject(context);
         const prior = await tx.appointmentReceipt.findUnique({

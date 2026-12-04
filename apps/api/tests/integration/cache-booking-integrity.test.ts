@@ -231,6 +231,11 @@ it.each([100, 3])(
             }),
           );
           console.info('SPEC009_CONTENTION_PHASES', JSON.stringify(groups));
+          if (population === 3)
+            expect(
+              groups['409']!.aggregate['phase:held:AUTH']?.count,
+              'revalidate after HRA without reacquiring the four existing locks',
+            ).toBe(2);
           await f.supervise(
             "Write-Spec009Event -Manifest $m -Context $c -Type 'CONTENTION_PHASES' -Data $p.data",
             { data: groups },
