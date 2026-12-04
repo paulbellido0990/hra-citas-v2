@@ -503,12 +503,13 @@ export async function startSpec009TwoApis(
       if (guardWork || closing) return;
       guardWork = (async () => {
         const query = {
-          text: 'SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database()',
+          text: 'SELECT count(*)::int AS n, EXISTS(SELECT 1 FROM report_admission_guard WHERE token IS NOT NULL) AS busy FROM pg_stat_activity WHERE datname=current_database()',
           query_timeout: 750,
         };
-        const sample = await f.client.query<{ n: number }>(query);
+        const sample = await f.client.query<{ n: number; busy: boolean }>(query);
         physical.peak = Math.max(physical.peak, sample.rows[0]!.n);
         physical.samples++;
+        if (!sample.rows[0]!.busy) return;
         await f.supervise(
           `. (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-guard-supervisor.ps1')
           foreach($instance in $p.instances) {

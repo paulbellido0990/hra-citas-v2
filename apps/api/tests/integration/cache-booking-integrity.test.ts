@@ -168,7 +168,7 @@ it.each([100, 3])(
         let actors!: Awaited<ReturnType<typeof seedSpec009Actors>>;
         const apis = await startSpec009TwoApis(f, {
           cacheMode: 'shared',
-          traceContention: true,
+          traceContention: population === 3,
           prepare: async () => {
             actors = await seedSpec009Actors(f, population);
           },
@@ -232,7 +232,7 @@ it.each([100, 3])(
               periods: number('nr_throttled'),
             };
           };
-          await apis.traceStart();
+          if (population === 3) await apis.traceStart();
           const cpuBefore = await cpu(),
             started = performance.now();
           let peakLocks = 0,
@@ -241,12 +241,14 @@ it.each([100, 3])(
           const waits: Record<string, number> = {};
           let peak = 0,
             observing: Promise<void> | undefined;
+          const observeSql =
+            population === 3
+              ? "SELECT count(*)::int AS n,current_setting('max_connections')::int AS maximum,count(*) FILTER(WHERE wait_event_type='Lock')::int AS locks,coalesce(max(extract(epoch FROM clock_timestamp()-xact_start)*1000),0)::float AS transaction_ms,max(cardinality(pg_blocking_pids(pid)))::int AS blockers,jsonb_object_agg(pid::text,coalesce(wait_event_type,'CPU')||':'||coalesce(wait_event,'active')) AS waits FROM pg_stat_activity"
+              : "SELECT count(*)::int AS n,current_setting('max_connections')::int AS maximum,count(*) FILTER(WHERE wait_event_type='Lock')::int AS locks,coalesce(max(extract(epoch FROM clock_timestamp()-xact_start)*1000),0)::float AS transaction_ms,0::int AS blockers,'{}'::jsonb AS waits FROM pg_stat_activity";
           const observe = () => {
             if (observing) return;
             observing = f.client
-              .query(
-                "SELECT count(*)::int AS n,current_setting('max_connections')::int AS maximum,count(*) FILTER(WHERE wait_event_type='Lock')::int AS locks,coalesce(max(extract(epoch FROM clock_timestamp()-xact_start)*1000),0)::float AS transaction_ms,max(cardinality(pg_blocking_pids(pid)))::int AS blockers,jsonb_object_agg(pid::text,coalesce(wait_event_type,'CPU')||':'||coalesce(wait_event,'active')) AS waits FROM pg_stat_activity",
-              )
+              .query(observeSql)
               .then((result) => {
                 peak = Math.max(peak, result.rows[0].n);
                 peakLocks = Math.max(peakLocks, result.rows[0].locks);
@@ -260,7 +262,7 @@ it.each([100, 3])(
                 observing = undefined;
               });
           };
-          const timer = setInterval(observe, 10);
+          const timer = setInterval(observe, population === 3 ? 10 : 50);
           observe();
           let responses: Awaited<ReturnType<typeof spec009Exchange>>[];
           try {
@@ -280,7 +282,7 @@ it.each([100, 3])(
             clearInterval(timer);
             await observing;
           }
-          const trace = await apis.traceStop();
+          const trace = population === 3 ? await apis.traceStop() : [];
           const groups = Object.fromEntries(
             [201, 409, 503].map((status) => {
               const ids = new Set(
@@ -339,9 +341,18 @@ it.each([100, 3])(
           }, {});
           const elapsed = performance.now() - started,
             cpuAfter = await cpu();
+          const confirmed = (
+            await f.client.query(`SELECT
+            (SELECT count(*)::int FROM appointments WHERE state='CONFIRMED') AS appointments,
+            (SELECT count(*)::int FROM appointment_occupancies) AS occupancies,
+            (SELECT count(*)::int FROM appointment_tickets) AS tickets,
+            (SELECT count(*)::int FROM appointment_receipts) AS receipts,
+            (SELECT count(*)::int FROM appointment_events WHERE kind='CONFIRMED') AS events`)
+          ).rows[0];
           const telemetry = {
             population,
             statuses,
+            confirmed,
             peak,
             peakLocks,
             maxTransactionMs,
@@ -357,6 +368,13 @@ it.each([100, 3])(
             "Write-Spec009Event -Manifest $m -Context $c -Type 'CONTENTION_OBSERVED' -Data $p.data",
             { data: telemetry },
           );
+          expect(confirmed).toEqual({
+            appointments: 1,
+            occupancies: 1,
+            tickets: 1,
+            receipts: 1,
+            events: 1,
+          });
           expect(
             statuses,
             '100 legitimate concurrent contenders; technical/saturation results are not conflicts',
@@ -368,21 +386,6 @@ it.each([100, 3])(
           ).toBe(true);
           expect(peak).toBeGreaterThan(1);
           expect(peak).toBeLessThanOrEqual(80);
-          const confirmed = (
-            await f.client.query(`SELECT
-            (SELECT count(*)::int FROM appointments WHERE state='CONFIRMED') AS appointments,
-            (SELECT count(*)::int FROM appointment_occupancies) AS occupancies,
-            (SELECT count(*)::int FROM appointment_tickets) AS tickets,
-            (SELECT count(*)::int FROM appointment_receipts) AS receipts,
-            (SELECT count(*)::int FROM appointment_events WHERE kind='CONFIRMED') AS events`)
-          ).rows[0];
-          expect(confirmed).toEqual({
-            appointments: 1,
-            occupancies: 1,
-            tickets: 1,
-            receipts: 1,
-            events: 1,
-          });
           if (population === 100) return;
           const winner = responses!.findIndex((r) => r.status === 201),
             actor = actors.patients[winner]!,
