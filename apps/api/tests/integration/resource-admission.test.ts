@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
+import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app.js';
@@ -339,3 +340,99 @@ it('retains a timed out real checkout through its late arrival and independent f
     }
   });
 }, 120000);
+
+it('maps physical checkout rejection to capacity without releasing an unknown SQL lease', async () => {
+  const { createDatabaseContext } = await import(prismaPath);
+  const { ResourceBusy } = await import(admissionPath);
+  const native = vi
+    .spyOn(Pool.prototype, 'connect')
+    .mockImplementation((() =>
+      Promise.reject(
+        new Error('Connection terminated due to connection timeout'),
+      )) as typeof Pool.prototype.connect);
+  const runId = randomUUID();
+  const db = createDatabaseContext(
+    'postgresql://synthetic:synthetic@127.0.0.1:65534/hra_test_spec009_' +
+      runId.replaceAll('-', ''),
+    { resources: { runId, instanceId: randomUUID() } },
+  );
+  try {
+    await db.resources!.scope('foreground', async () => {
+      await expect(db.pool.connect()).rejects.toBeInstanceOf(ResourceBusy);
+      expect(db.resources!.capacityFailed()).toBe(true);
+    });
+    expect(db.resources!.snapshot().pendingCleanup).toBe(1);
+    expect(db.resources!.snapshot().sql.foreground).toBe(1);
+    expect(native).toHaveBeenCalledTimes(1);
+  } finally {
+    await db.disconnect();
+    native.mockRestore();
+  }
+});
+
+it.each(['physical-rejection', 'expired-handoff', 'identity-rejection'] as const)(
+  'returns correlated no-store 503 when Prisma wraps %s session checkout failure',
+  async (mode) => {
+    const { createDatabaseContext } = await import(prismaPath);
+    const identityRead = vi.fn(async () => {
+      throw new Error('Connection terminated unexpectedly');
+    });
+    const client = Object.assign(new EventEmitter(), {
+      connection: new EventEmitter(),
+      query: identityRead,
+      release: () => queueMicrotask(() => client.emit('end')),
+    });
+    const native = vi
+      .spyOn(Pool.prototype, 'connect')
+      .mockImplementation((() =>
+        mode === 'identity-rejection'
+          ? Promise.resolve(client as unknown as PoolClient)
+          : Promise.reject(
+              new Error('Connection terminated due to connection timeout'),
+            )) as typeof Pool.prototype.connect);
+    const runId = randomUUID(),
+      url =
+        'postgresql://synthetic:synthetic@127.0.0.1:65534/hra_test_spec009_' +
+        runId.replaceAll('-', '');
+    const db = createDatabaseContext(url, { resources: { runId, instanceId: randomUUID() } });
+    const reserveOriginal = db.resources!.reserve.bind(db.resources);
+    const reserve =
+      mode === 'expired-handoff'
+        ? vi.spyOn(db.resources!, 'reserve').mockImplementation(async () => {
+            const token = await reserveOriginal();
+            Object.defineProperty(token, 'deadline', { value: performance.now() - 1 });
+            return token;
+          })
+        : undefined;
+    const created = createApp({
+      db,
+      env: parseEnv({
+        NODE_ENV: 'test',
+        DATABASE_URL: url,
+        CSRF_SECRET: 'synthetic-admission-only-'.repeat(2),
+        MFA_ENCRYPTION_KEY: 'a'.repeat(64),
+        COOKIE_SECURE: 'false',
+      }),
+      logger: createLogger({ level: 'silent' }),
+    });
+    try {
+      const correlation = randomUUID();
+      const response = await request(created.app)
+        .get('/api/v1/auth/me')
+        .set('Cookie', 'hra_sid=synthetic-session-only')
+        .set('x-correlation-id', correlation);
+      expect(response.status).toBe(503);
+      expect(response.body.code).toBe('SERVICE_UNAVAILABLE');
+      expect(response.body.correlationId).toBe(correlation);
+      expect(response.headers['retry-after']).toBe('1');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(db.resources!.snapshot().pendingCleanup).toBe(mode === 'expired-handoff' ? 0 : 1);
+      expect(native).toHaveBeenCalledTimes(mode === 'expired-handoff' ? 0 : 1);
+    } finally {
+      await created.drainBackgroundWork();
+      await db.disconnect();
+      reserve?.mockRestore();
+      native.mockRestore();
+    }
+  },
+);

@@ -30,6 +30,7 @@ for (const fault of ['pause', 'stop'] as const) {
               (await spec009Exchange(api, actors.patient.cookie, '/catalogs/specialties')).status,
             ).toBe(200);
           await waitSpec009Envelope(f, 'specialties');
+          await Promise.all([apis.inspectCache(0, true), apis.inspectCache(1, true)]);
           await f.redisControl(fault);
           faulty = true;
           const t0 = performance.now();
@@ -49,6 +50,10 @@ for (const fault of ['pause', 'stop'] as const) {
             'SPEC009_RESILIENCE_FAILURES',
             JSON.stringify((await apis.inspectCache(0)).failures),
           );
+          expect(
+            (await apis.inspectCache(0)).pressure.originActive,
+            'Redis failure must use the original canonical SQL path, not reconstruct a cache candidate',
+          ).toBe(0);
           for (const row of responses) {
             expect(row.response.status).toBe(200);
             expect(row.elapsed).toBeLessThanOrEqual(1000);
@@ -280,11 +285,13 @@ it('T055 healthy Redis cannot serve a protected hot representation during a prim
         expect(performance.now() - readyAt).toBeLessThanOrEqual(5000);
         expect((await apis.inspectCache(0)).cache?.health?.state).toBe('NORMAL');
         expect(gate.arrived(), 'SQL authority must precede any protected cache GET').toBe(false);
-        expect(status === undefined || status >= 500).toBe(true);
+        expect(status === undefined || status === 503).toBe(true);
         cancellation.abort();
         const result = await pending;
-        if ('body' in result) expect(result.body).not.toHaveProperty('items');
-        else expect(result.aborted).toBe(true);
+        if ('body' in result) {
+          expect(result.body).not.toHaveProperty('items');
+          expect(result.body.code).toBe('SERVICE_UNAVAILABLE');
+        } else expect(result.aborted).toBe(true);
         gate.cancel();
         gate = undefined;
         await f.pausePostgres(false);

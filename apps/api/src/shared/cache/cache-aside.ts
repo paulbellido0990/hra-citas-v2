@@ -228,6 +228,10 @@ export class CacheAside {
     if (!initial) return (await this.snapshot(reader)).value;
     if (!this.health.usable) return this.uncached(reader);
     const raw = await new CacheReadAttempt(this.redis).get(this.key(initial));
+    // A failed transport has already discarded publication and marked this
+    // instance degraded. Re-enter the original authorized SQL path; a fresh
+    // cache candidate and its extra generation/final transactions are unused.
+    if (!this.health.usable) return this.uncached(reader);
     let envelope = decodeCacheEnvelope(raw, initial.context, this.now(initial));
     if (raw !== null && !envelope) this.publisher.enqueueDeletion(this.key(initial));
     let origin: Source<T> | undefined;

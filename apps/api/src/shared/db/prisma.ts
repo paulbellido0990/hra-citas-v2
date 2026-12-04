@@ -92,10 +92,14 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
   });
   async function checkout(): Promise<PoolClient> {
     const scope = resources.current();
+    const unavailable = () => {
+      if (scope) scope.tracker.capacityFailure = true;
+      return new ResourceBusy();
+    };
     const token = await resources.reserve();
     if (scope?.signal?.aborted || performance.now() >= token.deadline) {
       token.complete();
-      throw new ResourceBusy();
+      throw unavailable();
     }
     return new Promise<PoolClient>((resolve, reject) => {
       let client: PoolClient | undefined,
@@ -117,7 +121,7 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
       };
       const abort = () => {
         discard();
-        finish(new ResourceBusy());
+        finish(unavailable());
       };
       const timer = setTimeout(abort, Math.max(0, token.deadline - performance.now()));
       scope?.signal?.addEventListener('abort', abort, { once: true });
@@ -171,15 +175,18 @@ function managePool(pool: Pool, resources: ResourceAdmission) {
             }
             token.identity = current.identity;
             finish();
-          } catch (error) {
+          } catch {
             discard();
-            finish(error);
+            finish(unavailable());
           }
         },
-        (error) => {
+        () => {
           scope?.signal?.removeEventListener('abort', abort);
           token.pending();
-          finish(error);
+          // No application SQL began. Physical checkout failure is service
+          // unavailability; the unproven lease remains charged, including
+          // when Prisma wraps this error before the HTTP boundary.
+          finish(unavailable());
         },
       );
     });
