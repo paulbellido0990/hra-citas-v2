@@ -115,7 +115,9 @@ export async function createPatientPortalTestDatabase() {
   }
 }
 
-export async function readMailpitMessageCount(mailpitBaseUrl = 'http://127.0.0.1:8025') {
+export async function readMailpitMessageCount(
+  mailpitBaseUrl = `http://127.0.0.1:${process.env.MAILPIT_UI_PORT ?? '8025'}`,
+) {
   const response = await fetch(mailpitBaseUrl + '/api/v1/messages?limit=1');
   if (!response.ok) {
     throw new Error(`Mailpit unreachable at ${mailpitBaseUrl}: HTTP ${response.status}`);
