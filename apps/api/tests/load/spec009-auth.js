@@ -1,3 +1,4 @@
+/* global process, fetch, AbortSignal, setTimeout */
 import { writeFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 

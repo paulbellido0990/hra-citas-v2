@@ -82,7 +82,11 @@ const WINDOW_MS = 5 * 60_000;
 const MAX_OPERATIONS = 32;
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 const STATIC_OP_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const FAMILIES: readonly [CacheFamily, CacheFamily, CacheFamily] = ['specialties', 'rooms', 'offer'];
+const FAMILIES: readonly [CacheFamily, CacheFamily, CacheFamily] = [
+  'specialties',
+  'rooms',
+  'offer',
+];
 
 function emptyFamily(family: CacheFamily): CacheFamilyCounters {
   return {

@@ -119,16 +119,8 @@ describe('T072/T073/T074 diagnostics negotiation integration & bounds', () => {
         },
         data: { revokedAt: new Date() },
       });
-      await web
-        .get(ROUTE)
-        .set('Cookie', readerCookie)
-        .set('Accept', VENDOR)
-        .expect(403);
-      await web
-        .get(ROUTE)
-        .set('Cookie', readerCookie)
-        .set('Accept', 'text/html')
-        .expect(403);
+      await web.get(ROUTE).set('Cookie', readerCookie).set('Accept', VENDOR).expect(403);
+      await web.get(ROUTE).set('Cookie', readerCookie).set('Accept', 'text/html').expect(403);
     } finally {
       await f.dispose();
     }

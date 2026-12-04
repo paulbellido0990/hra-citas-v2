@@ -161,7 +161,17 @@ describe('T080/T081/T082/T083 Preflight Intensive/Ready, legal offer matrix, bou
       const okManifest = makeManifest(dir, runId, owner);
       const { stdout: intOut } = await execFileAsync(
         pwshBinary(),
-        ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Intensive', '-Manifest', okManifest],
+        [
+          '-NoProfile',
+          '-File',
+          harnessScript,
+          '-Mode',
+          'Preflight',
+          '-Stage',
+          'Intensive',
+          '-Manifest',
+          okManifest,
+        ],
         {
           env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
           timeout: 20_000,
@@ -171,7 +181,17 @@ describe('T080/T081/T082/T083 Preflight Intensive/Ready, legal offer matrix, bou
 
       const { stdout: readyOut } = await execFileAsync(
         pwshBinary(),
-        ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Ready', '-Manifest', okManifest],
+        [
+          '-NoProfile',
+          '-File',
+          harnessScript,
+          '-Mode',
+          'Preflight',
+          '-Stage',
+          'Ready',
+          '-Manifest',
+          okManifest,
+        ],
         {
           env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
           timeout: 20_000,
@@ -212,9 +232,24 @@ describe('T080/T081/T082/T083 Preflight Intensive/Ready, legal offer matrix, bou
         await expect(
           execFileAsync(
             pwshBinary(),
-            ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Intensive', '-Manifest', m],
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Preflight',
+              '-Stage',
+              'Intensive',
+              '-Manifest',
+              m,
+            ],
             {
-              env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
+              env: {
+                ...process.env,
+                NODE_ENV: 'test',
+                SPEC009_RUN_ID: runId,
+                SPEC009_OWNER: owner,
+              },
               timeout: 20_000,
             },
           ),
@@ -247,9 +282,24 @@ describe('T080/T081/T082/T083 Preflight Intensive/Ready, legal offer matrix, bou
         await expect(
           execFileAsync(
             pwshBinary(),
-            ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Ready', '-Manifest', m],
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Preflight',
+              '-Stage',
+              'Ready',
+              '-Manifest',
+              m,
+            ],
             {
-              env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
+              env: {
+                ...process.env,
+                NODE_ENV: 'test',
+                SPEC009_RUN_ID: runId,
+                SPEC009_OWNER: owner,
+              },
               timeout: 20_000,
             },
           ),

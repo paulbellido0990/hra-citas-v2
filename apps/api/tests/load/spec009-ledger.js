@@ -82,7 +82,11 @@ export function validateClockCalibration(clock) {
   if (!clock || clock.accredited !== true) reasons.push('CLOCK_NOT_ACCREDITED');
   if (clock?.jumped === true) reasons.push('CLOCK_JUMP_DETECTED');
   if (clock?.regressed === true) reasons.push('CLOCK_REGRESSION_DETECTED');
-  if (typeof clock?.maxDriftMs !== 'number' || !Number.isFinite(clock.maxDriftMs) || clock.maxDriftMs < 0) {
+  if (
+    typeof clock?.maxDriftMs !== 'number' ||
+    !Number.isFinite(clock.maxDriftMs) ||
+    clock.maxDriftMs < 0
+  ) {
     reasons.push('CLOCK_DRIFT_UNPROVEN');
   }
   return { valid: reasons.length === 0, reasons };
@@ -131,13 +135,13 @@ export function createLedgerCollector(expectedRunId) {
       throw new Error(`LEDGER_DISCORDANT_DUPLICATE:${dedupeKey}`);
     }
     seen.set(dedupeKey, canonical);
-    log.push(structuredClone(event));
+    log.push(JSON.parse(JSON.stringify(event)));
     return { accepted: true, duplicate: false };
   }
 
   return {
     append,
-    events: () => log.map((e) => structuredClone(e)),
+    events: () => log.map((e) => JSON.parse(JSON.stringify(e))),
     size: () => log.length,
   };
 }

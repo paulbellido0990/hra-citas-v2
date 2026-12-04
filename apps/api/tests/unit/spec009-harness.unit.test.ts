@@ -208,7 +208,12 @@ describe('T076/T078/T079 harness Collect/Reconcile/I4 failure & custody separati
           pwshBinary(),
           ['-NoProfile', '-File', harnessScript, '-Mode', 'Collect', '-Manifest', manifestPath],
           {
-            env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: otherRun, SPEC009_OWNER: owner },
+            env: {
+              ...process.env,
+              NODE_ENV: 'test',
+              SPEC009_RUN_ID: otherRun,
+              SPEC009_OWNER: owner,
+            },
             timeout: 20_000,
           },
         ),

@@ -24,11 +24,7 @@ export type OperationalOutcome =
   | 'UNCERTAIN';
 
 export type DurableOutcome =
-  | 'NOT_APPLICABLE'
-  | 'UNRESOLVED'
-  | 'CONFIRMED'
-  | 'NOT_CONFIRMED'
-  | 'INTEGRITY_VIOLATION';
+  'NOT_APPLICABLE' | 'UNRESOLVED' | 'CONFIRMED' | 'NOT_CONFIRMED' | 'INTEGRITY_VIOLATION';
 
 export type AcceptanceClass = 'SUCCESS' | 'LEGITIMATE_CONFLICT' | 'T' | 'S' | 'OUTSIDE_C';
 

@@ -98,9 +98,7 @@ export async function seedSpec009BoundedPerformanceFixture(
   const pool = new Pool({ connectionString, max: 2, connectionTimeoutMillis: 2000 });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
-    const [bootstrap] = await prisma.$queryRaw<
-      Array<{ generations: number; guard_slots: number }>
-    >`
+    const [bootstrap] = await prisma.$queryRaw<Array<{ generations: number; guard_slots: number }>>`
       SELECT
         (SELECT count(*)::int FROM cache_generations) AS generations,
         (SELECT count(*)::int FROM report_admission_guard) AS guard_slots

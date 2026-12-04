@@ -91,9 +91,9 @@ describe('T075/T077/T079 A1/A2 exact integer evaluator and append-only EMIT/FIN/
     expect(collector.append({ ...emit1 })).toEqual({ accepted: true, duplicate: true });
 
     // Discordant duplicate for same attemptId -> rejected
-    expect(() =>
-      collector.append({ ...emit1, operationId: 'listAvailability' }),
-    ).toThrow(/LEDGER_DISCORDANT_DUPLICATE/);
+    expect(() => collector.append({ ...emit1, operationId: 'listAvailability' })).toThrow(
+      /LEDGER_DISCORDANT_DUPLICATE/,
+    );
 
     // 2. FIN arriving AFTER cut for attempt emitted BEFORE cut -> stays IN cohort!
     collector.append({
@@ -267,8 +267,12 @@ describe('T075/T077/T079 A1/A2 exact integer evaluator and append-only EMIT/FIN/
     ).toContain('DROPPED_ITERATIONS');
 
     expect(
-      validateClockCalibration({ accredited: false, maxDriftMs: 0, jumped: false, regressed: false })
-        .valid,
+      validateClockCalibration({
+        accredited: false,
+        maxDriftMs: 0,
+        jumped: false,
+        regressed: false,
+      }).valid,
     ).toBe(false);
     expect(
       validateClockCalibration({ accredited: true, maxDriftMs: 2, jumped: true, regressed: false })

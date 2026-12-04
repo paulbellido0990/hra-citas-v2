@@ -1,10 +1,7 @@
+/* global __ENV, __VU, __ITER */
 import http from 'k6/http';
 import { sleep } from 'k6';
-import {
-  buildEmitEvent,
-  buildFinEvent,
-  buildMacrocycle21_6_3,
-} from './spec009-ledger.js';
+import { buildEmitEvent, buildFinEvent, buildMacrocycle21_6_3 } from './spec009-ledger.js';
 
 export const PROFILE_C_CONTRACT = Object.freeze({
   profile: 'C',

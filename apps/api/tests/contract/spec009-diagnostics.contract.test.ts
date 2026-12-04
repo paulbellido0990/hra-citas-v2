@@ -79,13 +79,15 @@ describe('T072/T073/T074 A3 Accept negotiation contract & closed schema', () => 
       ok: false,
       status: 406,
     });
-    expect(
-      negotiateDiagnosticsAccept(['application/json;q=1', 'application/json;q=0']),
-    ).toEqual({ ok: false, status: 406 });
+    expect(negotiateDiagnosticsAccept(['application/json;q=1', 'application/json;q=0'])).toEqual({
+      ok: false,
+      status: 406,
+    });
     // Compatible vs incompatible parameters
-    expect(
-      negotiateDiagnosticsAccept('application/json;profile=x, */*;q=0'),
-    ).toEqual({ ok: false, status: 406 });
+    expect(negotiateDiagnosticsAccept('application/json;profile=x, */*;q=0')).toEqual({
+      ok: false,
+      status: 406,
+    });
     expect(
       negotiateDiagnosticsAccept(`${VENDOR};charset=utf-8;q=0.7, application/json;q=0.7`),
     ).toEqual({ ok: true, variant: 'vendor' });
@@ -163,9 +165,14 @@ describe('T072/T073/T074 A3 Accept negotiation contract & closed schema', () => 
         .expect('Cache-Control', 'no-store');
       expect(legacy.headers['content-type']).toMatch(/^application\/json; charset=utf-8/i);
       expect(legacy.headers['vary']).toMatch(/\bAccept\b/i);
-      expect(Object.keys(legacy.body).sort()).toEqual(
-        ['cut', 'instance', 'series', 'startedAt', 'windowEnd', 'windowStart'],
-      );
+      expect(Object.keys(legacy.body).sort()).toEqual([
+        'cut',
+        'instance',
+        'series',
+        'startedAt',
+        'windowEnd',
+        'windowStart',
+      ]);
 
       // Vendor representation validated strictly against closed performance.schema.json
       const vendor = await web
@@ -178,8 +185,12 @@ describe('T072/T073/T074 A3 Accept negotiation contract & closed schema', () => 
         /^application\/vnd\.hra\.performance\.v1\+json; charset=utf-8/i,
       );
       expect(vendor.headers['vary']).toMatch(/\bAccept\b/i);
-      expect(validatePerformance(vendor.body), ajv.errorsText(validatePerformance.errors)).toBe(true);
-      expect(Buffer.byteLength(JSON.stringify(vendor.body), 'utf8')).toBeLessThanOrEqual(256 * 1024);
+      expect(validatePerformance(vendor.body), ajv.errorsText(validatePerformance.errors)).toBe(
+        true,
+      );
+      expect(Buffer.byteLength(JSON.stringify(vendor.body), 'utf8')).toBeLessThanOrEqual(
+        256 * 1024,
+      );
       expect(vendor.body.operations.length).toBeLessThanOrEqual(32);
       expect(JSON.stringify(vendor.body)).not.toContain('PRIVATE_SENTINEL_12345');
     } finally {

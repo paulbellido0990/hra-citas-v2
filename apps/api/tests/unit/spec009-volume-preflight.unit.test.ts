@@ -131,7 +131,17 @@ describe('T067/T068 Preflight -Stage Volume (I5 stage 2)', () => {
       const manifestPath = makeVolumeManifest(dir, runId, owner);
       const { stdout } = await execFileAsync(
         pwshBinary(),
-        ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Volume', '-Manifest', manifestPath],
+        [
+          '-NoProfile',
+          '-File',
+          harnessScript,
+          '-Mode',
+          'Preflight',
+          '-Stage',
+          'Volume',
+          '-Manifest',
+          manifestPath,
+        ],
         {
           env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
           timeout: 20_000,
@@ -171,7 +181,17 @@ describe('T067/T068 Preflight -Stage Volume (I5 stage 2)', () => {
       await expect(
         execFileAsync(
           pwshBinary(),
-          ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Volume', '-Manifest', manifestPath],
+          [
+            '-NoProfile',
+            '-File',
+            harnessScript,
+            '-Mode',
+            'Preflight',
+            '-Stage',
+            'Volume',
+            '-Manifest',
+            manifestPath,
+          ],
           {
             env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
             timeout: 20_000,
@@ -193,9 +213,24 @@ describe('T067/T068 Preflight -Stage Volume (I5 stage 2)', () => {
         await expect(
           execFileAsync(
             pwshBinary(),
-            ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Volume', '-Manifest', badRulesManifest],
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Preflight',
+              '-Stage',
+              'Volume',
+              '-Manifest',
+              badRulesManifest,
+            ],
             {
-              env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
+              env: {
+                ...process.env,
+                NODE_ENV: 'test',
+                SPEC009_RUN_ID: runId,
+                SPEC009_OWNER: owner,
+              },
               timeout: 20_000,
             },
           ),
@@ -213,9 +248,24 @@ describe('T067/T068 Preflight -Stage Volume (I5 stage 2)', () => {
         await expect(
           execFileAsync(
             pwshBinary(),
-            ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Volume', '-Manifest', reducedTargetManifest],
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Preflight',
+              '-Stage',
+              'Volume',
+              '-Manifest',
+              reducedTargetManifest,
+            ],
             {
-              env: { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner },
+              env: {
+                ...process.env,
+                NODE_ENV: 'test',
+                SPEC009_RUN_ID: runId,
+                SPEC009_OWNER: owner,
+              },
               timeout: 20_000,
             },
           ),

@@ -3,8 +3,7 @@ export const DIAGNOSTICS_VENDOR_MEDIA_TYPE = 'application/vnd.hra.performance.v1
 
 export type DiagnosticsVariant = 'json' | 'vendor';
 export type AcceptNegotiationResult =
-  | { ok: true; variant: DiagnosticsVariant }
-  | { ok: false; status: 400 | 406 };
+  { ok: true; variant: DiagnosticsVariant } | { ok: false; status: 400 | 406 };
 
 const TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const Q_VALUE_RE = /^(?:0(?:\.[0-9]{1,3})?|1(?:\.0{1,3})?)$/;
@@ -92,7 +91,10 @@ function parseMediaRange(segment: string): ParsedRange | null {
   const slash = mediaPart.indexOf('/');
   if (slash <= 0 || slash !== mediaPart.lastIndexOf('/')) return null;
   const type = mediaPart.slice(0, slash).trim().toLowerCase();
-  const subtype = mediaPart.slice(slash + 1).trim().toLowerCase();
+  const subtype = mediaPart
+    .slice(slash + 1)
+    .trim()
+    .toLowerCase();
   if (!TOKEN_RE.test(type) || !TOKEN_RE.test(subtype)) return null;
   if (type === '*' && subtype !== '*') return null;
 
@@ -187,8 +189,7 @@ export function negotiateDiagnosticsAccept(
   ];
 
   let best:
-    | { variant: DiagnosticsVariant; q: number; tier: number; compatibleParams: number }
-    | undefined;
+    { variant: DiagnosticsVariant; q: number; tier: number; compatibleParams: number } | undefined;
 
   for (const candidate of candidates) {
     let bestTier = -1;
@@ -200,9 +201,7 @@ export function negotiateDiagnosticsAccept(
       const matches =
         range.tier === 0 ||
         (range.tier === 1 && range.type === candidate.type) ||
-        (range.tier === 2 &&
-          range.type === candidate.type &&
-          range.subtype === candidate.subtype);
+        (range.tier === 2 && range.type === candidate.type && range.subtype === candidate.subtype);
       if (!matches) continue;
 
       if (
@@ -223,8 +222,7 @@ export function negotiateDiagnosticsAccept(
       !best ||
       effectiveQ > best.q ||
       (effectiveQ === best.q &&
-        (bestTier > best.tier ||
-          (bestTier === best.tier && bestParams > best.compatibleParams)))
+        (bestTier > best.tier || (bestTier === best.tier && bestParams > best.compatibleParams)))
     ) {
       best = {
         variant: candidate.variant,

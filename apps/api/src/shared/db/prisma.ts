@@ -70,7 +70,13 @@ function managePool(pool: Pool, resources: ResourceAdmission, observer?: SqlQuer
             if (result && typeof (result as Promise<unknown>).then === 'function') {
               void (result as Promise<unknown>).then(
                 () => {
-                  observer.observeQuery(client, args[0], performance.now() - started, undefined, stage);
+                  observer.observeQuery(
+                    client,
+                    args[0],
+                    performance.now() - started,
+                    undefined,
+                    stage,
+                  );
                 },
                 (err: unknown) => {
                   observer.observeQuery(client, args[0], performance.now() - started, err, stage);

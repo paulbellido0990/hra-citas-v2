@@ -1,3 +1,4 @@
+/* global __ENV, __VU, __ITER */
 import http from 'k6/http';
 import { sleep } from 'k6';
 

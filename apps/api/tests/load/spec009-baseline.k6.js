@@ -1,3 +1,4 @@
+/* global __ENV, __VU, __ITER */
 import http from 'k6/http';
 import { sleep } from 'k6';
 import { buildEmitEvent, buildFinEvent } from './spec009-ledger.js';

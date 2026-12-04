@@ -1,3 +1,4 @@
+/* global __ENV, __VU */
 import http from 'k6/http';
 
 export const PROFILE_D_CONTRACT = Object.freeze({
@@ -26,7 +27,11 @@ export const options = {
 export default function (data) {
   const urls = data?.apiBaseUrls ?? [__ENV.API_URL ?? 'http://127.0.0.1:49152'];
   const targetUrl = urls[(__VU - 1) % urls.length];
-  const actor = data?.actors?.[__VU - 1] ?? { cookie: '', csrfToken: '', idempotencyKey: `d-${__VU}` };
+  const actor = data?.actors?.[__VU - 1] ?? {
+    cookie: '',
+    csrfToken: '',
+    idempotencyKey: `d-${__VU}`,
+  };
   return http.post(
     `${targetUrl}/api/v1/appointments`,
     JSON.stringify({ targetSlotId: data?.targetSlotId ?? '', modality: 'SIS', confirmed: true }),

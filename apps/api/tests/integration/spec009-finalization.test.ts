@@ -544,7 +544,13 @@ it('T095 closes I4 tramo 3/3: controlled ACCEPT failure keeps Collect, Stop and 
     secretFile,
     environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
     closure: { retentionDays: 7, stopIndependentOfAccept: true, preservePendingEvidence: true },
-    versions: { node: '24.23.0', postgres: '16.8', redis: '8.12.0', redisClient: '6.4.0', k6: '2.4.0' },
+    versions: {
+      node: '24.23.0',
+      postgres: '16.8',
+      redis: '8.12.0',
+      redisClient: '6.4.0',
+      k6: '2.4.0',
+    },
     resources: {
       postgres: {
         host: '127.0.0.1',

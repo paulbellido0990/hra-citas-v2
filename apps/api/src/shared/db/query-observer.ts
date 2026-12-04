@@ -72,10 +72,7 @@ export function extractSqlText(queryArg: unknown): string {
   return '';
 }
 
-export function classifySqlStatement(
-  rawSql: string,
-  stage?: SqlOperationCategory,
-): ClassifiedSql {
+export function classifySqlStatement(rawSql: string, stage?: SqlOperationCategory): ClassifiedSql {
   const trimmed = rawSql.trim();
   const upper = trimmed.slice(0, 64).toUpperCase();
   if (/^BEGIN\b/.test(upper) || /^START\s+TRANSACTION\b/.test(upper)) {
@@ -93,8 +90,7 @@ export function classifySqlStatement(
     };
   }
 
-  const isHraLock =
-    /\bhra_establishment\b/i.test(trimmed) && /\bFOR\s+UPDATE\b/i.test(trimmed);
+  const isHraLock = /\bhra_establishment\b/i.test(trimmed) && /\bFOR\s+UPDATE\b/i.test(trimmed);
   const isTriggerDml = triggerTableRegex.test(trimmed);
 
   if (isHraLock) {

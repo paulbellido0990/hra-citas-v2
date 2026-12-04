@@ -122,7 +122,17 @@ it('T069/T070/T071 gates 100000 referrals behind Preflight -Stage Volume and pag
     );
     const { stdout } = await execFileAsync(
       pwshBinary(),
-      ['-NoProfile', '-File', harnessScript, '-Mode', 'Preflight', '-Stage', 'Volume', '-Manifest', manifestPath],
+      [
+        '-NoProfile',
+        '-File',
+        harnessScript,
+        '-Mode',
+        'Preflight',
+        '-Stage',
+        'Volume',
+        '-Manifest',
+        manifestPath,
+      ],
       {
         env: {
           ...process.env,
@@ -152,13 +162,17 @@ it('T069/T070/T071 gates 100000 referrals behind Preflight -Stage Volume and pag
       });
       try {
         const hraId = (
-          await f.client.query<{ id: string }>('SELECT id FROM hra_establishment WHERE singleton_key=1')
+          await f.client.query<{ id: string }>(
+            'SELECT id FROM hra_establishment WHERE singleton_key=1',
+          )
         ).rows[0]!.id;
         const originId = (
           await f.client.query<{ id: string }>('SELECT id FROM referral_origins LIMIT 1')
         ).rows[0]!.id;
         const specialtyId = (
-          await f.client.query<{ id: string }>('SELECT id FROM specialties WHERE is_active=true LIMIT 1')
+          await f.client.query<{ id: string }>(
+            'SELECT id FROM specialties WHERE is_active=true LIMIT 1',
+          )
         ).rows[0]!.id;
         const patientId = (
           await f.client.query<{ id: string }>('SELECT id FROM hospital_records LIMIT 1')
@@ -206,7 +220,13 @@ it('T069/T070/T071 gates 100000 referrals behind Preflight -Stage Volume and pag
 
         // Warm shared catalog cache on both APIs before starting pagination + run concurrent catalog reads
         expect(
-          (await spec009Exchange(apis.instances[0]!, actors.patient.cookie, '/catalogs/specialties?limit=20')).status,
+          (
+            await spec009Exchange(
+              apis.instances[0]!,
+              actors.patient.cookie,
+              '/catalogs/specialties?limit=20',
+            )
+          ).status,
         ).toBe(200);
         await waitSpec009Envelope(f, 'specialties');
 
@@ -234,7 +254,11 @@ it('T069/T070/T071 gates 100000 referrals behind Preflight -Stage Volume and pag
           let turn = 0;
           while (!stopTraffic) {
             const api = apis.instances[turn % 2]!;
-            const res = await spec009Exchange(api, actors.patient.cookie, '/catalogs/specialties?limit=20');
+            const res = await spec009Exchange(
+              api,
+              actors.patient.cookie,
+              '/catalogs/specialties?limit=20',
+            );
             if (res.status === 200) concurrentCatalogHits++;
             turn++;
           }
@@ -265,16 +289,40 @@ it('T069/T070/T071 gates 100000 referrals behind Preflight -Stage Volume and pag
               const suffix = '&cursor=' + encodeURIComponent(reply.body.nextCursor);
               // Invalid cursor, cross-filter cursor, cross-actor cursor, and unauthorized actor rejected across the OTHER API
               expect(
-                (await spec009Exchange(apis.instances[1]!, actors.admission.cookie, basePath + '&cursor=invalid-cursor')).status,
+                (
+                  await spec009Exchange(
+                    apis.instances[1]!,
+                    actors.admission.cookie,
+                    basePath + '&cursor=invalid-cursor',
+                  )
+                ).status,
               ).toBe(400);
               expect(
-                (await spec009Exchange(apis.instances[1]!, actors.admission.cookie, '/admin/referrals?state=ACCEPTED&limit=100' + suffix)).status,
+                (
+                  await spec009Exchange(
+                    apis.instances[1]!,
+                    actors.admission.cookie,
+                    '/admin/referrals?state=ACCEPTED&limit=100' + suffix,
+                  )
+                ).status,
               ).toBe(400);
               expect(
-                (await spec009Exchange(apis.instances[1]!, actors.reviewer.cookie, basePath + suffix)).status,
+                (
+                  await spec009Exchange(
+                    apis.instances[1]!,
+                    actors.reviewer.cookie,
+                    basePath + suffix,
+                  )
+                ).status,
               ).toBe(400);
               expect(
-                (await spec009Exchange(apis.instances[1]!, actors.patient.cookie, basePath + suffix)).status,
+                (
+                  await spec009Exchange(
+                    apis.instances[1]!,
+                    actors.patient.cookie,
+                    basePath + suffix,
+                  )
+                ).status,
               ).toBe(403);
             }
             cursor = (reply.body.nextCursor as string | null) ?? null;
@@ -291,7 +339,10 @@ it('T069/T070/T071 gates 100000 referrals behind Preflight -Stage Volume and pag
         expect(concurrentCatalogHits).toBeGreaterThan(0);
 
         // Private referrals must NEVER be cached in Redis
-        const redisKeys = (await f.redis!.command(['KEYS', `hra:spec009:${f.runId}:v1:*`])) as string[];
+        const redisKeys = (await f.redis!.command([
+          'KEYS',
+          `hra:spec009:${f.runId}:v1:*`,
+        ])) as string[];
         for (const key of redisKeys) {
           expect(key).toMatch(/^hra:spec009:[^:]+:v1:(specialties|rooms|offer):/);
           expect(key).not.toMatch(/referral/i);

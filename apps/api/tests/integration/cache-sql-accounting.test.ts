@@ -242,15 +242,7 @@ describe('T061/T062/T063/T066 net SQL accounting observer (I3)', () => {
       expect(existsSync(sqlObserverScript)).toBe(true);
       const { stdout } = await execFileAsync(
         pwshBinary(),
-        [
-          '-NoProfile',
-          '-File',
-          sqlObserverScript,
-          '-DatabaseUrl',
-          f.connection,
-          '-RunId',
-          f.runId,
-        ],
+        ['-NoProfile', '-File', sqlObserverScript, '-DatabaseUrl', f.connection, '-RunId', f.runId],
         {
           env: {
             ...process.env,
@@ -401,8 +393,9 @@ describe('T061/T062/T063/T066 net SQL accounting observer (I3)', () => {
               const runOff = async () =>
                 runFg(() =>
                   db.prisma.$transaction(async (tx) => {
-                    await withSqlAccountingStage('AUTH_INITIAL', () =>
-                      tx.$queryRaw`SELECT 1 AS auth_ok`,
+                    await withSqlAccountingStage(
+                      'AUTH_INITIAL',
+                      () => tx.$queryRaw`SELECT 1 AS auth_ok`,
                     );
                     return withSqlAccountingStage('CACHE_PAYLOAD', () => loadFamily(tx, family));
                   }),
