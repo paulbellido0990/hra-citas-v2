@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { reconcileSpec009LedgerAgainstSql } from './spec009-load-oracle.js';
 import type { LedgerEvent } from '../load/spec009-ledger.js';
+import { seedSpec009BoundedPerformanceFixture } from '../../prisma/seeds/spec009-performance.seed.js';
+import { preauthenticateSpec009Actors } from '../load/spec009-auth.js';
 import { withSpec009GenerationDatabase } from '../support/test-database-target.js';
 import {
   prepareSpec009Write,
@@ -375,4 +377,350 @@ describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
       { redis: true, twoApis: true },
     );
   }, 120_000);
+
+  it('T095 executes real bounded Mode Run 21/6/3 macrocycle (confirm->reschedule->cancel) against 2 APIs, Collect, Reconcile and controlled ACCEPT failure independently', async () => {
+    await withSpec009GenerationDatabase(
+      async (f) => {
+        const outerDir = mkdtempSync(join(tmpdir(), 'spec009-t095-bounded-'));
+        const runDir = join(outerDir, 'run');
+        const lockDir = join(outerDir, 'locks');
+        mkdirSync(runDir, { recursive: true });
+        mkdirSync(lockDir, { recursive: true });
+        const owner = 'spec009-t095-bounded-test';
+        const apis = await startSpec009TwoApis(f, {
+          cacheMode: 'shared',
+          prepare: async () => {
+            await seedSpec009Actors(f, 2);
+          },
+        });
+        try {
+          // 1. Seed legal offer (42 slots, AM=12/PM=9) + 2 patients + 2 privileged actors (real Argon2id)
+          const seeded = await seedSpec009BoundedPerformanceFixture(f.connection, f.runId, {
+            patientCount: 2,
+            chunkSize: 2,
+            privilegedActors: true,
+            legalOfferSlotsTarget: 42,
+          });
+          // 2. Authenticate via real public HTTP login/CSRF + real TOTP MFA for privileged actors
+          const sessionFile = join(runDir, 'sessions.json');
+          const authed = await preauthenticateSpec009Actors({
+            apiBaseUrls: apis.instances.map((i) => i.url),
+            origin: apis.instances[0]!.origin ?? apis.instances[0]!.url,
+            actors: [
+              ...seeded.patients.map((p) => ({
+                actorOpaque: p.actorOpaque,
+                email: p.email,
+                password: p.password,
+                privileged: false,
+              })),
+              ...seeded.privileged.map((a) => ({
+                actorOpaque: a.actorOpaque,
+                email: a.email,
+                password: a.password,
+                privileged: true,
+              })),
+            ],
+            outputPath: sessionFile,
+            repoRoot,
+          });
+          // Attach disjoint slot partitions to external session file (0o600)
+          writeFileSync(
+            sessionFile,
+            JSON.stringify({
+              generatedAtUtc: new Date().toISOString(),
+              count: authed.sessions.length,
+              sessions: authed.sessions,
+              partitions: seeded.partitions,
+            }),
+            { encoding: 'utf8', mode: 0o600 },
+          );
+
+          const secretFile = join(runDir, 'credentials.json');
+          writeFileSync(secretFile, '{}', 'utf8');
+          const windowStart = new Date(Date.now() - 5_000).toISOString();
+          const windowCut = new Date(Date.now() + 120_000).toISOString();
+          const manifestObj = {
+            manifestVersion: 1,
+            runId: f.runId,
+            owner,
+            codeSha: 'a'.repeat(40),
+            configurationSha: 'b'.repeat(64),
+            runDirectory: runDir,
+            secretFile,
+            sessionFile,
+            origin: apis.instances[0]!.origin ?? apis.instances[0]!.url,
+            environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
+            topology: { instances: 2 },
+            phases: { warmupSeconds: 1, effectiveSeconds: 60, drainMs: 2000 },
+            windows: { startUtc: windowStart, cutUtc: windowCut },
+            clock: { accredited: true, maxDriftMs: 1, jumped: false, regressed: false },
+            closure: {
+              retentionDays: 7,
+              stopIndependentOfAccept: true,
+              preservePendingEvidence: true,
+            },
+            versions: {
+              node: '24.23.0',
+              postgres: '16.8',
+              redis: '8.12.0',
+              redisClient: '6.4.0',
+              k6: '2.4.0',
+            },
+            resources: {
+              postgres: {
+                runId: f.runId,
+                owner,
+                exclusive: true,
+                incarnation: randomUUID(),
+                host: '127.0.0.1',
+                port: Number(new URL(f.connection).port),
+                database: `hra_test_spec009_${f.runId.replaceAll('-', '')}`,
+                container: `spec009-${f.runId}-pg`,
+              },
+              redis: {
+                runId: f.runId,
+                owner,
+                exclusive: true,
+                incarnation: randomUUID(),
+                host: '127.0.0.1',
+                port: 54729,
+                database: 0,
+                namespace: `hra:spec009:${f.runId}:v1`,
+                container: `spec009-${f.runId}-redis`,
+              },
+              apis: apis.instances.map((inst) => ({
+                runId: f.runId,
+                owner,
+                exclusive: true,
+                incarnation: inst.instanceId,
+                host: inst.host,
+                port: inst.port,
+              })),
+            },
+            basicFacts: {
+              cpuCount: 16,
+              memoryBytes: 32 * 1024 ** 3,
+              requiredDiskBytes: 20 * 1024 ** 3,
+              freeDiskBytes: 100 * 1024 ** 3,
+              occupiedPorts: [],
+            },
+            readyFacts: {
+              profile: 'C',
+              activeSessionsCount: 4,
+              expiredSessionsCount: 0,
+              availableOfferSlots: seeded.legalOffer.totalSlots,
+              requiredOfferSlots: 10,
+              bootstrapGenerations: 67,
+              bootstrapGuardSlots: 4,
+              guardsClean: true,
+              clockAccredited: true,
+              manifestImmutable: true,
+              fictitiousHashesDetected: 0,
+            },
+          };
+          const manifestPath = join(outerDir, 'input-manifest.json');
+          writeFileSync(manifestPath, JSON.stringify(manifestObj), 'utf8');
+          const psEnv = {
+            ...process.env,
+            NODE_ENV: 'test',
+            SPEC009_RUN_ID: f.runId,
+            SPEC009_OWNER: owner,
+            SPEC009_LOCK_DIR: lockDir,
+            SPEC009_RECONCILE_DB_URL: f.connection,
+          };
+
+          // 3a. Freeze manifest via Mode Provision before Mode Run (I4 immutability contract)
+          await execFileAsync(
+            pwshBinary(),
+            ['-NoProfile', '-File', harnessScript, '-Mode', 'Provision', '-Manifest', manifestPath],
+            { env: psEnv, timeout: 30_000 },
+          );
+          const frozenManifestPath = join(runDir, 'manifest.json');
+
+          // 3b. Execute real bounded Mode Run (full 30-step 21/6/3 macrocycle over real HTTP on 2 APIs)
+          const { stdout: runOut } = await execFileAsync(
+            pwshBinary(),
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Run',
+              '-Profile',
+              'C',
+              '-BoundedIterations',
+              '30',
+              '-Manifest',
+              frozenManifestPath,
+            ],
+            { env: psEnv, timeout: 60_000 },
+          );
+          const runResult = JSON.parse(runOut.trim()) as {
+            status: string;
+            boundedValidation: boolean;
+            claimsTargetCapacity: boolean;
+            eventsWritten: number;
+          };
+          expect(runResult).toMatchObject({
+            status: 'BOUNDED_RUN_COMPLETED',
+            boundedValidation: true,
+            claimsTargetCapacity: false,
+            eventsWritten: 60,
+          });
+          // Mutual exclusion lock MUST be released cleanly after Mode Run exits
+          expect(existsSync(join(lockDir, 'spec009-lab.lock'))).toBe(false);
+
+          // 4. Collect on real ledger -> exact 21/6/3 mix, 30/30 SUCCESS, APPROVED
+          const { stdout: collectOut } = await execFileAsync(
+            pwshBinary(),
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Collect',
+              '-Manifest',
+              frozenManifestPath,
+            ],
+            { env: psEnv, timeout: 30_000 },
+          );
+          const collectSummary = JSON.parse(collectOut.trim()) as {
+            executionOutcome: string;
+            cohortCount: number;
+            mix: { valid: boolean; F: string; P: string; M: string; N: string };
+            counts: { SUCCESS: number; T: number; S: number };
+          };
+          expect(collectSummary.executionOutcome).toBe('APPROVED');
+          expect(collectSummary.cohortCount).toBe(30);
+          expect(collectSummary.mix).toEqual({ valid: true, F: '21', P: '6', M: '3', N: '30' });
+          expect(collectSummary.counts).toMatchObject({ SUCCESS: 30, T: 0, S: 0 });
+
+          // 5. Independent SQL Reconcile on live DB -> all 3 real mutations (confirm->reschedule->cancel) backed & RESOLVED
+          const { stdout: recOut } = await execFileAsync(
+            pwshBinary(),
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Reconcile',
+              '-Manifest',
+              frozenManifestPath,
+            ],
+            { env: psEnv, timeout: 30_000 },
+          );
+          const recSummary = JSON.parse(recOut.trim()) as {
+            integrityOutcome: string;
+            appended: number;
+            violations: number;
+            integrity: {
+              appointments: number;
+              occupancies: number;
+              assignments: number;
+              receipts: number;
+              events: number;
+            };
+          };
+          expect(recSummary.integrityOutcome).toBe('RESOLVED');
+          expect(recSummary.appended).toBe(3);
+          expect(recSummary.violations).toBe(0);
+          expect(recSummary.integrity.appointments).toBe(1);
+          expect(recSummary.integrity.occupancies).toBe(0); // cancelled cleanly!
+          expect(recSummary.integrity.assignments).toBe(2); // original + rescheduled!
+          expect(recSummary.integrity.receipts).toBe(3); // confirm + reschedule + cancel!
+          expect(recSummary.integrity.events).toBeGreaterThanOrEqual(3);
+
+          // 6. Controlled ACCEPT failure (append-only 21/6/3 cycle with 1 technical failure -> mix valid 42/12/6, 1/60 = 1.67% >= 1% -> FAILED)
+          // Proves Collect & Reconcile stay 100% independent of ACCEPT!
+          const ledgerFile = join(runDir, 'ledger.ndjson');
+          const cycleCategories = [
+            ...Array.from({ length: 21 }, () => 'F' as const),
+            ...Array.from({ length: 6 }, () => 'P' as const),
+            ...Array.from({ length: 3 }, () => 'M' as const),
+          ];
+          const injectedFailEvents: LedgerEvent[] = [];
+          const nowIso = new Date().toISOString();
+          for (let i = 0; i < cycleCategories.length; i++) {
+            const cat = cycleCategories[i]!;
+            const attemptId = {
+              runId: f.runId,
+              actorOpaque: authed.sessions[0]!.actorOpaque,
+              ordinal: 31 + i,
+            };
+            const isInjectedFailure = i === 0;
+            injectedFailEvents.push(
+              {
+                type: 'EMIT',
+                attemptId,
+                operationId:
+                  cat === 'F'
+                    ? 'listActiveSpecialties'
+                    : cat === 'P'
+                      ? 'listOwnAppointments'
+                      : 'confirmOwnAppointment',
+                category: cat,
+                instanceId: apis.instances[i % 2]!.instanceId,
+                emittedAtUtc: nowIso,
+                legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+                correlationId: randomUUID(),
+              },
+              {
+                type: 'FIN',
+                attemptId,
+                finishedAtUtc: nowIso,
+                elapsedObservedMs: 12,
+                operationalOutcome: isInjectedFailure
+                  ? 'TECHNICAL_FAILURE'
+                  : cat === 'M'
+                    ? 'LEGITIMATE_CONFLICT'
+                    : 'SUCCESS',
+                httpOutcome: {
+                  status: isInjectedFailure ? 500 : cat === 'M' ? 409 : 200,
+                  complete: true,
+                },
+                acceptanceClass: isInjectedFailure
+                  ? 'T'
+                  : cat === 'M'
+                    ? 'LEGITIMATE_CONFLICT'
+                    : 'SUCCESS',
+              },
+            );
+          }
+          writeFileSync(
+            ledgerFile,
+            readFileSync(ledgerFile, 'utf8') +
+              injectedFailEvents.map((e) => JSON.stringify(e)).join('\n') +
+              '\n',
+            'utf8',
+          );
+          const { stdout: failedAcceptCollect } = await execFileAsync(
+            pwshBinary(),
+            [
+              '-NoProfile',
+              '-File',
+              harnessScript,
+              '-Mode',
+              'Collect',
+              '-Manifest',
+              frozenManifestPath,
+            ],
+            { env: psEnv, timeout: 30_000 },
+          );
+          const failedSummary = JSON.parse(failedAcceptCollect.trim()) as {
+            executionOutcome: string;
+            mix: { valid: boolean; F: string; P: string; M: string; N: string };
+            counts: { T: number };
+          };
+          // Mix remains exact 42/12/6 (valid=true), 1/60 >= 1% -> FAILED ACCEPT, yet Collect succeeded!
+          expect(failedSummary.mix).toEqual({ valid: true, F: '42', P: '12', M: '6', N: '60' });
+          expect(failedSummary.executionOutcome).toBe('FAILED');
+          expect(failedSummary.counts.T).toBe(1);
+        } finally {
+          rmSync(outerDir, { recursive: true, force: true });
+          await apis.close();
+        }
+      },
+      { redis: true, twoApis: true },
+    );
+  }, 150_000);
 });

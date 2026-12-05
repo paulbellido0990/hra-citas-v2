@@ -377,3 +377,83 @@ export function buildFinEvent(params) {
     receiptRef: params.receiptRef ?? null,
   };
 }
+
+/** Deterministic RFC-4122 UUIDv4-shaped correlation ID (pure ESM, zero Node imports). */
+export function deterministicUuidV4(seed, vu, ordinal) {
+  const h = (n) => {
+    let x = (n >>> 0) ^ 0x9e3779b9;
+    x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+    x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+    return ((x ^ (x >>> 16)) >>> 0).toString(16).padStart(8, '0');
+  };
+  const a = h(seed ^ (vu * 73856093) ^ (ordinal * 19349663));
+  const b = h((seed + 1) ^ (vu * 83492791) ^ (ordinal * 2654435761));
+  const c = h((seed + 2) ^ (vu * 2246822519) ^ (ordinal * 3266489917));
+  const d = h((seed + 3) ^ (vu * 668265263) ^ (ordinal * 374761393));
+  return `${a}-${b.slice(0, 4)}-4${b.slice(5, 8)}-8${c.slice(1, 4)}-${c.slice(4, 8)}${d}`;
+}
+
+/** Classifies a completed HTTP response into A2 operationalOutcome + acceptanceClass
+ * without ever using k6 http_req_failed or counting parcial200 / 503 as SUCCESS. */
+export function classifyHttpAttempt(res, expectedStatuses = [200]) {
+  const status = res && typeof res.status === 'number' && res.status > 0 ? res.status : null;
+  const body = res && typeof res.body === 'string' ? res.body : '';
+  let complete = false;
+  if (status === 204) {
+    complete = true;
+  } else if (status !== null && body.length > 0) {
+    try {
+      JSON.parse(body);
+      complete = true;
+    } catch {
+      complete = false;
+    }
+  }
+  if (status === null) {
+    return {
+      operationalOutcome: 'TIMEOUT',
+      httpOutcome: { status: null, complete: false },
+      acceptanceClass: 'T',
+    };
+  }
+  if (expectedStatuses.includes(status)) {
+    if (!complete) {
+      return {
+        operationalOutcome: 'INCOMPLETE',
+        httpOutcome: { status, complete: false },
+        acceptanceClass: 'T',
+      };
+    }
+    return {
+      operationalOutcome: 'SUCCESS',
+      httpOutcome: { status, complete: true },
+      acceptanceClass: 'SUCCESS',
+    };
+  }
+  if (status === 409) {
+    return {
+      operationalOutcome: 'LEGITIMATE_CONFLICT',
+      httpOutcome: { status, complete },
+      acceptanceClass: 'LEGITIMATE_CONFLICT',
+    };
+  }
+  if (status === 429 || status === 503) {
+    return {
+      operationalOutcome: 'SATURATION',
+      httpOutcome: { status, complete },
+      acceptanceClass: 'S',
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      operationalOutcome: 'SECURITY_DENIED',
+      httpOutcome: { status, complete },
+      acceptanceClass: 'T',
+    };
+  }
+  return {
+    operationalOutcome: 'TECHNICAL_FAILURE',
+    httpOutcome: { status, complete },
+    acceptanceClass: 'T',
+  };
+}

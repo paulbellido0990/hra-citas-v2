@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Manifest,
-    [ValidateSet('A', 'C', 'E')][string]$CompareProfile = 'A'
+    [ValidateSet('A', 'C', 'E')][string]$CompareProfile = 'A',
+    [string]$RunDir1 = '',
+    [string]$RunDir2 = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -20,6 +22,9 @@ $context = [pscustomobject]@{
 }
 $run = [IO.File]::ReadAllText($Manifest) | ConvertFrom-Json
 Assert-Spec009Manifest -Manifest $run -Context $context
+if ($run.PSObject.Properties['readyFacts']) {
+    Test-Spec009Ready -Manifest $run -Context $context -Facts $run.readyFacts | Out-Null
+}
 $runnerMap = @{
     A = 'apps/api/tests/load/spec009-baseline.k6.js'
     C = 'apps/api/tests/load/spec009-capacity.k6.js'
@@ -28,13 +33,40 @@ $runnerMap = @{
 $runnerPath = Join-Path $context.repositoryRoot $runnerMap[$CompareProfile]
 Assert-Spec009Condition (Test-Path -LiteralPath $runnerPath -PathType Leaf) 'COMPARE_RUNNER_MISSING'
 
+if (-not [string]::IsNullOrWhiteSpace($RunDir1) -and -not [string]::IsNullOrWhiteSpace($RunDir2)) {
+    $sum1Path = Join-Path $RunDir1 'collect-summary.json'
+    $sum2Path = Join-Path $RunDir2 'collect-summary.json'
+    Assert-Spec009Condition (Test-Path -LiteralPath $sum1Path -PathType Leaf) 'COMPARE_RUN1_SUMMARY_MISSING'
+    Assert-Spec009Condition (Test-Path -LiteralPath $sum2Path -PathType Leaf) 'COMPARE_RUN2_SUMMARY_MISSING'
+    $sum1 = [IO.File]::ReadAllText($sum1Path) | ConvertFrom-Json
+    $sum2 = [IO.File]::ReadAllText($sum2Path) | ConvertFrom-Json
+    [pscustomobject]@{
+        status               = 'COMPARE_COMPLETED'
+        profile              = 'F'
+        baseProfile          = $CompareProfile
+        runner               = $runnerMap[$CompareProfile]
+        instancesCompared    = @(1, 2)
+        pgMaxConnections     = $PG_MAX_CONNECTIONS
+        topologyPolicy       = $TOPOLOGY_POLICY
+        linearScalingAssumed = $false
+        comparison           = [ordered]@{
+            singleApiOutcome = $sum1.executionOutcome
+            twoApiOutcome    = $sum2.executionOutcome
+            singleApiCohort  = [int]$sum1.cohortCount
+            twoApiCohort     = [int]$sum2.cohortCount
+            cohortDelta      = [int]$sum2.cohortCount - [int]$sum1.cohortCount
+        }
+    } | ConvertTo-Json -Depth 6 -Compress
+    exit 0
+}
+
 [pscustomobject]@{
-    status            = 'COMPARE_PLAN_VALIDATED'
-    profile           = 'F'
-    baseProfile       = $CompareProfile
-    runner            = $runnerMap[$CompareProfile]
-    instancesCompared = @(1, 2)
-    pgMaxConnections  = $PG_MAX_CONNECTIONS
-    topologyPolicy    = $TOPOLOGY_POLICY
+    status               = 'COMPARE_PLAN_VALIDATED'
+    profile              = 'F'
+    baseProfile          = $CompareProfile
+    runner               = $runnerMap[$CompareProfile]
+    instancesCompared    = @(1, 2)
+    pgMaxConnections     = $PG_MAX_CONNECTIONS
+    topologyPolicy       = $TOPOLOGY_POLICY
     linearScalingAssumed = $false
 } | ConvertTo-Json -Compress
