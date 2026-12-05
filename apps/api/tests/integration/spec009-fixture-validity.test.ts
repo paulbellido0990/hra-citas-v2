@@ -10,7 +10,7 @@ import {
   seedSpec009BoundedPerformanceFixture,
   validateLegalOfferMatrix,
 } from '../../prisma/seeds/spec009-performance.seed.js';
-import { preauthenticateSpec009Actors } from '../load/spec009-auth.js';
+import { preauthenticateSpec009Actors, renewSpec009Sessions } from '../load/spec009-auth.js';
 import { withSpec009GenerationDatabase } from '../support/test-database-target.js';
 import { seedSpec009Actors, startSpec009TwoApis } from '../support/spec009-two-api-fixture.js';
 
@@ -357,34 +357,117 @@ describe('T080/T081/T082/T083 Preflight Intensive/Ready, legal offer matrix, bou
           const seeded = await seedSpec009BoundedPerformanceFixture(f.connection, f.runId, {
             patientCount: 3,
             chunkSize: 2,
+            privilegedActors: true,
+            legalOfferSlotsTarget: 42,
           });
           expect(seeded.patients).toHaveLength(3);
+          expect(seeded.privileged).toHaveLength(2);
+          expect(seeded.privileged.map((a) => a.role).sort()).toEqual([
+            'ADMIN_SEGURIDAD',
+            'ADMISION_HRA',
+          ]);
+          expect(seeded.legalOffer.totalSlots).toBeGreaterThanOrEqual(42);
+          expect(seeded.legalOffer.amSlots).toBeGreaterThanOrEqual(12);
+          expect(seeded.legalOffer.pmSlots).toBeGreaterThanOrEqual(9);
+          expect(seeded.legalOffer.slotMinutes).toBe(20);
+          expect(seeded.legalOffer.sundaySlots).toBe(0);
+          expect(seeded.partitions).toHaveLength(3);
+          expect(seeded.partitions.every((part) => part.slotIds.length >= 2)).toBe(true);
           expect(seeded.bootstrapGenerations).toBe(67);
           expect(seeded.bootstrapGuardSlots).toBe(4);
           // Every hash must be real Argon2id (never fictitious)
-          for (const p of seeded.patients) {
+          for (const p of [...seeded.patients, ...seeded.privileged]) {
             expect(p.passwordHashPrefix).toBe('$argon2id$');
           }
 
-          // Real public HTTP pre-authentication via POST /api/v1/auth/login + GET /api/v1/auth/csrf-token
+          // Reject session file inside repository
+          await expect(
+            preauthenticateSpec009Actors({
+              apiBaseUrls: apis.instances.map((i) => i.url),
+              origin: apis.instances[0]!.origin ?? apis.instances[0]!.url,
+              actors: seeded.patients.slice(0, 1),
+              outputPath: join(repoRoot, 'illegal-sessions.json'),
+              repoRoot,
+            }),
+          ).rejects.toThrow(/SPEC009_EXTERNAL_SESSION_FILE_REQUIRED/);
+
+          // Real public HTTP pre-authentication via POST /api/v1/auth/login + CSRF + real TOTP MFA for privileged actors
           const sessionFile = join(sessionDir, 'sessions.json');
           const authed = await preauthenticateSpec009Actors({
             apiBaseUrls: apis.instances.map((i) => i.url),
             origin: apis.instances[0]!.origin ?? apis.instances[0]!.url,
-            actors: seeded.patients.map((p) => ({
-              actorOpaque: p.actorOpaque,
-              email: p.email,
-              password: p.password,
-            })),
+            actors: [
+              ...seeded.patients.map((p) => ({
+                actorOpaque: p.actorOpaque,
+                email: p.email,
+                password: p.password,
+                privileged: false,
+              })),
+              ...seeded.privileged.map((a) => ({
+                actorOpaque: a.actorOpaque,
+                email: a.email,
+                password: a.password,
+                privileged: true,
+              })),
+            ],
             outputPath: sessionFile,
             repoRoot,
           });
-          expect(authed.sessions).toHaveLength(3);
+          expect(authed.sessions).toHaveLength(5);
           expect(existsSync(sessionFile)).toBe(true);
           for (const s of authed.sessions) {
             expect(s.cookie).toContain('hra_sid=');
             expect(s.csrfToken.length).toBeGreaterThan(10);
           }
+
+          const admSession = authed.sessions.find((s) => s.actorOpaque.includes('admision'))!;
+          expect(admSession.mfaVerified).toBe(true);
+          expect(admSession.totpSecret?.length).toBeGreaterThanOrEqual(16);
+
+          // Verify MFA-authenticated privileged actor can access MFA-protected diagnostics endpoint
+          const diagRes = await fetch(
+            `${apis.instances[0]!.url}/api/v1/admin/observability/metrics`,
+            {
+              headers: {
+                cookie: admSession.cookie,
+                accept: 'application/vnd.hra.performance.v1+json',
+              },
+              signal: AbortSignal.timeout(5000),
+            },
+          );
+          expect(diagRes.status).toBe(200);
+
+          // Verify seeded legal offer slots are genuinely bookable via public GET /api/v1/scheduling/availability
+          const patientSession = authed.sessions[0]!;
+          const availRes = await fetch(
+            `${apis.instances[1]!.url}/api/v1/scheduling/availability?limit=100`,
+            {
+              headers: { cookie: patientSession.cookie },
+              signal: AbortSignal.timeout(5000),
+            },
+          );
+          expect(availRes.status).toBe(200);
+          const availBody = (await availRes.json()) as { items: unknown[]; total: number };
+          expect(availBody.total).toBeGreaterThanOrEqual(42);
+          expect(availBody.items.length).toBeGreaterThanOrEqual(42);
+
+          // Verify session renewal outside business mix (re-authenticating patient cleanly)
+          const renewed = await renewSpec009Sessions({
+            apiBaseUrls: apis.instances.map((i) => i.url),
+            origin: apis.instances[0]!.origin ?? apis.instances[0]!.url,
+            actors: seeded.patients.slice(0, 1).map((p) => ({
+              actorOpaque: p.actorOpaque,
+              email: p.email,
+              password: p.password,
+              privileged: false,
+            })),
+            existingSessions: [patientSession],
+            outputPath: sessionFile,
+            repoRoot,
+            forceRenew: true,
+          });
+          expect(renewed.renewedCount).toBe(1);
+          expect(renewed.sessions[0]!.cookie).not.toBe(patientSession.cookie);
         } finally {
           rmSync(sessionDir, { recursive: true, force: true });
           await apis.close();
