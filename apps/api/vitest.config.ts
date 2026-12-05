@@ -19,6 +19,7 @@ const isolated = [
   'tests/integration/spec009-ledger.test.ts',
   'tests/integration/spec009-load-oracle.test.ts',
   'tests/integration/spec009-fixture-validity.test.ts',
+  'tests/integration/spec009-runners-real.test.ts',
 ];
 export default defineConfig({
   envDir: false,

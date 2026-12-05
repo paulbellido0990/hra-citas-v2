@@ -1,3 +1,5 @@
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
 /* global __ENV, __VU, __ITER */
 import http from 'k6/http';
 import { sleep } from 'k6';
@@ -26,7 +28,7 @@ export const PROFILE_C_CONTRACT = Object.freeze({
   zeroDroppedIterationsRequired: true,
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     capacity_c: {
       executor: 'ramping-vus',
@@ -49,7 +51,7 @@ export const options = {
       gracefulStop: '15s',
     },
   },
-};
+});
 
 const MACROCYCLE = buildMacrocycle21_6_3();
 
@@ -110,6 +112,21 @@ export default function (data) {
 
   let legitimacy = { legitimate: true, source: 'LEGITIMATE' };
   let res;
+  let emit;
+  const recordEmit = () => {
+    emit = buildEmitEvent({
+      runId: data?.runId ?? '00000000-0000-4000-8000-000000000000',
+      actorOpaque,
+      ordinal,
+      operationId: step.operationId,
+      category: step.category,
+      instanceId,
+      emittedMs,
+      legitimacy,
+      correlationId,
+      idempotencyDigest: idempotencyKey,
+    });
+  };
   let expectedStatuses = [200];
   let emittedMs = Date.now();
 
@@ -119,6 +136,7 @@ export default function (data) {
     if (!slotId) legitimacy = { legitimate: false, source: 'FIXTURE_DEFECT' };
     expectedStatuses = [201];
     emittedMs = Date.now();
+    recordEmit();
     res = http.post(
       `${baseUrl}/api/v1/appointments`,
       JSON.stringify({ targetSlotId: slotId, modality: 'SIS', confirmed: true }),
@@ -148,6 +166,7 @@ export default function (data) {
     }
     expectedStatuses = [200];
     emittedMs = Date.now();
+    recordEmit();
     res = http.post(
       `${baseUrl}/api/v1/appointments/${appointmentId}/reschedule`,
       JSON.stringify({
@@ -179,6 +198,7 @@ export default function (data) {
     }
     expectedStatuses = [200];
     emittedMs = Date.now();
+    recordEmit();
     res = http.post(
       `${baseUrl}/api/v1/appointments/${appointmentId}/cancel`,
       JSON.stringify({
@@ -213,6 +233,7 @@ export default function (data) {
       path = '/api/v1/appointments';
     }
     emittedMs = Date.now();
+    recordEmit();
     res = http.get(`${baseUrl}${path}`, {
       headers: { cookie: actor.cookie, 'x-correlation-id': correlationId },
       tags: { operationId: step.operationId, category: step.category },
@@ -220,18 +241,7 @@ export default function (data) {
   }
 
   const finishedMs = Date.now();
-  const emit = buildEmitEvent({
-    runId: data?.runId ?? '00000000-0000-4000-8000-000000000000',
-    actorOpaque,
-    ordinal,
-    operationId: step.operationId,
-    category: step.category,
-    instanceId,
-    emittedMs,
-    legitimacy,
-    correlationId,
-    idempotencyDigest: idempotencyKey,
-  });
+
   const classified = classifyHttpAttempt(res, expectedStatuses);
   const fin = buildFinEvent({
     runId: emit.attemptId.runId,

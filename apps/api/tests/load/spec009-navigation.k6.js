@@ -1,3 +1,5 @@
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
 /* global __ENV, __VU, __ITER */
 import http from 'k6/http';
 import { sleep } from 'k6';
@@ -18,7 +20,7 @@ export const PROFILE_B_CONTRACT = Object.freeze({
   operations: ['listActiveSpecialties', 'listActiveConsultationRooms', 'listAvailability'],
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     navigation: {
       executor: 'constant-vus',
@@ -26,7 +28,7 @@ export const options = {
       duration: '300s',
     },
   },
-};
+});
 
 export default function (data) {
   const urls = data?.apiBaseUrls ?? [__ENV.API_URL ?? 'http://127.0.0.1:49152'];

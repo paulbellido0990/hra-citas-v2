@@ -40,6 +40,22 @@ if (-not [string]::IsNullOrWhiteSpace($RunDir1) -and -not [string]::IsNullOrWhit
     Assert-Spec009Condition (Test-Path -LiteralPath $sum2Path -PathType Leaf) 'COMPARE_RUN2_SUMMARY_MISSING'
     $sum1 = [IO.File]::ReadAllText($sum1Path) | ConvertFrom-Json
     $sum2 = [IO.File]::ReadAllText($sum2Path) | ConvertFrom-Json
+    # Mode Run F requires actual executions; the legacy offline contract check
+    # remains available without asserting that a campaign was executed.
+    $executed = $true
+    foreach ($directory in @($RunDir1, $RunDir2)) {
+        $receiptPath = Join-Path $directory 'runner-result.json'
+        if (-not (Test-Path -LiteralPath $receiptPath)) { $executed = $false; continue }
+        $receipt = [IO.File]::ReadAllText($receiptPath) | ConvertFrom-Json
+        Assert-Spec009Condition ($receipt.engine -ceq 'k6' -and $receipt.exitCode -eq 0) 'COMPARE_EXECUTION_REQUIRED'
+    }
+    if ($run.PSObject.Properties['comparison']) {
+        Assert-Spec009Condition $executed 'COMPARE_EXECUTION_REQUIRED'
+        $one = [IO.File]::ReadAllText((Join-Path $RunDir1 'manifest.json')) | ConvertFrom-Json
+        $two = [IO.File]::ReadAllText((Join-Path $RunDir2 'manifest.json')) | ConvertFrom-Json
+        Assert-Spec009Condition ($one.topology.instances -eq 1 -and $two.topology.instances -eq 2) 'COMPARE_TOPOLOGY_REQUIRED'
+        Assert-Spec009Condition (($one.boundedOptions | ConvertTo-Json -Depth 20 -Compress) -ceq ($two.boundedOptions | ConvertTo-Json -Depth 20 -Compress)) 'COMPARE_IDENTICAL_DEMAND_REQUIRED'
+    }
     [pscustomobject]@{
         status               = 'COMPARE_COMPLETED'
         profile              = 'F'
@@ -49,6 +65,7 @@ if (-not [string]::IsNullOrWhiteSpace($RunDir1) -and -not [string]::IsNullOrWhit
         pgMaxConnections     = $PG_MAX_CONNECTIONS
         topologyPolicy       = $TOPOLOGY_POLICY
         linearScalingAssumed = $false
+        realExecutions       = $executed
         comparison           = [ordered]@{
             singleApiOutcome = $sum1.executionOutcome
             twoApiOutcome    = $sum2.executionOutcome

@@ -1,3 +1,5 @@
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
 /* global __ENV, __VU, __ITER */
 import http from 'k6/http';
 import { sleep } from 'k6';
@@ -23,7 +25,7 @@ export const PROFILE_G_CONTRACT = Object.freeze({
   netSqlAccountingEnabled: true,
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     cache_efficiency: {
       executor: 'constant-vus',
@@ -40,7 +42,7 @@ export const options = {
       exec: 'runScheduledMutation',
     },
   },
-};
+});
 
 export default function (data) {
   const vu = __VU || 1;
@@ -144,7 +146,6 @@ export function runScheduledMutation(data) {
     `${targetUrl}/api/v1/admin/specialties/${specialtyId}`,
     JSON.stringify({
       description: `Actualizacion valida ciclo G ${ordinal}`,
-      reasonCode: 'CATALOG_MAINTENANCE',
     }),
     {
       headers: {
@@ -167,6 +168,7 @@ export function runScheduledMutation(data) {
     emittedMs,
     finishedMs,
     ...classified,
+    receiptRef: idempotencyKey,
   });
   return { emit, fin };
 }

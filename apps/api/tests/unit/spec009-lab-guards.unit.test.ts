@@ -318,6 +318,36 @@ describe('SPEC-009 offline isolation and Basic preflight (T003/T004)', () => {
     expect(result.stdout).toContain('BASIC_OFFLINE_PASS');
   });
 
+  it.each([
+    { instances: 1, count: 1, valid: true },
+    { instances: 2, count: 2, valid: true },
+    { instances: 1, count: 2, valid: false },
+    { instances: 2, count: 1, valid: false },
+    { instances: 0, count: 1, valid: false },
+    { instances: 3, count: 3, valid: false },
+  ])(
+    'validates exact one/two API topology $instances/$count',
+    async ({ instances, count, valid }) => {
+      const manifest = {
+        ...structuredClone(baseline),
+        topology: { instances },
+        resources: {
+          ...structuredClone(baseline.resources),
+          apis: Array.from({ length: count }, (_, i) => ({
+            runId,
+            owner,
+            exclusive: true,
+            incarnation: randomUUID(),
+            host: '127.0.0.1',
+            port: 59433 + i,
+          })),
+        },
+      };
+      const result = await check(manifest);
+      expect(result.status, result.stderr).toBe(valid ? 0 : 1);
+    },
+  );
+
   it.each(['hra_citas_v2', 'hra_citas_v2_ci', 'hra_test_residual_0123456789abcdef'])(
     'rejects unowned database %s',
     async (database) => {

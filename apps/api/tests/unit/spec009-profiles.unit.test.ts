@@ -189,7 +189,7 @@ function makeRunManifest(
 }
 
 describe('T084/T095 contract validation of all 10 SPEC-009 runners (A-H, Stress3000, Demand800) & Mode Run', () => {
-  it('verifies all 10 runners declare contracts and execute real HTTP operations without stubs', () => {
+  it('verifies all 10 runner contracts and HTTP dispatch shapes with mocks, separately from T095 live evidence', () => {
     const scripts = [
       'apps/api/tests/load/spec009-baseline.k6.js',
       'apps/api/tests/load/spec009-navigation.k6.js',

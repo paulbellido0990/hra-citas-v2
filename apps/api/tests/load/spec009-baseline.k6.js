@@ -1,3 +1,5 @@
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
 /* global __ENV, __VU, __ITER */
 import http from 'k6/http';
 import { sleep } from 'k6';
@@ -22,7 +24,7 @@ export const PROFILE_A_CONTRACT = Object.freeze({
   comparableCacheModes: ['off', 'shared'],
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     booking_warmup: {
       executor: 'constant-vus',
@@ -46,7 +48,7 @@ export const options = {
       exec: 'runCatalogs',
     },
   },
-};
+});
 
 function pickActor(data) {
   const idx = Math.max(0, (__VU || 1) - 1);

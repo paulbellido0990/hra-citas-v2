@@ -1,3 +1,5 @@
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
 /* global __ENV, __VU */
 import http from 'k6/http';
 import {
@@ -19,7 +21,7 @@ export const PROFILE_D_CONTRACT = Object.freeze({
   oracleChecks: ['appointments=1', 'occupancies=1', 'receipts=1', 'conflicts=99', 'server503=0'],
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     synchronized_contention: {
       executor: 'per-vu-iterations',
@@ -28,7 +30,7 @@ export const options = {
       maxDuration: '60s',
     },
   },
-};
+});
 
 export default function (data) {
   const vu = __VU || 1;

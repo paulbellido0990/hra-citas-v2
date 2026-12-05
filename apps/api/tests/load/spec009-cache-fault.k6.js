@@ -1,4 +1,6 @@
-/* global __ENV, __VU, __ITER */
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
+/* global __ENV, __VU, __ITER, console */
 import http from 'k6/http';
 import { sleep } from 'k6';
 import {
@@ -20,7 +22,7 @@ export const PROFILE_H_CONTRACT = Object.freeze({
   boundsMs: { degradedDetection: 1000, fallback: 2000, recovery: 30000, readiness: 5000 },
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     continuity_100vu: {
       executor: 'constant-vus',
@@ -45,7 +47,7 @@ export const options = {
       exec: 'runProbes',
     },
   },
-};
+});
 
 export default function (data) {
   const vu = __VU || 1;
@@ -100,7 +102,7 @@ export function runProbes(data) {
   const t1 = Date.now();
   const ready = http.get(`${targetUrl}/ready`, { tags: { probe: 'ready' } });
   const t2 = Date.now();
-  return {
+  const probe = {
     observedAtUtc: new Date(t0).toISOString(),
     targetUrl,
     healthStatus: health.status,
@@ -108,4 +110,6 @@ export function runProbes(data) {
     readyStatus: ready.status,
     readyMs: Math.max(0, t2 - t1),
   };
+  if (globalThis.spec009LedgerSink) console.log(JSON.stringify({ type: 'PROBE', ...probe }));
+  return probe;
 }

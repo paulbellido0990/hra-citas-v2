@@ -105,6 +105,17 @@ try {
 
   const receipts = await client.query('SELECT key_digest FROM appointment_receipts');
   const known = new Set(receipts.rows.map((r) => r.key_digest));
+  // Catalog mutations use the existing generic idempotency store, not
+  // appointment_receipts. Require both the committed response and its audit.
+  const catalogReceipts = await client.query(`
+    SELECT r.idempotency_key FROM idempotency_records r
+    JOIN specialties s ON s.id::text = r.response_body->>'id'
+    WHERE r.operation = 'updateSpecialty' AND r.response_status = 200
+    AND EXISTS (SELECT 1 FROM security_audit_logs a
+      WHERE a.action = 'SPECIALTY_UPDATED' AND a.outcome = 'SUCCESS'
+      AND a.target_id = s.id::text AND a.actor_account_id = r.actor_account_id)
+  `);
+  const knownCatalog = new Set(catalogReceipts.rows.map((r) => createHash('sha256').update(r.idempotency_key).digest('hex')));
   const lines = readFileSync(process.env.SPEC009_LEDGER_FILE, 'utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
   const events = lines.map((l) => JSON.parse(l));
 
@@ -118,6 +129,7 @@ try {
     if (ev.type === 'EMIT') {
       const cur = attempts.get(k) || { attemptId: ev.attemptId };
       cur.category = ev.category;
+      cur.operationId = ev.operationId;
       attempts.set(k, cur);
     } else if (ev.type === 'FIN') {
       const cur = attempts.get(k) || { attemptId: ev.attemptId };
@@ -138,7 +150,8 @@ try {
     let durableOutcome = 'NOT_CONFIRMED';
     let note;
     if (receiptRef) {
-      if (known.has(receiptRef)) {
+      const source = item.operationId === 'updateSpecialty' ? knownCatalog : known;
+      if (source.has(receiptRef)) {
         durableOutcome = 'CONFIRMED';
       } else if (fin?.acceptanceClass === 'SUCCESS') {
         durableOutcome = 'INTEGRITY_VIOLATION';

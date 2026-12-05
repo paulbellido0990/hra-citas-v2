@@ -1,3 +1,5 @@
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
 import runCapacityC from './spec009-capacity.k6.js';
 
 export const PROFILE_DEMAND800_CONTRACT = Object.freeze({
@@ -14,7 +16,7 @@ export const PROFILE_DEMAND800_CONTRACT = Object.freeze({
   reportsDroppedIterationsSeparately: true,
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     demand_800_rps: {
       executor: 'constant-arrival-rate',
@@ -25,7 +27,7 @@ export const options = {
       maxVUs: 2400,
     },
   },
-};
+});
 
 export default function (data) {
   return runCapacityC(data);

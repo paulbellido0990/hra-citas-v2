@@ -74,10 +74,13 @@ const mod = await import(pathToFileURL(process.env.SPEC009_LEDGER_MOD).href);
 const manifest = JSON.parse(readFileSync(process.env.SPEC009_MANIFEST_FILE, 'utf8'));
 const lines = readFileSync(process.env.SPEC009_LEDGER_FILE, 'utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
 const events = lines.map((l) => JSON.parse(l));
+const summaryPath = manifest.runDirectory + '/k6-summary.json';
+const { existsSync } = await import('node:fs');
+const k6 = existsSync(summaryPath) ? JSON.parse(readFileSync(summaryPath, 'utf8')) : null;
 const result = mod.evaluateRunLedger(events, {
   windowStartUtc: manifest.windows.startUtc,
   windowCutUtc: manifest.windows.cutUtc,
-  droppedIterations: Number(manifest.droppedIterations ?? 0),
+  droppedIterations: Number(k6?.metrics?.dropped_iterations?.count ?? manifest.droppedIterations ?? 0),
   clock: manifest.clock,
   expectedRunId: manifest.runId,
 });

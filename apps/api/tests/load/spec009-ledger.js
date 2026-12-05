@@ -344,7 +344,7 @@ export function evaluateRunLedger(events, options) {
 /** Helper for k6 synchronous HTTP emission/completion capture using Date.now() immediately
  * before and after the synchronous HTTP call (never relying on http_req_failed for T/S). */
 export function buildEmitEvent(params) {
-  return {
+  const event = {
     type: 'EMIT',
     attemptId: {
       runId: params.runId,
@@ -359,10 +359,12 @@ export function buildEmitEvent(params) {
     correlationId: params.correlationId ?? null,
     idempotencyDigest: params.idempotencyDigest ?? null,
   };
+  globalThis.spec009LedgerSink?.(event);
+  return event;
 }
 
 export function buildFinEvent(params) {
-  return {
+  const event = {
     type: 'FIN',
     attemptId: {
       runId: params.runId,
@@ -376,6 +378,8 @@ export function buildFinEvent(params) {
     acceptanceClass: params.acceptanceClass,
     receiptRef: params.receiptRef ?? null,
   };
+  globalThis.spec009LedgerSink?.(event);
+  return event;
 }
 
 /** Deterministic RFC-4122 UUIDv4-shaped correlation ID (pure ESM, zero Node imports). */

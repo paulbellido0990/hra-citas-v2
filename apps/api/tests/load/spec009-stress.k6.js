@@ -1,3 +1,5 @@
+import { runtimeOptions } from './spec009-runtime.js';
+export { setup } from './spec009-runtime.js';
 import runCapacityC from './spec009-capacity.k6.js';
 
 export const PROFILE_STRESS3000_CONTRACT = Object.freeze({
@@ -15,7 +17,7 @@ export const PROFILE_STRESS3000_CONTRACT = Object.freeze({
   appliesProfileCLatencyThresholds: false,
 });
 
-export const options = {
+export const options = runtimeOptions({
   scenarios: {
     stress_3000: {
       executor: 'ramping-vus',
@@ -30,7 +32,7 @@ export const options = {
       gracefulStop: '15s',
     },
   },
-};
+});
 
 export default function (data) {
   return runCapacityC(data);
