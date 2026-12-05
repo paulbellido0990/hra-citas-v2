@@ -190,3 +190,14 @@ export function buildFinEvent(params: {
   acceptanceClass: AcceptanceClass;
   receiptRef?: string | null;
 }): FinEvent;
+
+export function deterministicUuidV4(seed: number, vu: number, ordinal: number): string;
+
+export function classifyHttpAttempt(
+  res: { status?: number | null; body?: string | null } | null | undefined,
+  expectedStatuses?: readonly number[],
+): {
+  operationalOutcome: OperationalOutcome;
+  httpOutcome: { status: number | null; complete: boolean };
+  acceptanceClass: AcceptanceClass;
+};

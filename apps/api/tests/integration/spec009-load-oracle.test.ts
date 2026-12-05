@@ -672,7 +672,7 @@ describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
                 operationalOutcome: isInjectedFailure
                   ? 'TECHNICAL_FAILURE'
                   : cat === 'M'
-                    ? 'LEGITIMATE_CONFLICT'
+                    ? 'CONFLICT'
                     : 'SUCCESS',
                 httpOutcome: {
                   status: isInjectedFailure ? 500 : cat === 'M' ? 409 : 200,

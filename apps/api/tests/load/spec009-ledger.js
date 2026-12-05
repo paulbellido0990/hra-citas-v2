@@ -432,7 +432,7 @@ export function classifyHttpAttempt(res, expectedStatuses = [200]) {
   }
   if (status === 409) {
     return {
-      operationalOutcome: 'LEGITIMATE_CONFLICT',
+      operationalOutcome: 'CONFLICT',
       httpOutcome: { status, complete },
       acceptanceClass: 'LEGITIMATE_CONFLICT',
     };
