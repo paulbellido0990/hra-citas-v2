@@ -162,6 +162,19 @@ describe('T077/T095 profile-aware evaluation; bounded evidence never accredits c
         .criteria.cache!.status,
     ).toBe('FAILED');
     expect(evaluateProfileLedger(events.slice(0, -2), good).criteria.gMix!.status).toBe('FAILED');
+    const nonComparable = {
+      ...good.evidence.g,
+      fixedSet: [2, 1, 5],
+      vus: 100,
+      mutationIntervalSeconds: 60,
+      coldSeconds: 300,
+      invalidationsExpirationsIncluded: true,
+      sameDataDemand: false,
+    };
+    expect(
+      evaluateProfileLedger(events, { ...good, evidence: { g: nonComparable } }).criteria
+        .cacheProtocol!.status,
+    ).toBe('FAILED');
     for (const change of [
       { sqlWarm: 20 },
       { stale: 1 },
@@ -185,6 +198,7 @@ describe('T077/T095 profile-aware evaluation; bounded evidence never accredits c
     { change: { tG: 2002 }, valid: false },
     { change: { tR: 330002 }, valid: false },
     { change: { faultDurationMs: 299999 }, valid: false },
+    { change: { continuitySaturation: 1 }, valid: false },
     { change: { redisFailures: [{ t0: 0, t1: 1001 }] }, valid: false },
     { change: { probes: [{ healthStatus: 200, readyStatus: 200, readyMs: 5001 }] }, valid: false },
   ])(
@@ -202,6 +216,9 @@ describe('T077/T095 profile-aware evaluation; bounded evidence never accredits c
         continuityVus: 100,
         overloadVus: 2000,
         separateScenarios: true,
+        continuityFailures: 0,
+        continuitySaturation: 0,
+        continuitySuccesses: 1,
         ...change,
       };
       expect(

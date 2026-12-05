@@ -114,6 +114,23 @@ export function evaluateProfileLedger(events, options) {
         ? missing()
         : criterion(true, observed);
   }
+  if (acceptance && ['A', 'B', 'C', 'G', 'H'].includes(profile)) {
+    const expected =
+      profile === 'A'
+        ? [...reads.slice(0, 2), mutations[0]]
+        : profile === 'C'
+          ? [...reads, ...own, ...mutations]
+          : profile === 'H'
+            ? [reads[0]]
+            : reads;
+    criteria.usefulOperations = expected.some((op) => !attempts.some((a) => a.operationId === op))
+      ? missing()
+      : criterion(
+          expected.every((op) =>
+            attempts.some((a) => a.operationId === op && a.acceptanceClass === 'SUCCESS'),
+          ),
+        );
+  }
   if (acceptance && profile === 'C') {
     const c = evidence.c;
     criteria.capacityWindow = !c
@@ -262,7 +279,8 @@ export function evaluateProfileLedger(events, options) {
               g.vus === 100 &&
               g.mutationIntervalSeconds === 60 &&
               g.coldSeconds === 300 &&
-              g.invalidationsExpirationsIncluded === true,
+              g.invalidationsExpirationsIncluded === true &&
+              g.sameDataDemand === true,
           );
     }
   }
@@ -270,7 +288,16 @@ export function evaluateProfileLedger(events, options) {
     const h = evidence.h;
     criteria.recovery =
       !h ||
-      !['faultDurationMs', 'tD', 'tG', 'tS', 'tR'].every((k) => finite(h[k])) ||
+      ![
+        'faultDurationMs',
+        'tD',
+        'tG',
+        'tS',
+        'tR',
+        'continuityFailures',
+        'continuitySaturation',
+        'continuitySuccesses',
+      ].every((k) => finite(h[k])) ||
       !Array.isArray(h.redisFailures) ||
       !h.redisFailures.length ||
       !Array.isArray(h.probes) ||
@@ -295,7 +322,11 @@ export function evaluateProfileLedger(events, options) {
               h.bothInstancesRecovered === true &&
               h.continuityVus === 100 &&
               h.overloadVus === 2000 &&
-              h.separateScenarios === true,
+              h.separateScenarios === true &&
+              h.continuityFailures === 0 &&
+              h.continuitySaturation === 0 &&
+              Number.isSafeInteger(h.continuitySuccesses) &&
+              h.continuitySuccesses > 0,
           );
   }
   if (acceptance && !diagnostic) {
