@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -91,6 +91,83 @@ function writeRunDir(dir: string, runId: string, owner: string) {
 }
 
 describe('T076/T078/T079 harness Collect/Reconcile/I4 failure & custody separation', () => {
+  it('freezes profile/configuration before Run and rejects profile or purpose discordance before a runner starts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spec009-profile-provision-'));
+    const runId = randomUUID();
+    const owner = 'spec009-profile-provision';
+    try {
+      const original = writeRunDir(dir, runId, owner);
+      const input = join(dir, 'input.json');
+      renameSync(original, input);
+      const manifest = JSON.parse(readFileSync(input, 'utf8'));
+      manifest.boundedOptions = { navigation: { vus: 1, duration: '1s' } };
+      manifest.readyFacts = {
+        profile: 'B',
+        activeSessionsCount: 1,
+        expiredSessionsCount: 0,
+        availableOfferSlots: 10,
+        requiredOfferSlots: 1,
+        bootstrapGenerations: 67,
+        bootstrapGuardSlots: 4,
+        guardsClean: true,
+        clockAccredited: true,
+        manifestImmutable: true,
+        fictitiousHashesDetected: 0,
+      };
+      writeFileSync(input, JSON.stringify(manifest));
+      const env = { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner };
+      await execFileAsync(
+        pwshBinary(),
+        ['-NoProfile', '-File', harnessScript, '-Mode', 'Provision', '-Manifest', input],
+        { env, timeout: 20000 },
+      );
+      const frozen = JSON.parse(readFileSync(original, 'utf8'));
+      expect(frozen.evaluation).toMatchObject({
+        profile: 'B',
+        purpose: 'bounded',
+        configurationSha: manifest.configurationSha,
+      });
+      await expect(
+        execFileAsync(
+          pwshBinary(),
+          [
+            '-NoProfile',
+            '-File',
+            harnessScript,
+            '-Mode',
+            'Run',
+            '-Manifest',
+            original,
+            '-Profile',
+            'C',
+            '-BoundedIterations',
+            '1',
+          ],
+          { env, timeout: 20000 },
+        ),
+      ).rejects.toThrow(/PROFILE_MISMATCH/);
+      await expect(
+        execFileAsync(
+          pwshBinary(),
+          [
+            '-NoProfile',
+            '-File',
+            harnessScript,
+            '-Mode',
+            'Run',
+            '-Manifest',
+            original,
+            '-Profile',
+            'B',
+          ],
+          { env, timeout: 20000 },
+        ),
+      ).rejects.toThrow(/PROFILE_CONFIGURATION_MISMATCH/);
+      expect(readFileSync(join(dir, 'operations.ndjson'), 'utf8')).not.toContain('RUN_STARTED');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30000);
   it('signals explicit collector failure when ledger is missing or corrupted without declaring success', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spec009-collect-fail-'));
     const runId = randomUUID();

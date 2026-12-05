@@ -55,46 +55,25 @@ function Write-Spec009MinimumCustody {
 
 function Invoke-Spec009Collect {
     param([Parameter(Mandatory)]$Manifest, [Parameter(Mandatory)]$Context)
-    Assert-Spec009Manifest -Manifest $Manifest -Context $Context
+    Assert-Spec009Manifest -Manifest $Manifest -Context $Context -AllowMissingSecrets
     $ledgerPath = Join-Path $Manifest.runDirectory 'ledger.ndjson'
-    if (-not (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+    if (-not $Manifest.PSObject.Properties['comparison'] -and -not (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
         throw 'SPEC009_COLLECT_EVIDENCE_MISSING'
     }
-    $raw = [IO.File]::ReadAllText($ledgerPath).Trim()
+    $raw = if ($Manifest.PSObject.Properties['comparison']) { 'comparison' } else { [IO.File]::ReadAllText($ledgerPath).Trim() }
     if ([string]::IsNullOrWhiteSpace($raw)) {
         throw 'SPEC009_COLLECT_EVIDENCE_MISSING'
     }
     $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-    $ledgerModule = Join-Path $repoRoot 'apps/api/tests/load/spec009-ledger.js'
     $nodeBin = Get-Spec009NodeBinary
-    $evalJs = @'
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-const mod = await import(pathToFileURL(process.env.SPEC009_LEDGER_MOD).href);
-const manifest = JSON.parse(readFileSync(process.env.SPEC009_MANIFEST_FILE, 'utf8'));
-const lines = readFileSync(process.env.SPEC009_LEDGER_FILE, 'utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
-const events = lines.map((l) => JSON.parse(l));
-const summaryPath = manifest.runDirectory + '/k6-summary.json';
-const { existsSync } = await import('node:fs');
-const k6 = existsSync(summaryPath) ? JSON.parse(readFileSync(summaryPath, 'utf8')) : null;
-const result = mod.evaluateRunLedger(events, {
-  windowStartUtc: manifest.windows.startUtc,
-  windowCutUtc: manifest.windows.cutUtc,
-  droppedIterations: Number(k6?.metrics?.dropped_iterations?.count ?? manifest.droppedIterations ?? 0),
-  clock: manifest.clock,
-  expectedRunId: manifest.runId,
-});
-const { attempts: _attempts, ...summary } = result;
-console.log(JSON.stringify(summary));
-'@
+    $collector = Join-Path $PSScriptRoot 'spec009-collect.mjs'
     $prevMod = $env:SPEC009_LEDGER_MOD
     $prevMan = $env:SPEC009_MANIFEST_FILE
     $prevLed = $env:SPEC009_LEDGER_FILE
     try {
-        $env:SPEC009_LEDGER_MOD = $ledgerModule
         $env:SPEC009_MANIFEST_FILE = Join-Path $Manifest.runDirectory 'manifest.json'
         $env:SPEC009_LEDGER_FILE = $ledgerPath
-        $out = & $nodeBin --input-type=module -e $evalJs
+        $out = & $nodeBin $collector
         if ($LASTEXITCODE -ne 0) { throw 'SPEC009_COLLECT_EVALUATION_FAILED' }
         $summaryText = ($out -join "`n").Trim()
         [IO.File]::WriteAllText((Join-Path $Manifest.runDirectory 'collect-summary.json'), $summaryText, [Text.UTF8Encoding]::new($false))

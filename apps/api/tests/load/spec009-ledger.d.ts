@@ -165,6 +165,9 @@ export function evaluateRunLedger(
     droppedIterations?: number;
     clock?: ClockCalibration;
     expectedRunId?: string;
+    /** Internal common accounting switch; profile selection belongs to evaluateProfileLedger. */
+    enforceA1?: boolean;
+    enforceFailureRate?: boolean;
   },
 ): LedgerEvaluation;
 export function buildEmitEvent(params: {

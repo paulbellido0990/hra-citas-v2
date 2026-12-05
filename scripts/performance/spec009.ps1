@@ -80,6 +80,12 @@ switch ($Mode) {
     }
     'Provision' {
         Test-Spec009Basic -Manifest $run -Context $context -Facts $run.basicFacts | Out-Null
+        if ($run.PSObject.Properties['readyFacts'] -and -not $run.PSObject.Properties['evaluation']) {
+            $boundProfile = if ($run.PSObject.Properties['comparison']) { 'F' } else { [string]$run.readyFacts.profile }
+            $purpose = if ($run.PSObject.Properties['boundedOptions']) { 'bounded' } else { 'acceptance' }
+            $binding = [ordered]@{ profile=$boundProfile; purpose=$purpose; configurationSha=$run.configurationSha; bindingSha=(Get-Spec009Digest ($boundProfile + '|' + $purpose + '|' + $run.configurationSha)) }
+            $run | Add-Member -NotePropertyName 'evaluation' -NotePropertyValue ([pscustomobject]$binding)
+        }
         Initialize-Spec009Manifest -Manifest $run -Context $context
         Invoke-Spec009Finalized -Manifest $run -Context $context -Work {
             Write-Spec009Event -Manifest $run -Context $context -Type 'SETUP_PROVISION' -Data @{ scope='Base process supervisor only; SQL and Redis remain unprovisioned' }
@@ -98,6 +104,16 @@ switch ($Mode) {
         # Mandatory Preflight -Stage Ready gate before every Run (I5 stage 4)
         Assert-Spec009Condition ([bool]($run.PSObject.Properties['readyFacts'])) 'READY_FACTS_REQUIRED'
         Test-Spec009Ready -Manifest $run -Context $context -Facts $run.readyFacts | Out-Null
+        $boundProfile = if ($run.PSObject.Properties['evaluation']) { [string]$run.evaluation.profile } elseif ($run.PSObject.Properties['comparison']) { 'F' } else { [string]$run.readyFacts.profile }
+        $declaredProfile = if ($run.PSObject.Properties['comparison']) { 'F' } else { [string]$run.readyFacts.profile }
+        Assert-Spec009Condition ($boundProfile -ceq $Profile -and $boundProfile -ceq $declaredProfile) 'PROFILE_MISMATCH'
+        $purpose = if ($BoundedIterations -gt 0) { 'bounded' } else { 'acceptance' }
+        $declaredPurpose = if ($run.PSObject.Properties['evaluation']) { [string]$run.evaluation.purpose } elseif ($run.PSObject.Properties['boundedOptions']) { 'bounded' } else { 'acceptance' }
+        Assert-Spec009Condition ($purpose -ceq $declaredPurpose) 'PROFILE_CONFIGURATION_MISMATCH'
+        if ($run.PSObject.Properties['evaluation']) {
+            $purpose = if ($BoundedIterations -gt 0) { 'bounded' } else { 'acceptance' }
+            Assert-Spec009Condition ($run.evaluation.purpose -ceq $purpose -and $run.evaluation.configurationSha -ceq $run.configurationSha -and $run.evaluation.bindingSha -ceq (Get-Spec009Digest ($boundProfile + '|' + $purpose + '|' + $run.configurationSha))) 'PROFILE_CONFIGURATION_MISMATCH'
+        }
 
         $runnerMap = @{
             A          = 'apps/api/tests/load/spec009-baseline.k6.js'

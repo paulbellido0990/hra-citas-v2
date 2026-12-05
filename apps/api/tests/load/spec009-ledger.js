@@ -304,14 +304,15 @@ export function evaluateRunLedger(events, options) {
   const dropped = Number(options.droppedIterations ?? 0);
 
   const invalidationReasons = [];
-  if (!mix.valid) invalidationReasons.push('MIX_OUT_OF_TOLERANCE');
+  if (options.enforceA1 !== false && !mix.valid) invalidationReasons.push('MIX_OUT_OF_TOLERANCE');
   if (!clockCheck.valid) invalidationReasons.push(...clockCheck.reasons);
   if (dropped > 0) invalidationReasons.push('DROPPED_ITERATIONS');
   if (fixtureDefects > 0) invalidationReasons.push('FIXTURE_DEFECT');
 
   let executionOutcome = 'APPROVED';
   if (invalidationReasons.length > 0) executionOutcome = 'INVALID';
-  else if (!failureRate.valid || integrityViolations > 0) executionOutcome = 'FAILED';
+  else if ((options.enforceFailureRate !== false && !failureRate.valid) || integrityViolations > 0)
+    executionOutcome = 'FAILED';
 
   return {
     executionOutcome,

@@ -528,7 +528,7 @@ it('unifies closed-process observation with canonical Test-Spec009ProcessClosed 
   }
 }, 30_000);
 
-it('T095 closes I4 tramo 3/3: controlled ACCEPT failure keeps Collect, Stop and eligible Clean independent without declaring capacity', async () => {
+it('T095 controlled ledger failure keeps Collect, Stop and eligible Clean independent without claiming all I4 scenarios', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'spec009-t095-accept-fail-'));
   const runId = randomUUID();
   const owner = 'spec009-t095-accept-fail';
@@ -626,7 +626,18 @@ it('T095 closes I4 tramo 3/3: controlled ACCEPT failure keeps Collect, Stop and 
       . (Join-Path $env:SPEC009_REPO 'scripts/performance/spec009-evidence.ps1')
       $m = [IO.File]::ReadAllText($env:SPEC009_MANIFEST) | ConvertFrom-Json
       $c = [pscustomobject]@{ runId=$env:SPEC009_RUN_ID; owner=$env:SPEC009_OWNER; repositoryRoot=$env:SPEC009_REPO }
+      # The deliberate failure is a C acceptance fixture with a sealed identity,
+      # not a failure caused accidentally by a missing/unknown profile.
+      $m | Add-Member -NotePropertyName evaluation -NotePropertyValue ([pscustomobject]@{
+        profile='C'; purpose='acceptance'; configurationSha=$m.configurationSha
+        bindingSha=(Get-Spec009Digest ('C|acceptance|' + $m.configurationSha))
+      })
+      $sealed = $m | ConvertTo-Json -Depth 30 -Compress
+      [IO.File]::WriteAllText($env:SPEC009_MANIFEST, $sealed, [Text.UTF8Encoding]::new($false))
+      [IO.File]::WriteAllText((Join-Path $m.runDirectory 'manifest.sha256'), (Get-Spec009Digest $sealed), [Text.UTF8Encoding]::new($false))
+      Write-Spec009Event -Manifest $m -Context $c -Type 'RUN_STARTED' -Data @{profile='C'} | Out-Null
       $collected = Invoke-Spec009Collect -Manifest $m -Context $c | ConvertFrom-Json
+      if ($collected.invalidationReasons -contains 'PROFILE_UNKNOWN') { throw 'PROFILE_IDENTITY_MUST_BE_VALID' }
       if ($collected.executionOutcome -ceq 'APPROVED') { throw 'ACCEPT_MUST_NOT_APPROVE' }
       # Freeze manifest and prove Stop + Clean still succeed independently of ACCEPT failure
       $sha = Join-Path $m.runDirectory 'manifest.sha256'
