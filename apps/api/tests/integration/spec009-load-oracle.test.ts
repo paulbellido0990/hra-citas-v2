@@ -1,14 +1,29 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { reconcileSpec009LedgerAgainstSql } from './spec009-load-oracle.js';
 import type { LedgerEvent } from '../load/spec009-ledger.js';
 import { withSpec009GenerationDatabase } from '../support/test-database-target.js';
 import {
+  prepareSpec009Write,
   publishSpec009Offer,
   seedSpec009Actors,
   spec009Exchange,
   startSpec009TwoApis,
 } from '../support/spec009-two-api-fixture.js';
+
+const execFileAsync = promisify(execFile);
+const repoRoot = resolve(import.meta.dirname, '../../../..');
+const harnessScript = resolve(repoRoot, 'scripts/performance/spec009.ps1');
+
+function pwshBinary() {
+  if (process.platform === 'win32') return 'powershell.exe';
+  return existsSync('/home/usuario/.local/pwsh/pwsh') ? '/home/usuario/.local/pwsh/pwsh' : 'pwsh';
+}
 
 describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
   it('reconciles durable receipts, appointments, occupancies, events, referrals, notifications and audit independently of app evaluators and appends RECONCILE without erasing T/S', async () => {
@@ -95,6 +110,14 @@ describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
           expect(report.integrity.receipts).toBe(1);
           expect(report.integrity.duplicateOccupancies).toBe(0);
           expect(report.integrity.duplicateReceipts).toBe(0);
+          expect(report.integrity.duplicatePatientSpecialtyDay).toBe(0);
+          expect(report.integrity.duplicateReferralActiveAppointments).toBe(0);
+          expect(report.integrity.duplicateNotifications).toBe(0);
+          expect(report.integrity.confirmedWithoutOccupancy).toBe(0);
+          expect(report.integrity.confirmedWithoutAssignment).toBe(0);
+          expect(report.integrity.confirmedWithoutEvent).toBe(0);
+          expect(report.integrity.crossActorReceiptLeakage).toBe(0);
+          expect(report.integrity.missingAuditForConfirmedReceipts).toBe(0);
           expect(report.integrity.events).toBeGreaterThanOrEqual(1);
           expect(report.integrity.auditLogs).toBeGreaterThanOrEqual(1);
 
@@ -108,6 +131,243 @@ describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
           const merged1 = report.mergedAttempts.find((a) => a.actorOpaque === 'patient-1')!;
           expect(merged1.acceptanceClass).toBe('T');
           expect(merged1.durableOutcome).toBe('CONFIRMED');
+
+          // Real HTTP report + CSV export reconciliation (positive + negative tamper/leak cases)
+          const reportRes = await spec009Exchange(
+            apis.instances[0]!,
+            actors.admission.cookie,
+            `/admin/reports/appointments?from=${offer.day}&to=${offer.day}`,
+          );
+          expect(reportRes.status).toBe(200);
+          const seal = String(reportRes.body.exportSeal ?? '');
+          expect(seal.length).toBeGreaterThan(10);
+          const writeHeaders = await prepareSpec009Write(
+            apis.instances[1]!,
+            actors.admission.cookie,
+          );
+          const csvReply = await fetch(
+            `${apis.instances[1]!.url}/api/v1/admin/reports/appointments/export`,
+            {
+              method: 'POST',
+              headers: {
+                ...writeHeaders,
+                'x-correlation-id': randomUUID(),
+              },
+              body: JSON.stringify({ seal }),
+              signal: AbortSignal.timeout(8000),
+            },
+          );
+          expect(csvReply.status).toBe(200);
+          const csvRawBytes = Buffer.from(await csvReply.arrayBuffer());
+          const csvBody = csvRawBytes.toString('utf8');
+          const csvDigest = csvReply.headers.get('content-digest') ?? '';
+          expect(csvBody).toContain('total_visible');
+          expect(csvDigest).toMatch(/^sha-256=:/);
+
+          const cleanEvents = events.slice(0, 2); // only patient-1 (backed by real receipt)
+          const cleanWithCsv = await reconcileSpec009LedgerAgainstSql(
+            f.connection,
+            f.runId,
+            cleanEvents,
+            {
+              csvExports: [
+                {
+                  family: 'appointments',
+                  csvBody: csvRawBytes,
+                  contentDigest: csvDigest,
+                  expectedVisibleTotal: 1,
+                  forbiddenTokens: [actors.patient.email, '98000000'],
+                },
+              ],
+            },
+          );
+          expect(cleanWithCsv.integrityOutcome).toBe('RESOLVED');
+          expect(cleanWithCsv.integrity.csvExportsChecked).toBe(1);
+          expect(cleanWithCsv.integrity.csvDigestMismatches).toBe(0);
+          expect(cleanWithCsv.integrity.csvMalformedRows).toBe(0);
+          expect(cleanWithCsv.integrity.csvDuplicateRows).toBe(0);
+          expect(cleanWithCsv.integrity.csvCountMismatches).toBe(0);
+          expect(cleanWithCsv.integrity.csvUnauthorizedLeaks).toBe(0);
+
+          // Negative CSV tampering: altered digest + leaked PII + wrong count + duplicate indicator row
+          const csvLines = csvBody.split('\r\n');
+          const dupRow = csvLines.find((l) => l.includes('"total_visible"'))!;
+          const tamperedCsv =
+            csvLines
+              .map((l) => (l.includes('"total_visible"') ? l.replace('"1"', '"99"') : l))
+              .join('\r\n') +
+            dupRow.replace('"conteo"', `"${actors.patient.email}"`) +
+            '\r\n';
+          const tamperedReport = await reconcileSpec009LedgerAgainstSql(
+            f.connection,
+            f.runId,
+            cleanEvents,
+            {
+              csvExports: [
+                {
+                  family: 'appointments',
+                  csvBody: tamperedCsv,
+                  contentDigest: csvDigest, // no longer matches!
+                  expectedVisibleTotal: 1,
+                  forbiddenTokens: [actors.patient.email],
+                },
+              ],
+            },
+          );
+          expect(tamperedReport.integrityOutcome).toBe('VIOLATION');
+          expect(tamperedReport.integrity.csvDigestMismatches).toBe(1);
+          expect(tamperedReport.integrity.csvDuplicateRows).toBeGreaterThanOrEqual(1);
+          expect(tamperedReport.integrity.csvCountMismatches).toBeGreaterThanOrEqual(1);
+          expect(tamperedReport.integrity.csvUnauthorizedLeaks).toBeGreaterThanOrEqual(1);
+
+          // PowerShell harness Mode Reconcile end-to-end (SQL + CSV + EMIT-only mutation without FIN)
+          const runDir = mkdtempSync(join(tmpdir(), 'spec009-reconcile-ps-'));
+          try {
+            const secretFile = join(runDir, 'credentials.json');
+            writeFileSync(secretFile, '{}', 'utf8');
+            const manifestObj = {
+              manifestVersion: 1,
+              runId: f.runId,
+              owner: 'spec009-oracle-ps-test',
+              codeSha: 'a'.repeat(40),
+              configurationSha: 'b'.repeat(64),
+              runDirectory: runDir,
+              secretFile,
+              environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
+              topology: { instances: 2 },
+              phases: { warmupSeconds: 1, effectiveSeconds: 10, drainMs: 1000 },
+              windows: {
+                startUtc: '2026-12-04T12:00:00.000Z',
+                cutUtc: '2026-12-04T12:05:00.000Z',
+              },
+              clock: { accredited: true, maxDriftMs: 1, jumped: false, regressed: false },
+              closure: {
+                retentionDays: 7,
+                stopIndependentOfAccept: true,
+                preservePendingEvidence: true,
+              },
+              versions: {
+                node: '24.23.0',
+                postgres: '16.8',
+                redis: '8.12.0',
+                redisClient: '6.4.0',
+                k6: '2.4.0',
+              },
+              resources: {
+                postgres: {
+                  runId: f.runId,
+                  owner: 'spec009-oracle-ps-test',
+                  exclusive: true,
+                  incarnation: randomUUID(),
+                  host: '127.0.0.1',
+                  port: Number(new URL(f.connection).port),
+                  database: `hra_test_spec009_${f.runId.replaceAll('-', '')}`,
+                  container: `spec009-${f.runId}-pg`,
+                },
+                redis: {
+                  runId: f.runId,
+                  owner: 'spec009-oracle-ps-test',
+                  exclusive: true,
+                  incarnation: randomUUID(),
+                  host: '127.0.0.1',
+                  port: 54719,
+                  database: 0,
+                  namespace: `hra:spec009:${f.runId}:v1`,
+                  container: `spec009-${f.runId}-redis`,
+                },
+                apis: apis.instances.map((inst) => ({
+                  runId: f.runId,
+                  owner: 'spec009-oracle-ps-test',
+                  exclusive: true,
+                  incarnation: inst.instanceId,
+                  host: inst.host,
+                  port: inst.port,
+                })),
+              },
+            };
+            const manifestPath = join(runDir, 'manifest.json');
+            writeFileSync(manifestPath, JSON.stringify(manifestObj), 'utf8');
+            const emitOnlyEvent: LedgerEvent = {
+              type: 'EMIT',
+              attemptId: { runId: f.runId, actorOpaque: 'crashed-actor', ordinal: 1 },
+              operationId: 'confirmOwnAppointment',
+              category: 'M',
+              instanceId: apis.instances[0]!.instanceId,
+              emittedAtUtc: '2026-12-04T12:00:08.000Z',
+              legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+              correlationId: randomUUID(),
+            };
+            writeFileSync(
+              join(runDir, 'ledger.ndjson'),
+              [...cleanEvents, emitOnlyEvent].map((e) => JSON.stringify(e)).join('\n') + '\n',
+              'utf8',
+            );
+            mkdirSync(join(runDir, 'csv-exports'), { recursive: true });
+            writeFileSync(
+              join(runDir, 'csv-exports', 'appointments.json'),
+              JSON.stringify({
+                family: 'appointments',
+                csvBodyBase64: csvRawBytes.toString('base64'),
+                contentDigest: csvDigest,
+                expectedVisibleTotal: 1,
+                forbiddenTokens: [actors.patient.email],
+              }),
+              'utf8',
+            );
+
+            const { stdout: psOut } = await execFileAsync(
+              pwshBinary(),
+              [
+                '-NoProfile',
+                '-File',
+                harnessScript,
+                '-Mode',
+                'Reconcile',
+                '-Manifest',
+                manifestPath,
+              ],
+              {
+                env: {
+                  ...process.env,
+                  NODE_ENV: 'test',
+                  SPEC009_RUN_ID: f.runId,
+                  SPEC009_OWNER: 'spec009-oracle-ps-test',
+                  SPEC009_RECONCILE_DB_URL: f.connection,
+                },
+                timeout: 30_000,
+              },
+            );
+            const psSummary = JSON.parse(psOut.trim()) as {
+              integrityOutcome: string;
+              appended: number;
+              integrity: {
+                appointments: number;
+                occupancies: number;
+                csvExportsChecked: number;
+                csvDigestMismatches: number;
+                crossActorReceiptLeakage: number;
+              };
+            };
+            expect(psSummary.integrityOutcome).toBe('RESOLVED');
+            // Reconciled BOTH patient-1 (FIN with receipt) AND crashed-actor (EMIT-only mutation)
+            expect(psSummary.appended).toBe(2);
+            expect(psSummary.integrity.appointments).toBe(1);
+            expect(psSummary.integrity.occupancies).toBe(1);
+            expect(psSummary.integrity.csvExportsChecked).toBe(1);
+            expect(psSummary.integrity.csvDigestMismatches).toBe(0);
+            expect(psSummary.integrity.crossActorReceiptLeakage).toBe(0);
+            const ledgerLines = readFileSync(join(runDir, 'ledger.ndjson'), 'utf8')
+              .trim()
+              .split(/\r?\n/)
+              .map((l) => JSON.parse(l) as { type: string; attemptId?: { actorOpaque?: string } });
+            expect(
+              ledgerLines.some(
+                (l) => l.type === 'RECONCILE' && l.attemptId?.actorOpaque === 'crashed-actor',
+              ),
+            ).toBe(true);
+          } finally {
+            rmSync(runDir, { recursive: true, force: true });
+          }
         } finally {
           await apis.close();
         }
