@@ -813,3 +813,78 @@ Avanzar por fases verificables (`US2` oferta/integridad → `US3` resiliencia/so
 - `scripts/performance/spec009-runner.mjs`
 - `scripts/performance/spec009.ps1`
 - `specs/009-cache-and-scaling/tasks.md`
+
+## Corrección multiperfil y auditoría consolidada — 2026-12-04 (America/Lima)
+
+- **Alcance autorizado:** desde `d66a1763acd05bbab589fafcaf5d4d96b373f848`, exclusivamente Collect/evaluación A1/A2, sus verificaciones afectadas y auditoría de compatibilidad/T061–T095/I4. Commits locales de código: `957a7ff1398f0b7a9e92b65aaaecc12c85e231a2` (`fix(spec-009): bind Collect evaluation to immutable performance profiles`) y `be68121e2950c8e40b31ec8639d11e8386656cc9` (`fix(spec-009): require comparable G data and admitted H continuity`). Sin push, CI nueva, runner GitHub, campañas intensivas ni instalaciones. T096/Converge/PR/merge no ejecutados. **62/119** se conserva; no se acredita el cierre 97/119 con las brechas restantes.
+- **Política de evaluación:** Collect usa `spec009-evaluator.js` a través de `spec009-collect.mjs`. A1 conserva exactamente sus fórmulas enteras y ±0,5 pp, aplicadas a aceptación C; en modalidad acotada se informa la mezcla observada sin convertirla en aceptación. A/C conservan el presupuesto <1%; los conteos T/S y el cálculo entero se mantienen visibles para todos, sin imponer a Stress/Demand un SLO de C. G evalúa su propio 50/10/40 sobre consultas elegibles, manteniendo las mutaciones de mantenimiento en el ledger común; exige hits≥90%, SQL neto total y por consulta elegible observado, fases/conjunto fijo/expiraciones, comparabilidad y ceros de frescura. No se añadió un SLO de ahorro individual por familia SQL. A/B mantienen sus límites por operación; D un ganador/resto conflictos; E evita conflictos artificiales y conserva las repeticiones; F compara cohortes individuales sin desplazar ventanas ni sumar mezclas; H conserva 1s/2s/30s, caída≥5min, readiness≤5s y continuidad admitida sin saturación. La evidencia ausente para ACCEPT produce `INCOMPLETE`, no aprobación. Stress3000/Demand800 son `DIAGNOSTIC`; `capacityAccredited=false` en todas las salidas de este componente: una corrida/diagnóstico no certifica capacidad integral.
+- **Identidad inmutable:** Provision vincula perfil, propósito y `configurationSha` mediante `evaluation.bindingSha` antes de sellar el manifiesto. Run rechaza desacuerdo entre solicitud, Ready, configuración y modalidad antes de lanzar el runner. Collect verifica sello del manifiesto, cadena operacional/propietario, RUN_STARTED y perfil configurado; desconocido, discordante o no sellado queda INVALID. Reutilización histórica explícita solo cuando el manifiesto ya sellado, Ready y RUN_STARTED coinciden; no se reescriben configuraciones históricas. F verifica ambas identidades/cohortes y la compatibilidad de sus modos. Cohorte, deduplicación, censura, FIN tardío, descartes, seguridad, observaciones T/S e integridad durable permanecen separados; una reconciliación favorable no borra fallos originales.
+- **RED/GREEN:** RED inicial: una suite no carga por ausencia del módulo multiperfil; siete negativos del nuevo CLI fallan por entrypoint ausente. El defecto anterior está además conservado en los nueve Collect INVALID reales. RED semántico posterior: **2 fallos / 28 verdes** para datos/demanda no comparables G y saturación en continuidad admitida H; GREEN del mismo archivo **30/30**. Verificación final WSL2: **49/49** en seis archivos (multiperfil 30, Collect/identidad 8, A1/A2 previos 4, harness 4, contratos de runners 2, ledger/calibración 1), y **1/1** caso afectado de finalización controlada, 13 históricos omitidos por filtro. El caso se renombró para no afirmar que un solo test cierre los 13 escenarios I4. La comprobación final focal Collect **8/8** es un subconjunto, no ocho pruebas adicionales únicas. TypeScript API, ESLint, Prettier, sintaxis PowerShell y diff-check PASS; migraciones 0001–0022 y `performance.schema.json` intactos. Fuentes de resultados: `/home/usuario/t095-multiprofile-green.json`, `t095-multiprofile-i4.json`, `t095-profile-collect-final.json`; RED en `%TEMP%/t095-multipeprofile-red.json`, `t095-profile-collect-red.json`, `t095-profile-criteria-red.json`. No se repitieron cargas ya acreditadas.
+- **Reevaluación compatible, solo lectura:** `/home/usuario/t095-multiprofile-reevaluation.json`, SHA-256 `46bdc93f734ec3586997cd7f22208b8fedcc13e5df0c05d4dcfa4e981a6be729`. Incluye hashes de evaluador/collector y de ledgers antes/después, idénticos. Se preservaron los originales y sus Collect previos; la matriz fuente conserva SHA-256 `5f8228011857aeaab819a80fb98b0714a665bce0028afdf38c3f92395d3f286b`. Ninguna nueva emisión HTTP, modificación de cohorte ni renovación de custodia.
+
+| Perfil | Ledger técnico reevaluado | Evaluación del perfil | Capacidad acreditada |
+| --- | --- | --- | --- |
+| A | APPROVED | NOT_EVALUATED | No |
+| B | APPROVED | NOT_EVALUATED | No |
+| C | APPROVED | NOT_EVALUATED | No |
+| D | APPROVED | NOT_EVALUATED | No |
+| E | APPROVED | NOT_EVALUATED | No |
+| F | APPROVED | NOT_EVALUATED | No |
+| G | APPROVED | NOT_EVALUATED | No |
+| H | APPROVED | NOT_EVALUATED | No |
+| Stress3000 | APPROVED | DIAGNOSTIC | No |
+| Demand800 | APPROVED | DIAGNOSTIC | No |
+
+**Compatibilidad del fallo auxiliar PowerShell 5:** [plan.md §Technical Context](plan.md) declara desarrollo Windows/PowerShell; `spec009-harness.unit.test.ts` selecciona explícitamente `powershell.exe` en Windows. No se encontró una versión mínima numérica PS5 ni una exclusión aprobada de ese host; tampoco autorización para sustituir la compatibilidad Windows por éxito Linux. El antecedente 4/5 permanece: con `$ErrorActionPreference='Stop'`, stderr del proceso Node genera `NativeCommandError` en `spec009-reconcile.ps1` antes de la rama `$LASTEXITCODE` que llama `Write-Spec009MinimumCustody`. La causa inmediata/efecto está acreditada; el origen completo del error JS/toolchain subyacente no se deduce del mensaje parcial. **Bloqueante para la ruta Windows vigente y la garantía I4 de custodia ante fallo** (FR-022/AC-024), aunque el mismo caso pasa en WSL2/PS7. Reconcile y su manejo de errores no se repararon dentro de la autorización exclusiva del evaluador. No se repitió el test PS5 ni se declaró irrelevante o aprobado.
+
+**Evidencia restante T061–T095 (auditoría completa, sin detenerse en la primera brecha):**
+
+| Alcance | Evidencia confirmada/reutilizada | Disposición |
+| --- | --- | --- |
+| T061–T066 | Bitácora 3A: SQL neto 3/3 + escritores 3/3, D/E/HRA/RateLimiter y EXPLAIN reales; commits `9e0d389`/`ca2958a`; antecedente CI SQL 3/3 en 8f04b36 | Reutilizable. T064/T065 no aplican por decisión medida; no crear 0023 ni declarar SC-010 completo |
+| T067–T068 | CI histórico `47439653655`, `spec009-volume-preflight.unit.test.ts` 2/2 PASS | Evidencia recuperada, sin repetir preflight |
+| T069–T071 | Mismo CI, `cache-pagination-scale.test.ts` 1/1 PASS (60656ms): preflight antes de seed, recorrido real 100000 en dos APIs, igualdad SQL/IDs y cierre de fixture | Evidencia volumétrica recuperada; no prueba de capacidad C ni certificación de CI integral |
+| T072–T074 | Bitácora 3A, cableado real y negociación A3, 12/12 en cinco archivos, schema y JSON legado conservados | Reutilizable; sin nuevas ejecuciones A3 |
+| T075–T079 | Bitácora 3B: oráculo SQL/CSV real, calibración, unidades y ledger; nuevos 49/49 + caso controlado 1/1 y reevaluación reproducible | Evaluador corregido; pendientes causalidad end-to-end y vigilancia/overhead descritos abajo |
+| T080–T083 | Bitácora 3B, `15fb11e`, fixtures 2/2 con Argon2/oferta legal/MFA real; CI histórico fixture-validity 2/2 previo | Reutilizable a escala acotada; no exigir ni ejecutar preparación masiva/T096 |
+| T084–T094 | Diez runners reales reconocidos por el propietario, matriz con hash/cierre; regresión de contratos de perfiles 2/2 en esta ejecución | Se conserva la acreditación individual acotada; no convertir contratos o diagnósticos en ACCEPT |
+| T095 | Diez ledgers compatibles reevaluados; I4 revisado por propiedad causal, no por cantidad de tests | No cerrado: los 14 tests históricos PASS no equivalen a 13 propiedades causales acreditadas |
+
+La evidencia histórica fue recuperada mediante **lectura**, no mediante una ejecución CI nueva: [CI 47439653655 sobre 8f04b36](https://github.com/paulbellido0990/hra-citas-v2/actions/runs/47439653655). Su conclusión global es FAILURE; se reutilizan únicamente casos individuales PASS no alterados, sin ocultar los fallos globales. Log local `%TEMP%/spec009-8f04-ci.log`, SHA-256 `c5ee25e374633218e75f903d1779902b9d3ef6ffd112b3095ac3fa1d9da0374f`. Entre los antecedentes: Volume 2/2, 100000 filas 1/1, finalización 14/14, guard lifecycle 16/16, resource-admission 9/9, dispatcher 2/2, SQL 3/3. El ledger/calibración de aquel CI falló; no se acreditó con ese fallo: su recuperación 3A y la regresión focal actual aportan la evidencia posterior.
+
+**Mapa I4 de 13 propiedades (quickstart §7):** `R` significa antecedente/componente reutilizable, no aprobación integral nueva; `P` significa causalidad end-to-end pendiente. No se suman tests para fingir cobertura.
+
+| # | Propiedad | Evidencia y límite | Estado |
+| --- | --- | --- | --- |
+| 1 | Provisión parcial | Setup T007–T009, rollback/recibos reales, antecedente de recuperación de intents Docker | R |
+| 2 | Segunda API no inicia | T032/T033: primera READY y rollback con 0 procesos/listeners/backends | R |
+| 3 | Generador cae después de EMIT | `spec009-ledger.test.ts` prepara eventos; no mata un k6 real. `spec009-runner.mjs` hace spawn sin registrar PROCESS_CREATED; Stop enumera procesos registrados en `spec009-resources.ps1` | **P** |
+| 4 | FIN posterior al corte | Semántica/preservación pasan en el modelo; falta respuesta HTTP real retenida por barrera que cruce un corte predeclarado | **P** |
+| 5 | ACCEPT fallido y cierre independiente | Caso focal 1/1: identidad C sellada, fallo deliberado del ledger, Collect/Stop/Clean reales; no equivale a campaña intensiva ni a todos los escenarios | R |
+| 6 | PG cae con commit incierto | Antecedentes SQL/guard reutilizables; falta traza conjunta con runner. Además, ambos oráculos toman el recibo de FIN y omiten el digest de EMIT cuando FIN falta; no prueban el resultado durable incierto | **P** |
+| 7 | Checkout tardío | Resource-admission/I2 y cierre remoto, antecedentes T028–T034 y CI individual PASS | R |
+| 8 | Stop repetido | T009 y pruebas causales Setup; no renovar plazos ni propiedad | R |
+| 9 | Clean con manifiesto ajeno | Guardas/propiedad y rechazo anterior a señalización o destrucción | R |
+| 10 | Clean con evidencia pendiente | Custodia/negativa de Clean probadas en WSL; fallo de adquisición de custodia en ruta Windows sigue bloqueante aparte | R / Windows pendiente |
+| 11 | Auditoría saturada | Antecedentes U1/I2 de presión, turno independiente y ausencia de liberación incierta | R |
+| 12 | Recolector fallido/saturado | Hay rechazo de ledger ausente y prueba de custodia SQL inalcanzable; no hay prueba causal de saturación del recolector durante generación ni overhead/demanda preservada | **P** |
+| 13 | Supervisor interrumpido y reanudado | Setup resume/proceso real y recuperación de recibos con propietario/encarnación | R |
+
+**Bloqueos consolidados y frontera de autorización:** (1) custodia ante error nativo en la ruta Windows/PS5; (2) registro, parada y cierre comprobado del generador k6, junto con las cuatro propiedades I4 `P`; (3) T077/T079 requieren vigilancia UTC/monotónico **durante** Run y overhead del colector acreditado: el runner/driver actual conserva calibración previa, pero no demuestra esa vigilancia continua. (4) T076/T078: en `spec009-reconcile.ps1` se conserva categoría/operación de EMIT pero no su digest, se usa exclusivamente `fin?.receiptRef` y, sin FIN, se deja `NOT_CONFIRMED`; `spec009-load-oracle.ts` contiene el mismo problema al usar solo `attempt.receiptRef`. La ausencia de FIN no demuestra ausencia de commit ni habilita declarar integridad resuelta y limpiar evidencia incierta. Se confirmó por inspección de ramas, sin lanzar una nueva falla SQL. No invalida las diez reconciliaciones normales con FIN/recibo presentes, pero impide acreditar los casos inciertos y su custodia. Son pendientes de implementación/evidencia, no razones para exigir ACCEPT 2000 a T095. No se repararon finalizadores, reloj, inventario de procesos ni se lanzaron cargas fuera del alcance autorizado. Tampoco se exigieron los futuros ACCEPT A–H/Stress/Demand para aprobar la construcción acotada. El cierre del bloque 3 permanece bloqueado; no marcar T061–T095 ni 97/119 hasta resolver estas brechas y el checkpoint posterior autorizado.
+
+**Finalización:** esta ejecución no creó PostgreSQL/Redis TEST ni procesos k6; fixtures unitarias y procesos auxiliares cerrados. Solo permanecen los contenedores personales PostgreSQL/Mailpit observados. Ledgers originales, operaciones y custodia histórica se preservaron, con vencimientos originales sin renovación. Sin bloqueos para el evaluador local corregido; STOP del cierre/publicación por los bloqueos anteriores.
+
+**Archivos de esta ejecución (cinco creados, siete editados; ninguno eliminado):**
+
+- `apps/api/tests/integration/spec009-finalization.test.ts`
+- `apps/api/tests/load/spec009-evaluator.d.ts`
+- `apps/api/tests/load/spec009-evaluator.js`
+- `apps/api/tests/load/spec009-ledger.d.ts`
+- `apps/api/tests/load/spec009-ledger.js`
+- `apps/api/tests/unit/spec009-harness.unit.test.ts`
+- `apps/api/tests/unit/spec009-multiprofile.unit.test.ts`
+- `apps/api/tests/unit/spec009-profile-collect.unit.test.ts`
+- `scripts/performance/spec009-collect.mjs`
+- `scripts/performance/spec009-evidence.ps1`
+- `scripts/performance/spec009.ps1`
+- `specs/009-cache-and-scaling/tasks.md`
