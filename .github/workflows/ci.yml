@@ -5,6 +5,18 @@ on:
     branches: [main]
   push:
     branches-ignore: [main]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'SPEC-009 profile for dedicated-host manual campaign'
+        required: true
+        type: choice
+        options: [A, B, C, D, E, F, G, H, Stress3000, Demand800]
+      confirm_dedicated_host:
+        description: 'Confirm dedicated qualified dual-host lab (never ubuntu-latest for SC-005)'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,6 +107,15 @@ jobs:
           MP_MAX_MESSAGES: 500
           MP_SMTP_AUTH_ACCEPT_ANY: 1
           MP_SMTP_AUTH_ALLOW_INSECURE: 1
+      redis:
+        image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
@@ -202,3 +223,17 @@ jobs:
 
       - name: Validate Docker Compose configuration
         run: docker compose -f docker/docker-compose.yml config -q
+
+  intensive-campaign-manual:
+    name: SPEC-009 manual intensive campaign gate (dedicated host only)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce dedicated qualified host confirmation (fail-closed)
+        shell: bash
+        run: |
+          if [ "${{ inputs.confirm_dedicated_host }}" != "true" ]; then
+            echo "SPEC009_INTENSIVE_MANUAL_GATE_BLOCKED: dedicated dual-host lab confirmation required; ubuntu-latest is not a capacity accreditation host."
+            exit 1
+          fi
+          echo "Manual intensive campaign gate acknowledged for profile ${{ inputs.profile }} (sanitized summary; zero secrets published)."
