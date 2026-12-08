@@ -47,10 +47,11 @@ docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local 
   - Verificación de solicitudes atendidas por ambas réplicas (`api-1` y `api-2`) manteniendo sesión, RBAC y CSRF.
   - Prueba de `100` solicitudes concurrentes por `1` cupo de cita a través de NGINX → exactamente `1 × HTTP 201` y `99 × HTTP 409`, `0` duplicaciones.
 
-### 3.2 Failover y recuperación controlada (SC-002)
-- Detener `api-1` (`docker compose ... stop api-1`) durante tráfico sintético continuo hacia NGINX.
-- Verificar que el tráfico continúa vía `api-2` con exclusión en `< 10 s` y sin exposición de errores internos.
-- Reiniciar `api-1` (`docker compose ... start api-1`) y verificar que solo vuelve a recibir tráfico tras superar `GET /ready`.
+### 3.2 Failover real vía `/ready`, reinicio/cambio de IP y no reintentos de escrituras (SC-002)
+- Detener o recrear `api-1` (`docker compose ... stop api-1` o forzar cambio de IP) durante tráfico sintético continuo hacia NGINX.
+- Verificar que `readiness-watcher.sh` excluye `api-1` en `< 10 s` mediante `GET /ready` + `nginx -s reload` sin cortar conexiones activas ni ocultar errores funcionales `503 RESOURCE_BUSY`/`REPORT_BUSY` de Express.
+- Verificar que las escrituras (`POST`/`PUT`/`PATCH`/`DELETE`) nunca se reintentan automáticamente en NGINX (`proxy_next_upstream off`).
+- Reiniciar `api-1` y verificar que solo reingresa al upstream tras superar `2` comprobaciones consecutivas `200 {"status":"ready"}` en su IP resuelta dinámicamente.
 
 ### 3.3 Seguridad de borde y aislamiento de red (SC-004)
 - Verificar cabeceras de seguridad (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `CSP`, ausencia de `Server` con versión).
@@ -58,16 +59,16 @@ docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local 
 - Enviar payload `> 64 KB` a `/api/v1/...` y comprobar rechazo temprano `413` en JSON sanitizado.
 - Verificar que `/health` y `/ready` no están expuestos en el borde público (`404`).
 
-### 3.4 Respaldo y restauración verificable `RF-062` (SC-006)
+### 3.4 Respaldo y restauración verificable `RF-062` en destino aislado con rollback (SC-006)
 ```bash
-# Crear respaldo sintético con manifiesto SHA-256
+# Crear respaldo sintético consistente con manifiesto SHA-256
 bash scripts/deploy/backup-db.sh \
   --compose-file docker/docker-compose.deploy.yml \
   --env-file .env.deploy.local \
   --output-dir /tmp/hra-spec010-backups
 
-# Probar rechazo fail-closed de respaldo alterado/corrupto (debe fallar sin modificar la BD)
-# Probar restauración íntegra y verificación de conteos + /ready
+# Probar rechazo fail-closed de respaldo alterado/corrupto (debe abortar en pre-validación o staging sin tocar la BD activa)
+# Probar restauración stage-verify-swap (staging aislado -> esquema/FK/conteos -> swap con hra_rollback_<id> -> /ready 200)
 bash scripts/deploy/restore-db.sh \
   --compose-file docker/docker-compose.deploy.yml \
   --env-file .env.deploy.local \

@@ -6,7 +6,7 @@
 
 ## Summary
 
-Implementar la topología de borde y despliegue reproducible de HRA Citas V2 con **NGINX** sirviendo el frontend compilado (`apps/web`) y balanceando sin afinidad (`least_conn`, HTTP/1.1 `keepalive`, `proxy_next_upstream` sin `non_idempotent`) hacia **dos réplicas sin estado de `apps/api`**, respaldadas por **PostgreSQL 16** y **Redis 8.12.0** (digest fijado) en una red interna aislada (`data_net` `internal: true`). Se incorporan seguridad de borde (perfiles HTTP y TLS 1.2/1.3, encabezados confiables anti-suplantación `X-Forwarded-For: $remote_addr` + `TRUST_PROXY=172.28.10.10`, límites `64k`, cookies/CSRF/CORS en mismo origen), validación fail-closed de configuración externalizada, procedimiento automatizado y verificable de respaldo/restauración (`RF-062`), pruebas deterministas de topología balanceada y **optimización prioritaria de CI/CD** (paralelización en `ubuntu-latest` + caché de `k6` y Playwright + cancelación de concurrencia) para reducir el tiempo de muro de ~58 min a ~18–22 min sin eliminar cobertura ni incrementar costos. `SPEC-009` permanece formalmente abierta (`103/119`, `16` tareas diferidas, `SC-005 NO ACREDITADO`).
+Implementar la topología de borde y despliegue reproducible de HRA Citas V2 con **NGINX Open Source** sirviendo el frontend compilado (`apps/web`) y balanceando sin afinidad (`least_conn`, HTTP/1.1 `keepalive`, supervisor de readiness real `/ready` con re-resolución DNS ante reinicios/cambios de IP y `proxy_next_upstream off` para toda escritura sin ocultar `RESOURCE_BUSY`/`REPORT_BUSY`) hacia **dos réplicas sin estado de `apps/api`**, respaldadas por **PostgreSQL 16** y **Redis 8.12.0** (digest fijado) en una red interna aislada (`data_net` `internal: true`). Se incorporan seguridad de borde (perfiles HTTP y TLS 1.2/1.3, encabezados confiables anti-suplantación `X-Forwarded-For: $remote_addr` + `TRUST_PROXY=172.28.10.10`, correlación segura, límites `64k`, cookies/CSRF/CORS en mismo origen), validación fail-closed de configuración externalizada, procedimiento automatizado y verificable de respaldo/restauración en destino aislado con rollback seguro (`RF-062`), pruebas deterministas de topología balanceada y **optimización prioritaria de CI/CD desde los primeros bloques** (separación de proyectos Vitest sin duplicar unit tests, jobs paralelos en `ubuntu-latest`, caché `k6`/Playwright y cancelación de concurrencia; metas de *wall time* y *minutos facturables* pendientes de medición real en CI). `SPEC-009` permanece formalmente abierta (`103/119`, `16` tareas diferidas, `SC-005 NO ACREDITADO`).
 
 ## Technical Context
 
@@ -22,9 +22,9 @@ Implementar la topología de borde y despliegue reproducible de HRA Citas V2 con
 
 **Project Type**: Web application (monorepo `apps/api` + `apps/web` + capa de despliegue `docker/` + scripts operativos `scripts/deploy/`).
 
-**Performance Goals**: Distribución balanceada entre 2 réplicas (`SC-001`), exclusión por failover en `< 10 s` (`SC-002`), `100` contendientes por `1` cupo con `1 × 201 + 99 × 409` y `0` duplicaciones (`SC-003`), arranque reproducible desde cero `< 5 min` (`SC-005`), retroalimentación rápida de CI en `~2–3 min` y CI integral en `~18–22 min` (`SC-008`). *(Capacidad objetivo `2000` usuarios permanece en frontera `SPEC-009/SC-005` diferida a laboratorio dedicado.)*
+**Performance Goals**: Distribución balanceada entre 2 réplicas (`SC-001`), exclusión por failover vía `/ready` en `< 10 s` (`SC-002`), `100` contendientes por `1` cupo con `1 × 201 + 99 × 409` y `0` duplicaciones (`SC-003`), arranque reproducible desde cero `< 5 min` (`SC-005`); metas hipotéticas de CI/CD (`fast-checks` ~2–3 min, *wall time* integral ~18–22 min) y control de *minutos facturables* a medir antes de acreditar (`SC-008`). *(Capacidad objetivo `2000` usuarios permanece en frontera `SPEC-009/SC-005` diferida a laboratorio dedicado.)*
 
-**Constraints**: Cero secretos en repositorio; únicamente datos sintéticos; cero puertos expuestos en `api-1`, `api-2`, `postgres`, `redis`; prohibido `proxy_next_upstream ... non_idempotent`; prohibido `TRUST_PROXY=true`; cero nuevas migraciones SQL; cero reducción de cobertura CI/CD; `$0` de gasto adicional no autorizado; preservación intacta de servicios personales locales (`docker/docker-compose.yml`).
+**Constraints**: Cero secretos en repositorio; únicamente datos sintéticos; cero puertos expuestos en `api-1`, `api-2`, `postgres`, `redis`; `proxy_next_upstream off` en toda escritura y `proxy_intercept_errors off` (no ocultar `RESOURCE_BUSY`/`REPORT_BUSY`); prohibido `TRUST_PROXY=true`; sin NGINX Plus ni dependencias pagas; cero nuevas migraciones SQL; cero reducción de cobertura CI/CD ni duplicación de unit tests; sin habilitar gastos adicionales no autorizados; preservación intacta de servicios personales locales (`docker/docker-compose.yml`).
 
 **Scale/Scope**: 6 servicios en `docker/docker-compose.deploy.yml` (`nginx`, `api-1`, `api-2`, `migrate`, `postgres`, `redis`), 2 perfiles (`http` y `tls`), 16 requisitos funcionales (`FR-001`–`FR-016`), 8 criterios de éxito (`SC-001`–`SC-008`) y cobertura explícita de `RF-062`.
 
@@ -71,12 +71,14 @@ docker/
 ├── .env.deploy.example             # NUEVO: plantilla externalizada sin secretos
 ├── api/
 │   └── Dockerfile                  # NUEVO: build multi-stage Node 24 LTS para apps/api (sin estado)
-└── nginx/
-    ├── Dockerfile                  # NUEVO: build multi-stage (apps/web + nginx:1.27-alpine)
-    ├── nginx.conf                  # NUEVO: configuración base (server_tokens off, logs JSON, upstream)
-    └── templates/
-        ├── http.conf.template      # NUEVO: perfil HTTP reproducible (local/CI)
-        └── tls.conf.template       # NUEVO: perfil TLS 1.2/1.3 + HSTS + redirect 301
+├── nginx/
+│   ├── Dockerfile                  # NUEVO: build multi-stage (apps/web + nginx:1.27-alpine)
+│   ├── entrypoint.sh               # NUEVO: arranque coordinado de readiness-watcher + NGINX
+│   ├── readiness-watcher.sh        # NUEVO: probe POSIX /ready + DNS dinámico + reload atómico
+│   ├── nginx.conf                  # NUEVO: configuración base (server_tokens off, logs JSON, upstream)
+│   └── templates/
+│       ├── http.conf.template      # NUEVO: perfil HTTP reproducible (local/CI)
+│       └── tls.conf.template       # NUEVO: perfil TLS 1.2/1.3 + HSTS + redirect 301
 
 scripts/
 └── deploy/
@@ -90,9 +92,10 @@ apps/api/tests/
 ├── unit/
 │   ├── spec009-ci-scope.unit.test.ts      # Existente (preservar compatibilidad estricta)
 │   └── spec010-deploy-config.unit.test.ts # NUEVO: validación estática de NGINX, Compose, env y CI
-└── integration/
-    └── spec010-topology.test.ts           # NUEVO: distribución 2 réplicas, failover <10s, 100 contendientes,
-                                           #        anti-suplantación XFF, headers, aislamiento y RF-062
+└── topology/
+    └── spec010-topology.test.ts           # NUEVO: aislado de --project api; corre contra docker-compose.deploy.yml
+                                           #        (distribución 2 réplicas, /ready failover <10s, 100 contendientes,
+                                           #        anti-suplantación XFF, headers, aislamiento y RF-062)
 
 .github/workflows/
 └── ci.yml                          # OPTIMIZADO: jobs paralelos + sharding api + caché k6/Playwright + spec010-topology
@@ -102,40 +105,26 @@ apps/api/tests/
 
 ## Architecture & Implementation Phases
 
-### Fase A — Imágenes, Topología NGINX y Aislamiento de Red (`FR-001`–`FR-003`, `FR-009`–`FR-011`)
-1. Crear `docker/api/Dockerfile` (multi-stage Node 24 LTS, `npm ci`, `prisma generate`, compilación TS, usuario no-root en runtime, sin devDependencies ni `.env` embebido).
-2. Crear `docker/nginx/Dockerfile` (stage 1 compila `apps/web` con `VITE_API_BASE_URL=/api/v1`; stage 2 copia `dist/` a `nginx:1.27-alpine` con plantillas `http.conf.template` y `tls.conf.template`).
-3. Crear `docker/docker-compose.deploy.yml` con:
-   - `edge_net` (`172.28.10.0/24`, `nginx` en `172.28.10.10`) y `data_net` (`internal: true`).
-   - `postgres` (`max_connections=80`, sin puertos al host), `redis` (digest fijado de SPEC-009, sin puertos al host), `migrate` (efímero `prisma migrate deploy`), `api-1` y `api-2` (sin puertos al host, `healthcheck` real sobre `/ready`, `TRUST_PROXY=172.28.10.10`), y `nginx` como único punto expuesto.
-4. Crear `docker/.env.deploy.example` y `scripts/deploy/validate-env.{sh,ps1}` (fail-closed, sin fugas de secretos).
+### Fase A (Prioritaria) — Optimización CI/CD y Separación Vitest sin Duplicación (`FR-016`, `SC-008`)
+1. Separar `apps/api/vitest.config.ts` en 3 proyectos (`unit`, `api`, `spec009-isolated`) sin duplicar `tests/unit/**` entre `fast-checks` y `api-regression`, preservando `F-006` (`fileParallelism: false, maxWorkers: 1` en `spec009-isolated`) y paridad de `npm test` local.
+2. Refactorizar `.github/workflows/ci.yml` en paralelo (`fast-checks`, `api-regression` sharded `1/2`–`2/2` con migraciones + seed idempotente, `spec009-isolated` con `k6` cacheado + SHA-256 + `DA-01` + `I4`, `web-e2e-wcag` con Playwright cacheado, `ci-summary`), manteniendo intactos `spec009-ci-scope.unit.test.ts` e `intensive-campaign-manual`. Medir *wall time* y *minutos facturables* reales antes de declarar acreditado `SC-008`.
 
-### Fase B — Balanceo sin Afinidad, Failover, Seguridad de Borde y Preservación de Contratos (`FR-004`–`FR-008`, `FR-013`)
-1. Configurar `upstream hra_api_upstream` (`least_conn`, `keepalive 32`, `max_fails=2 fail_timeout=5s`) y `proxy_next_upstream error timeout http_502 http_503 http_504` **sin** `non_idempotent`, con timeouts acotados (`2s`/`10s`/`15s`).
-2. Implementar endurecimiento de borde: `server_tokens off`, `client_max_body_size 64k` en `/api/`, cabeceras de seguridad en web, preservación de `helmet`/`Cache-Control: no-store` en API, sobrescritura estricta `X-Forwarded-For $remote_addr` y `X-Correlation-Id $request_id`, bloqueo público de `/health` y `/ready`, y respuestas sanitizadas `413`/`502`/`503`/`504`.
-3. Verificar compatibilidad total de cookies de sesión, CSRF (`WEB_BASE_URL` = origen NGINX), CORS y antiabuso PostgreSQL (`req.ip`) entre `api-1` y `api-2` sin afinidad.
+### Fase B — Imágenes, Topología NGINX, Readiness Real `/ready` y Aislamiento (`FR-001`–`FR-004`, `FR-009`–`FR-011`)
+1. Crear `docker/api/Dockerfile`, `docker/nginx/Dockerfile`, `docker/nginx/entrypoint.sh` y `docker/nginx/readiness-watcher.sh` (probe real `GET /ready` cada `2 s` con re-resolución DNS interna ante reinicios/cambios de IP + actualización atómica de `upstream-active.inc` + `nginx -t && nginx -s reload`).
+2. Crear `docker/docker-compose.deploy.yml` (`edge_net` `172.28.10.0/24` + `data_net` `internal: true`), `docker/.env.deploy.example` y `scripts/deploy/validate-env.{sh,ps1}` fail-closed.
 
-### Fase C — Respaldo y Restauración Verificable `RF-062` (`FR-012`)
-1. Implementar `scripts/deploy/backup-db.sh` (`pg_dump --format=custom`, `SHA-256`, `pg_restore --list`, manifiesto JSON con `latestMigration`, `tableCounts` y `syntheticOnly: true`).
-2. Implementar `scripts/deploy/restore-db.sh` (verificación fail-closed de `SHA-256`, estructura y `syntheticOnly` antes de tocar la BD; restauración `--clean --if-exists --single-transaction --exit-on-error`; comprobación post-restauración de conteos, integridad referencial y `/ready` de ambas réplicas).
-3. Proveer envoltorio `scripts/deploy/db-backup-restore.ps1` para operadores en Windows.
+### Fase C — Balanceo Seguro, Preservación de Contratos y Seguridad de Borde (`FR-005`–`FR-008`, `FR-013`)
+1. Configurar `least_conn` + `keepalive 32`, `proxy_intercept_errors off` (no ocultar `RESOURCE_BUSY`/`REPORT_BUSY` ni `4xx`/`5xx` de Express), `proxy_next_upstream off` para toda escritura (`POST`/`PUT`/`PATCH`/`DELETE`) y `proxy_next_upstream error timeout http_502 http_504` (sin `http_503`) para solo lectura.
+2. Implementar endurecimiento de borde (`server_tokens off`, `64k`, `X-Forwarded-For $remote_addr`, `X-Correlation-Id` validado/generado, perfiles HTTP y TLS 1.2/1.3, cookies/CSRF/CORS en mismo origen, bloqueo público de `/health` y `/ready`).
 
-### Fase D — Optimización Prioritaria de CI/CD (`FR-016`, `SC-008`)
-1. Actualizar `.github/workflows/ci.yml` preservando 100% de invariantes de `spec009-ci-scope.unit.test.ts` y `intensive-campaign-manual`:
-   - `concurrency` con `cancel-in-progress` en ramas distintas de `main`.
-   - **`fast-checks`** (~2–3 min): `lint`, `typecheck`, `build`, `docker compose config -q` y pruebas unitarias (`tests/unit/**`).
-   - **`api-regression`** (matrix `shard: [1, 2]`, paralelo, ~12–15 min): `--project api --shard=${{ matrix.shard }}/2` con servicios PostgreSQL + Redis (digest fijado) + Mailpit propios por shard.
-   - **`spec009-isolated`** (paralelo, ~15–18 min): `k6 v2.4.0` cacheado (con `sha256sum -c`) + `DA-01` + `--project spec009-isolated` (`fileParallelism: false, maxWorkers: 1`, preserva `F-006`).
-   - **`web-e2e-wcag`** (paralelo, ~3–4 min): Playwright Chromium cacheado (`actions/cache@v4`) + `npm run test:e2e` (47 pruebas).
-   - **`spec010-topology`** (paralelo, ~4–6 min): pruebas automatizadas de topología NGINX + `RF-062` con limpieza `down -v` garantizada en `always()`.
-   - **`ci-summary`**: agregador final determinista.
-2. **Validación**: comprobar que ningún test existente se omite, que `spec009-ci-scope.unit.test.ts` pasa sin relajarse y que el tiempo de muro baja de ~58 min a ~18–22 min con `$0` de incremento de gasto.
+### Fase D — Respaldo y Restauración Verificable `RF-062` con Destino Aislado y Rollback (`FR-012`)
+1. Implementar `scripts/deploy/backup-db.sh` (snapshot consistente `pg_dump --format=custom` + `SHA-256` + `pg_restore --list` + manifiesto JSON).
+2. Implementar `scripts/deploy/restore-db.sh` (patrón *stage-verify-swap*: pre-validación → restauración en base temporal `hra_restore_staging_<id>` → verificación de `_prisma_migrations`, FKs y conteos → *swap* con base de rollback `hra_rollback_<id>` → verificación `/ready` y rollback automático ante fallo) y envoltorio `scripts/deploy/db-backup-restore.ps1`.
 
-### Fase E — Suite Automatizada SPEC-010 y Verificación Integral (`FR-014`–`FR-015`, `SC-001`–`SC-008`)
-1. `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`: pruebas estáticas de configuración NGINX (ausencia de `non_idempotent`, presencia de `server_tokens off`, `X-Forwarded-For $remote_addr`, `64k`), aislamiento en `docker-compose.deploy.yml`, validación `validate-env` y cobertura CI/CD.
-2. `apps/api/tests/integration/spec010-topology.test.ts`: pruebas reales contra la topología levantada (distribución entre `api-1` y `api-2`, failover `< 10 s` + recuperación tras `/ready`, `100` contendientes `1 × 201 + 99 × 409`, anti-suplantación `X-Forwarded-For`, rechazo `413`, aislamiento de puertos, degradación controlada de Redis tras NGINX y ciclo completo + rechazo corrupto de `RF-062`).
-3. Validación E2E/WCAG 2.2 AA del portal servido desde el borde NGINX.
-4. Registro explícito de entorno y frontera `SPEC-009` (`SC-005 NO ACREDITADO`, 16 tareas diferidas intactas).
+### Fase E — Suite Automatizada SPEC-010, Integración en `ci.yml` y Verificación Integral (`FR-014`–`FR-015`, `SC-001`–`SC-008`)
+1. Integrar job `spec010-topology` en `.github/workflows/ci.yml` con limpieza `down -v` en `always()`.
+2. Ejecutar `spec010-deploy-config.unit.test.ts`, `spec010-topology.test.ts` (incluyendo reinicio/cambio de IP, preservación `RESOURCE_BUSY`/`REPORT_BUSY`, no reintentos de escrituras y rollback de `RF-062`) y validación E2E/WCAG 2.2 AA a través de NGINX.
+3. Registrar tiempos reales (*wall time* y *minutos facturables*), cobertura íntegra y frontera abierta de `SPEC-009` (`103/119`, `16` tareas diferidas, `SC-005 NO ACREDITADO`).
 
 ## Complexity Tracking
 

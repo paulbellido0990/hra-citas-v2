@@ -81,10 +81,12 @@ Par inmutable generado por `scripts/deploy/backup-db.sh` y consumido por `script
 ### Transiciones de Estado del Ciclo `RF-062`
 
 ```text
-[CREATED] --(sha256 + pg_restore --list OK)--> [VERIFIED]
-[CREATED] --(hash/estructura inválida)-------> [REJECTED_CORRUPT] (abort fail-closed)
-[VERIFIED] --(restore --single-transaction + conteos/FK OK + /ready 200)--> [RESTORED_VERIFIED]
-[VERIFIED] --(error SQL o conteo/migración discordante)-------------------> [RESTORE_FAILED] (rollback transaccional)
+[CREATED] --(sha256 + pg_restore --list + syntheticOnly OK)--> [VERIFIED]
+[CREATED] --(hash/estructura inválida)-----------------------> [REJECTED_CORRUPT] (abort fail-closed, BD activa intacta)
+[VERIFIED] --(restore en staging + esquema/FK/conteos OK)----> [STAGED_VERIFIED]
+[VERIFIED] --(fallo esquema/FK/conteos en staging)-----------> [STAGING_FAILED] (drop staging, BD activa intacta)
+[STAGED_VERIFIED] --(swap + /ready 200 + consulta OK)--------> [RESTORED_VERIFIED] (drop rollback)
+[STAGED_VERIFIED] --(fallo post-swap)------------------------> [ROLLED_BACK] (restauración automática desde hra_rollback_<id>)
 ```
 
 ---
