@@ -20,6 +20,13 @@ RUN rm -f /etc/nginx/conf.d/default.conf
 
 COPY docker/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY docker/nginx/templates/http.conf.template /etc/nginx/conf.d/default.conf
+COPY docker/nginx/readiness-watcher.sh /usr/local/bin/readiness-watcher.sh
+COPY docker/nginx/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY --from=web-builder /app/apps/web/dist /usr/share/nginx/html
 
+RUN sed -i 's/\r$//' /usr/local/bin/readiness-watcher.sh /usr/local/bin/entrypoint.sh \
+  && chmod +x /usr/local/bin/readiness-watcher.sh /usr/local/bin/entrypoint.sh
+
 EXPOSE 8080
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
