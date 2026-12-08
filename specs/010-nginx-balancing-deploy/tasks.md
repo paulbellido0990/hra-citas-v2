@@ -192,9 +192,9 @@ flowchart LR
 - **Validación local previa al push**: `vitest run --project unit` **28/28 archivos, 265/265 tests PASS** (`29.15s`, incluyendo `spec009-ci-scope.unit.test.ts` `3/3` y `spec010-deploy-config.unit.test.ts` `3/3`), `npm run lint` PASS, `npm run typecheck` PASS.
 - **Tabla de medición CI/CD (repositorio `private`; `SC-008` NO acreditado hasta medición real)**:
 
-| Métrica | Línea base (`#48114089386`, monolítico) | Pipeline optimizado (`T005`, paralelo) | Estado |
+| Métrica | Línea base (`#48114089386`, monolítico) | Primera corrida optimizada (`#48135264150`, `68aa0c3`) | Estado |
 | :--- | :--- | :--- | :--- |
-| Wall-clock time integral | `~58 min` (`npm test` ~`52 min`) | *Pendiente de medición real en CI* | NO ACREDITADO |
-| Wall-clock `fast-checks` | N/A (acoplado en `workspace-checks`) | *Pendiente de medición real en CI* | NO ACREDITADO |
-| Suma minutos facturables (`ubuntu-latest`) | `~58 min` (1 job) | *Pendiente de medición real en CI* | NO ACREDITADO |
-| Impacto en cuota / gasto | Runners estándar `ubuntu-latest` (`$0` extra) | *Verificar consumo real vs cuota gratuita* | NO ACREDITADO |
+| Wall-clock time integral | `59m 07s` (`npm test` ~`52 min`) | `29m 07s` (`-50.8%`; 1 fallo en `report-global-admission.test.ts:185`) | PENDIENTE DE CI EN VERDE |
+| Wall-clock `fast-checks` | N/A (acoplado en `workspace-checks`) | Medido en `#48135264150` (PASS) | PENDIENTE DE CONSOLIDACIÓN |
+| Cobertura y hallazgos registrados | `977/977` API, `47/47` E2E | `979/980` API (`T038` **7/7 PASS**), `46` E2E PASS + `1` flaky recuperado en `spec008-real-api-fixture.spec.ts` (timeout `30000ms`; **no** ocultado con más retries) | REGISTRADO |
+| Suma minutos facturables / cuota | `59m 07s` (1 job `ubuntu-latest`) | *Consolidar suma real por job y cuota tras CI en verde* | NO ACREDITADO |

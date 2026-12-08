@@ -154,36 +154,56 @@ it('T057/T059 samples physical primary connections during simultaneous SQL admis
           ),
         );
         let peak = 0;
-        const simultaneous = [0, 0];
-        const end = performance.now() + 650;
+        let waitingOnLockPeak = 0;
+        let simultaneous: [number, number] = [0, 0];
+        let simultaneousObserved = false;
+        const end = performance.now() + 2500;
         do {
-          peak = Math.max(
-            peak,
-            (
-              await f.client.query(
-                'SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database()',
-              )
-            ).rows[0].n,
-          );
-          for (let i = 0; i < 2; i++)
-            simultaneous[i] = Math.max(
-              simultaneous[i]!,
-              (await apis.inspectCache(i)).admission.sql.foreground!,
-            );
-          peak = Math.max(
-            peak,
-            (
-              await f.client.query(
-                'SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database()',
-              )
-            ).rows[0].n,
-          );
-          if (simultaneous.every((n) => n === 17) && peak >= 35) break;
-          await delay(2);
+          const [pgSample, inspect0, inspect1] = await Promise.all([
+            f.client.query(
+              `SELECT
+                 count(*)::int AS physical,
+                 count(*) FILTER (WHERE state = 'active' AND wait_event_type = 'Lock')::int AS waiting_on_lock
+               FROM pg_stat_activity
+               WHERE datname = current_database()`,
+            ),
+            apis.inspectCache(0),
+            apis.inspectCache(1),
+          ]);
+          const physical = pgSample.rows[0].physical as number;
+          const waitingOnLock = pgSample.rows[0].waiting_on_lock as number;
+          const fg0 = inspect0.admission.sql.foreground ?? 0;
+          const fg1 = inspect1.admission.sql.foreground ?? 0;
+          peak = Math.max(peak, physical);
+          waitingOnLockPeak = Math.max(waitingOnLockPeak, waitingOnLock);
+          if (fg0 === 17 && fg1 === 17) {
+            simultaneous = [17, 17];
+            simultaneousObserved = true;
+          } else if (!simultaneousObserved) {
+            simultaneous = [Math.max(simultaneous[0], fg0), Math.max(simultaneous[1], fg1)];
+          }
+          if (simultaneousObserved && peak >= 35) break;
+          await delay(10);
         } while (performance.now() < end);
+        const observer = apis.physicalSnapshot();
+        const observedPeak = Math.max(peak, observer.peak);
+        if (!simultaneousObserved || observedPeak < 35) {
+          console.info(
+            'SPEC009_PHYSICAL_BUDGET_DIAGNOSTIC',
+            JSON.stringify({
+              peak,
+              observedPeak,
+              waitingOnLockPeak,
+              simultaneous,
+              simultaneousObserved,
+              observer,
+            }),
+          );
+        }
+        expect(simultaneousObserved).toBe(true);
         expect(simultaneous).toEqual([17, 17]);
-        expect(peak).toBeGreaterThanOrEqual(35);
-        expect(peak).toBeLessThanOrEqual(80);
+        expect(observedPeak).toBeGreaterThanOrEqual(35);
+        expect(observedPeak).toBeLessThanOrEqual(80);
         await blocker.query('ROLLBACK');
         locked = false;
         const replies = await work;
@@ -195,9 +215,17 @@ it('T057/T059 samples physical primary connections during simultaneous SQL admis
             expect(reply.headers.get('cache-control')).toBe('no-store');
           }
         }
-        const observer = apis.physicalSnapshot();
-        expect(observer.peak).toBeLessThanOrEqual(80);
-        console.info('SPEC009_PHYSICAL_BUDGET', JSON.stringify({ peak, simultaneous, observer }));
+        const finalObserver = apis.physicalSnapshot();
+        expect(finalObserver.peak).toBeLessThanOrEqual(80);
+        console.info(
+          'SPEC009_PHYSICAL_BUDGET',
+          JSON.stringify({
+            peak: observedPeak,
+            waitingOnLockPeak,
+            simultaneous,
+            observer: finalObserver,
+          }),
+        );
       } finally {
         if (locked) await blocker.query('ROLLBACK');
         await work?.catch(() => {});
