@@ -248,11 +248,21 @@ function Stop-Spec009Processes {
             Stop-Spec009ChildProcesses -ParentPid ([int]$identity.pid)
             if (-not $child.HasExited) { $child.Kill() }
             $stage='wait'
-            Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'
+            try { $null = $child.WaitForExit(5000) } catch { $failure=$_.Exception.GetType().FullName }
         } catch { $failure=$_.Exception.GetType().FullName }
-        # Reobserve kernel termination after TOCTOU failures. This does not
-        # release a guard: its remote PID/start/application proof still follows.
-        if (Test-Spec009ProcessClosed -Identity $identity) {
+        # Reobserve kernel termination within the existing 5000ms budget. On Linux,
+        # Process.WaitForExit on a non-child Get-Process handle can return/throw before
+        # the kernel finishes tearing down /proc/<pid> after SIGKILL. This does not
+        # relax identity validation or SQL guard proof.
+        $closed = Test-Spec009ProcessClosed -Identity $identity
+        if (-not $closed -and $stage -in @('signal', 'wait')) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while (-not $closed -and $sw.ElapsedMilliseconds -lt 5000) {
+                Start-Sleep -Milliseconds 25
+                $closed = Test-Spec009ProcessClosed -Identity $identity
+            }
+        }
+        if ($closed) {
             Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_CLOSED_PROVEN' -Data @{pid=$identity.pid;incarnation=$identity.incarnation;started=$identity.started;stage=$stage;oracle='kernel termination'}
         } else {
             Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_STOP_UNPROVEN' -Data @{pid=$identity.pid;incarnation=$identity.incarnation;stage=$stage;failureType=$failure}
