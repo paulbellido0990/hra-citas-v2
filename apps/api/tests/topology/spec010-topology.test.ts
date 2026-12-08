@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import * as OTPAuth from 'otpauth';
 import { describe, expect, it } from 'vitest';
 
 const repoRoot = resolve(import.meta.dirname, '../../../..');
@@ -211,6 +213,17 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
 
         const admin = await makeActor('ADMIN_SEGURIDAD', 'spec010-admin');
         const admission = await makeActor('ADMISION_HRA', 'spec010-admission');
+        const mfaLoginEmail = 'spec010-mfa-login@synthetic.hra.local';
+        await prisma.digitalAccount.create({
+          data: {
+            email: mfaLoginEmail,
+            passwordHash,
+            status: 'ACTIVE',
+            contactVerifiedAt: new Date(),
+            mfaStatus: 'REQUIRED_UNCONFIGURED',
+            accountRoles: { create: { role: { connect: { code: 'ADMIN_SEGURIDAD' } } } },
+          },
+        });
         const patientCookies = [];
         for (let i = 0; i < 100; i++) {
           const p = await makeActor('PACIENTE', 'spec010-pat-' + i);
@@ -401,6 +414,150 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
 
       const appointmentCount = Number(runPsql(envFile, 'SELECT count(*)::int FROM appointments;'));
       expect(appointmentCount).toBe(1);
+
+      // 6. Real Login + MFA (TOTP) flow end-to-end through NGINX without session affinity
+      const anonCsrfRes = await fetch(`${baseUrl}/api/v1/auth/csrf-token`, {
+        headers: { Origin: baseUrl },
+      });
+      expect(anonCsrfRes.status).toBe(200);
+      const anonCsrfBody = (await anonCsrfRes.json()) as { csrfToken: string };
+      const anonCsrfCookies = anonCsrfRes.headers.getSetCookie().map((c) => c.split(';')[0]);
+
+      const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Cookie: anonCsrfCookies.join('; '),
+          'x-csrf-token': anonCsrfBody.csrfToken,
+        },
+        body: JSON.stringify({
+          email: 'spec010-mfa-login@synthetic.hra.local',
+          password: 'Synthetic-spec010-only-password!',
+        }),
+      });
+      expect(loginRes.status).toBe(200);
+      const preAuthCookie = loginRes.headers
+        .getSetCookie()
+        .map((c) => c.split(';')[0]!)
+        .find((c) => c.startsWith('hra_sid='));
+      expect(preAuthCookie).toBeTruthy();
+
+      const enrollStart = await edgeWrite(preAuthCookie!, '/auth/mfa/enroll/start', 'POST', {});
+      expect(enrollStart.status).toBe(200);
+      const otpauthUri = String(enrollStart.body.otpauthUri ?? '');
+      const totpSecret = new URL(otpauthUri).searchParams.get('secret');
+      expect(totpSecret).toBeTruthy();
+      const totpCode = new OTPAuth.TOTP({
+        secret: OTPAuth.Secret.fromBase32(totpSecret!),
+        digits: 6,
+        period: 30,
+      }).generate();
+
+      const confirmCtx = await fetchCsrfContext(preAuthCookie!);
+      const confirmRes = await fetch(`${baseUrl}/api/v1/auth/mfa/enroll/confirm`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Cookie: confirmCtx.cookieHeader,
+          'x-csrf-token': confirmCtx.csrfToken,
+        },
+        body: JSON.stringify({ code: totpCode }),
+      });
+      expect(confirmRes.status).toBe(200);
+      const mfaSessionCookie = confirmRes.headers
+        .getSetCookie()
+        .map((c) => c.split(';')[0]!)
+        .find((c) => c.startsWith('hra_sid='));
+      expect(mfaSessionCookie).toBeTruthy();
+
+      const postMfaAdmin = await fetch(`${baseUrl}/api/v1/admin/audit-logs/actions`, {
+        headers: { Cookie: mfaSessionCookie! },
+      });
+      expect(postMfaAdmin.status).toBe(200);
+
+      // 7. Express functional error pass-through (proxy_intercept_errors off): 409 + correlation preserved
+      const conflictReply = await edgeWrite(seeded.patientCookies[0]!, '/appointments', 'POST', {
+        targetSlotId: slotId,
+        modality: 'SIS',
+        confirmed: true,
+      });
+      expect(conflictReply.status).toBe(409);
+      expect(typeof conflictReply.body.code).toBe('string');
+
+      // 8. Real /ready failover (<10s), both-down sanitized 503 JSON, and recreate/IP-change re-entry
+      const readActiveUpstreams = () =>
+        runCompose(envFile, ['exec', '-T', 'nginx', 'cat', '/etc/nginx/conf.d/upstream-active.inc'])
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith('server '));
+
+      const initialServers = readActiveUpstreams();
+      expect(initialServers.filter((s) => !s.includes('down')).length).toBe(2);
+
+      // Stop api-1 -> watcher must exclude it via /ready in <10s while traffic stays 200 via api-2
+      const failoverStart = performance.now();
+      runCompose(envFile, ['stop', 'api-1']);
+      let activeAfterStop = 2;
+      while (performance.now() - failoverStart < 10_000) {
+        activeAfterStop = readActiveUpstreams().filter((s) => !s.includes('down')).length;
+        if (activeAfterStop === 1) break;
+        await delay(500);
+      }
+      const failoverMs = performance.now() - failoverStart;
+      expect(activeAfterStop).toBe(1);
+      expect(failoverMs).toBeLessThan(10_000);
+
+      for (let i = 0; i < 6; i++) {
+        const res = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+          headers: { Cookie: seeded.patientCookies[0]! },
+        });
+        expect(res.status).toBe(200);
+      }
+
+      // Stop api-2 too -> upstream-active.inc falls back to down marker and NGINX returns sanitized 503 JSON
+      runCompose(envFile, ['stop', 'api-2']);
+      const downStart = performance.now();
+      let isAllDown = false;
+      while (performance.now() - downStart < 10_000) {
+        const lines = readActiveUpstreams();
+        if (lines.length === 1 && lines[0]!.includes('127.0.0.1:1 down')) {
+          isAllDown = true;
+          break;
+        }
+        await delay(500);
+      }
+      expect(isAllDown, `upstream-active.inc: ${JSON.stringify(readActiveUpstreams())}`).toBe(true);
+
+      const unavailableRes = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+        headers: { Cookie: seeded.patientCookies[0]! },
+      });
+      expect(unavailableRes.status).toBe(503);
+      expect(unavailableRes.headers.get('content-type') ?? '').toContain('application/json');
+      expect(unavailableRes.headers.get('cache-control') ?? '').toContain('no-store');
+      expect(unavailableRes.headers.get('server') ?? '').not.toMatch(/nginx\/\d/i);
+      const unavailableBody = (await unavailableRes.json()) as {
+        error?: { code?: string; message?: string };
+      };
+      expect(unavailableBody.error?.code).toBe('SERVICE_UNAVAILABLE');
+
+      // Force-recreate api-1 (new container / DNS re-resolution) + start api-2 -> re-entry only after /ready
+      runCompose(envFile, ['up', '-d', '--force-recreate', '--no-deps', 'api-1']);
+      runCompose(envFile, ['start', 'api-2']);
+      const recoverStart = performance.now();
+      let recoveredCount = 0;
+      while (performance.now() - recoverStart < 25_000) {
+        recoveredCount = readActiveUpstreams().filter((s) => !s.includes('down')).length;
+        if (recoveredCount === 2) break;
+        await delay(500);
+      }
+      expect(recoveredCount).toBe(2);
+
+      const postRecover = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+        headers: { Cookie: mfaSessionCookie! },
+      });
+      expect(postRecover.status).toBe(200);
     } finally {
       try {
         runCompose(envFile, ['down', '-v', '--remove-orphans']);

@@ -242,3 +242,42 @@ describe('T007–T011 SPEC-010 Docker multi-stage images, NGINX routing/balancin
     expect(portDeclarations.length).toBe(1);
   });
 });
+
+describe('T013–T016 SPEC-010 real /ready watcher, DNS re-resolution, write non-retry, and error pass-through', () => {
+  const watcherPath = resolve(repoRoot, 'docker/nginx/readiness-watcher.sh');
+  const entrypointPath = resolve(repoRoot, 'docker/nginx/entrypoint.sh');
+  const nginxConfPath = resolve(repoRoot, 'docker/nginx/nginx.conf');
+  const httpTemplatePath = resolve(repoRoot, 'docker/nginx/templates/http.conf.template');
+
+  it('implements POSIX /ready watcher with dynamic DNS resolution, 2-check re-entry, atomic reload, and zero-ready fallback', () => {
+    const watcher = readFileSync(watcherPath, 'utf8');
+    expect(watcher).toContain('getent hosts');
+    expect(watcher).toContain('/ready');
+    expect(watcher).toContain('"ready"');
+    expect(watcher).toContain('upstream-active.inc');
+    expect(watcher).toContain('nginx -t');
+    expect(watcher).toContain('nginx -s reload');
+    expect(watcher).toContain('server 127.0.0.1:1 down;');
+
+    const entrypoint = readFileSync(entrypointPath, 'utf8');
+    expect(entrypoint).toContain('readiness-watcher.sh');
+    expect(entrypoint).toContain('nginx -g');
+  });
+
+  it('enforces proxy_intercept_errors off, proxy_next_upstream off for all writes, no http_503/non_idempotent, and bounded timeouts', () => {
+    const nginxConf = readFileSync(nginxConfPath, 'utf8');
+    expect(nginxConf).toContain('include /etc/nginx/conf.d/upstream-active.inc;');
+
+    const httpTpl = readFileSync(httpTemplatePath, 'utf8');
+    expect(httpTpl).toContain('proxy_intercept_errors off;');
+    expect(httpTpl).toContain('location @api_write');
+    expect(httpTpl).toContain('proxy_next_upstream off;');
+    expect(httpTpl).toContain('proxy_next_upstream error timeout http_502 http_504;');
+    expect(httpTpl).not.toContain('non_idempotent');
+    expect(httpTpl).not.toContain('http_503');
+    expect(httpTpl).toContain('proxy_connect_timeout 2s;');
+    expect(httpTpl).toContain('proxy_send_timeout 10s;');
+    expect(httpTpl).toContain('proxy_read_timeout 15s;');
+    expect(httpTpl).toContain('location @api_unavailable');
+  });
+});
