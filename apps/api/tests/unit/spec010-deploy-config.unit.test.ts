@@ -131,9 +131,15 @@ describe('T001–T006 SPEC-010 externalized env template, Vitest project split a
   it('configures parallel CI/CD jobs, sharding, verified caches, concurrency cancellation, and fail-closed ci-summary without omitting coverage', () => {
     const ci = readFileSync(ciPath, 'utf8');
 
-    // Concurrency cancellation on non-main branches
+    // Safe concurrency cancellation: only on pull_request (cumulative diff vs main), never canceling code push runs
     expect(ci).toContain('concurrency:');
-    expect(ci).toContain("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}");
+    expect(ci).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+
+    // fast-checks provides explicit synthetic DATABASE_URL for prisma.config.ts under NODE_ENV=test
+    expect(ci).toMatch(/fast-checks:[\s\S]*DATABASE_URL:\s*postgresql:\/\/hra_ci:/);
+    // api-regression and spec009-isolated compile apps/api before running dist-dependent suites
+    expect(ci).toMatch(/api-regression:[\s\S]*npm run build --workspace apps\/api/);
+    expect(ci).toMatch(/spec009-isolated:[\s\S]*npm run build --workspace apps\/api/);
 
     // Parallel jobs & zero unit test duplication
     expect(ci).toContain('fast-checks:');
