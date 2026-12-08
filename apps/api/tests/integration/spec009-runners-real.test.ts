@@ -13,7 +13,9 @@ import { seedSpec009Actors, startSpec009TwoApis } from '../support/spec009-two-a
 const exec = promisify(execFile);
 const root = resolve(import.meta.dirname, '../../../..');
 const harness = join(root, 'scripts/performance/spec009.ps1');
-const pwsh = '/home/usuario/.local/pwsh/pwsh';
+const pwsh = existsSync('/home/usuario/.local/pwsh/pwsh')
+  ? '/home/usuario/.local/pwsh/pwsh'
+  : 'pwsh';
 const evidenceRoot = process.env.SPEC009_RUNNER_EVIDENCE_DIR;
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
@@ -123,7 +125,7 @@ async function runReal(profile: string, instances = 2, compareWith?: string) {
         SPEC009_RUN_ID: f.runId,
         SPEC009_OWNER: fixtureManifest.owner,
         SPEC009_RECONCILE_DB_URL: f.connection,
-        SPEC009_K6_BIN: '/home/usuario/.local/bin/k6',
+        SPEC009_K6_BIN: process.env.SPEC009_K6_BIN || '/home/usuario/.local/bin/k6',
         SPEC009_LOCK_DIR: join(evidenceRoot ?? dirname(f.manifestPath), 'locks'),
       };
       const command = async (mode: string, extra: string[] = [], path = manifestPath) => {
