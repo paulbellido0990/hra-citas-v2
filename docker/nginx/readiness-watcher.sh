@@ -18,8 +18,14 @@ resolve_ip() {
 
 probe_ready() {
   ip="$1"
-  body=$(wget -q -T 1 -O - "http://${ip}:${PORT}/ready" 2>/dev/null || true)
-  printf '%s' "$body" | grep -Fq '"status":"ready"'
+  hdr_file="/tmp/hra-ready-hdr.$$"
+  body=$(wget -S -T 1 -O - "http://${ip}:${PORT}/ready" 2>"$hdr_file" || true)
+  status_ok=0
+  if grep -Eq '^  HTTP/1\.[01] 200 ' "$hdr_file" 2>/dev/null; then
+    status_ok=1
+  fi
+  rm -f "$hdr_file"
+  [ "$status_ok" -eq 1 ] && printf '%s' "$body" | grep -Fq '"status":"ready"'
 }
 
 reconcile() {
