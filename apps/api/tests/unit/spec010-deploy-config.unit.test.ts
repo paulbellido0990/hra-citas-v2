@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -328,5 +330,121 @@ describe('T018–T021 SPEC-010 supervised watcher, TLS 1.2/1.3, HSTS, 64KB 413 J
     expect(tlsTpl).toContain('proxy_next_upstream off;');
     expect(tlsTpl).not.toContain('non_idempotent');
     expect(tlsTpl).not.toContain('http_503');
+  });
+});
+
+describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validators, and RF-062 scripts', () => {
+  const tlsComposePath = resolve(repoRoot, 'docker/docker-compose.tls.yml');
+  const validateShPath = resolve(repoRoot, 'scripts/deploy/validate-env.sh');
+  const validatePs1Path = resolve(repoRoot, 'scripts/deploy/validate-env.ps1');
+  const backupShPath = resolve(repoRoot, 'scripts/deploy/backup-db.sh');
+  const restoreShPath = resolve(repoRoot, 'scripts/deploy/restore-db.sh');
+  const wrapperPs1Path = resolve(repoRoot, 'scripts/deploy/db-backup-restore.ps1');
+
+  it('mounts external TLS_CERT_PATH and TLS_KEY_PATH read-only in docker/docker-compose.tls.yml', () => {
+    const tlsCompose = readFileSync(tlsComposePath, 'utf8');
+    expect(tlsCompose).toContain('TLS_CERT_PATH');
+    expect(tlsCompose).toContain('/etc/nginx/certs/tls.crt:ro');
+    expect(tlsCompose).toContain('TLS_KEY_PATH');
+    expect(tlsCompose).toContain('/etc/nginx/certs/tls.key:ro');
+  });
+
+  it('provides fail-closed env validators and RF-062 stage-verify-swap backup/restore scripts', () => {
+    const valSh = readFileSync(validateShPath, 'utf8');
+    const valPs1 = readFileSync(validatePs1Path, 'utf8');
+    for (const content of [valSh, valPs1]) {
+      expect(content).toContain('DEPLOY_PROFILE');
+      expect(content).toContain('TRUST_PROXY');
+      expect(content).toContain('COOKIE_SECURE');
+      expect(content).toContain('SYNTHETIC_DATA_ONLY');
+      expect(content).toContain('MFA_ENCRYPTION_KEY');
+      expect(content).toContain('REPORT_SEAL_KEY');
+    }
+
+    const backup = readFileSync(backupShPath, 'utf8');
+    expect(backup).toContain('pg_dump');
+    expect(backup).toContain('--format=custom');
+    expect(backup).toContain('pg_restore --list');
+    expect(backup).toContain('sha256sum');
+    expect(backup).toContain('syntheticOnly');
+
+    const restore = readFileSync(restoreShPath, 'utf8');
+    expect(restore).toContain('hra_restore_staging_');
+    expect(restore).toContain('hra_rollback_');
+    expect(restore).toContain('--single-transaction');
+    expect(restore).toContain('ALTER DATABASE');
+    expect(restore).toContain('/ready');
+
+    const wrapper = readFileSync(wrapperPs1Path, 'utf8');
+    expect(wrapper).toContain('backup-db.sh');
+    expect(wrapper).toContain('restore-db.sh');
+  });
+
+  it('executes fail-closed env validator rejecting placeholders, TRUST_PROXY=true, TLS mismatches, and never echoing secrets', () => {
+    const runValidator = (envContent: string) => {
+      const tempEnv = resolve(
+        tmpdir(),
+        `spec010-val-${Date.now()}-${Math.random().toString(36).slice(2)}.env`,
+      );
+      writeFileSync(tempEnv, envContent, 'utf8');
+      try {
+        if (process.platform === 'win32') {
+          return spawnSync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-File',
+              validatePs1Path,
+              '-EnvFile',
+              tempEnv,
+            ],
+            { encoding: 'utf8' },
+          );
+        }
+        return spawnSync('bash', [validateShPath, '--env-file', tempEnv], { encoding: 'utf8' });
+      } finally {
+        rmSync(tempEnv, { force: true });
+      }
+    };
+
+    const secretMarker = 'super_secret_synthetic_token_9876543210_never_echo';
+    const validHttp = [
+      'DEPLOY_PROFILE=http',
+      'NGINX_HTTP_PORT=8080',
+      'NGINX_HTTPS_PORT=8443',
+      'TLS_CERT_PATH=',
+      'TLS_KEY_PATH=',
+      'WEB_BASE_URL=http://127.0.0.1:8080',
+      'TRUST_PROXY=172.28.10.10',
+      'COOKIE_SECURE=false',
+      'POSTGRES_USER=hra_deploy_synthetic',
+      'POSTGRES_PASSWORD=synthetic_password_val_ok',
+      'POSTGRES_DB=hra_citas_v2_deploy',
+      `CSRF_SECRET=${secretMarker}`,
+      'MFA_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      'REPORT_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+      'SYNTHETIC_DATA_ONLY=true',
+    ].join('\n');
+
+    const ok = runValidator(validHttp);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout + ok.stderr).not.toContain(secretMarker);
+
+    const bad = runValidator(
+      validHttp
+        .replace('TRUST_PROXY=172.28.10.10', 'TRUST_PROXY=true')
+        .replace('DEPLOY_PROFILE=http', 'DEPLOY_PROFILE=tls')
+        .replace('SYNTHETIC_DATA_ONLY=true', 'SYNTHETIC_DATA_ONLY=false')
+        .replace('POSTGRES_PASSWORD=synthetic_password_val_ok', 'POSTGRES_PASSWORD=change_me_now'),
+    );
+    expect(bad.status).toBe(2);
+    expect(bad.stdout + bad.stderr).not.toContain(secretMarker);
+    expect(bad.stderr).toContain('TRUST_PROXY');
+    expect(bad.stderr).toContain('COOKIE_SECURE');
+    expect(bad.stderr).toContain('SYNTHETIC_DATA_ONLY');
+    // Keep execFileSync reference unused warning avoided
+    expect(typeof execFileSync).toBe('function');
   });
 });

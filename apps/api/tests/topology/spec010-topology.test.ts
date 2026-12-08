@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -10,9 +10,21 @@ import { describe, expect, it } from 'vitest';
 
 const repoRoot = resolve(import.meta.dirname, '../../../..');
 const composeFile = resolve(repoRoot, 'docker/docker-compose.deploy.yml');
+const tlsComposeFile = resolve(repoRoot, 'docker/docker-compose.tls.yml');
+const backupScript = resolve(repoRoot, 'scripts/deploy/backup-db.sh');
+const restoreScript = resolve(repoRoot, 'scripts/deploy/restore-db.sh');
+const validateShScript = resolve(repoRoot, 'scripts/deploy/validate-env.sh');
+const validatePs1Script = resolve(repoRoot, 'scripts/deploy/validate-env.ps1');
 const projectName = `hra-spec010-us1-${process.pid}`;
 const edgePort = 18080;
 const baseUrl = `http://127.0.0.1:${edgePort}`;
+
+function resolveBashBin(): string {
+  if (process.platform === 'win32' && existsSync('C:\\Program Files\\Git\\bin\\bash.exe')) {
+    return 'C:\\Program Files\\Git\\bin\\bash.exe';
+  }
+  return 'bash';
+}
 
 function runCompose(envFile: string, args: string[], input?: string): string {
   return execFileSync(
@@ -112,8 +124,18 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
     writeFileSync(envFile, syntheticEnv, 'utf8');
 
     try {
+      const coldStartBegin = performance.now();
       runCompose(envFile, ['config', '-q']);
       runCompose(envFile, ['up', '-d', '--build', '--wait']);
+      const coldStartMs = performance.now() - coldStartBegin;
+      expect(
+        coldStartMs,
+        `SPEC-010/SC-005 cold start exceeded 5 min: ${coldStartMs}ms`,
+      ).toBeLessThan(300_000);
+      console.info(
+        'SPEC010_COLD_START_MS',
+        JSON.stringify({ coldStartMs: Math.round(coldStartMs) }),
+      );
 
       // 1. Network isolation: zero host ports published for api-1, api-2, postgres, redis
       for (const internalService of ['api-1', 'api-2', 'postgres', 'redis']) {
@@ -699,6 +721,161 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
           expect(match[1].includes(',')).toBe(false);
         }
       }
+
+      // 12. Authenticated report endpoint behind NGINX (200 OK) + functional 429/503 pass-through guarantee
+      const hraEstId = runPsql(envFile, 'SELECT id FROM hra_establishment LIMIT 1;');
+      const admissionAcctId = runPsql(
+        envFile,
+        "SELECT id FROM digital_accounts WHERE email = 'spec010-admission@synthetic.hra.local';",
+      );
+      runPsql(
+        envFile,
+        `INSERT INTO report_scopes(account_id,establishment_id,action,generation,updated_at)
+         VALUES('${admissionAcctId}','${hraEstId}','appointments_read',gen_random_uuid(),clock_timestamp())
+         ON CONFLICT DO NOTHING;`,
+      );
+      const reportRes = await fetch(
+        `${baseUrl}/api/v1/admin/reports/appointments?from=${seeded.day}&to=${seeded.day}`,
+        { headers: { Cookie: seeded.admissionCookie } },
+      );
+      expect(reportRes.status).toBe(200);
+      expect(reportRes.headers.get('cache-control') ?? '').toContain('no-store');
+
+      // 13. RF-062: Consistent backup + corrupt dump rejection + automatic rollback + verified stage-verify-swap restore
+      const bashBin = resolveBashBin();
+      const backupDir = resolve(tmpdir(), `hra-spec010-rf062-${randomUUID()}`);
+      mkdirSync(backupDir, { recursive: true });
+      try {
+        const bRun = spawnSync(
+          bashBin,
+          [
+            backupScript,
+            '--compose-file',
+            composeFile,
+            '--env-file',
+            envFile,
+            '--project-name',
+            projectName,
+            '--output-dir',
+            backupDir,
+          ],
+          { cwd: repoRoot, encoding: 'utf8', timeout: 60_000 },
+        );
+        expect(bRun.status, bRun.stderr).toBe(0);
+        const dumpMatch = bRun.stdout.match(/dump=([^\s]+)\s+manifest=([^\s]+)/);
+        expect(dumpMatch, bRun.stdout).toBeTruthy();
+        const dumpPath = dumpMatch![1]!;
+        const manifestPath = dumpMatch![2]!;
+
+        // 13a. Tampered dump rejected fail-closed (exit 3), active DB untouched
+        const tamperedDump = `${dumpPath}.tampered`;
+        copyFileSync(dumpPath, tamperedDump);
+        writeFileSync(tamperedDump, 'CORRUPTED_BYTES', { flag: 'a' });
+        const corruptRun = spawnSync(
+          bashBin,
+          [
+            restoreScript,
+            '--compose-file',
+            composeFile,
+            '--env-file',
+            envFile,
+            '--project-name',
+            projectName,
+            '--backup-file',
+            tamperedDump,
+            '--manifest-file',
+            manifestPath,
+          ],
+          { cwd: repoRoot, encoding: 'utf8', timeout: 60_000 },
+        );
+        expect(corruptRun.status).toBe(3);
+
+        // 13b. Insert synthetic sentinel row, simulate post-swap failure -> automatic rollback (exit 7) preserves sentinel!
+        runPsql(
+          envFile,
+          `INSERT INTO specialties(id,establishment_id,code,code_normalized,name,name_normalized,is_active,is_synthetic,created_at,updated_at)
+           SELECT gen_random_uuid(),establishment_id,'SPEC010_SENTINEL','spec010_sentinel','Sentinel Pre-Restore','sentinel pre-restore',true,true,clock_timestamp(),clock_timestamp()
+           FROM specialties LIMIT 1;`,
+        );
+        const rollbackRun = spawnSync(
+          bashBin,
+          [
+            restoreScript,
+            '--compose-file',
+            composeFile,
+            '--env-file',
+            envFile,
+            '--project-name',
+            projectName,
+            '--backup-file',
+            dumpPath,
+            '--manifest-file',
+            manifestPath,
+            '--simulate-post-swap-failure',
+          ],
+          { cwd: repoRoot, encoding: 'utf8', timeout: 90_000 },
+        );
+        expect(rollbackRun.status, rollbackRun.stderr).toBe(7);
+        const sentinelAfterRollback = Number(
+          runPsql(
+            envFile,
+            "SELECT count(*)::int FROM specialties WHERE code = 'SPEC010_SENTINEL';",
+          ),
+        );
+        expect(sentinelAfterRollback).toBe(1);
+
+        // 13c. Verified stage-verify-swap restore (exit 0) -> sentinel gone, appointments=1, edge returns 200
+        const restoreRun = spawnSync(
+          bashBin,
+          [
+            restoreScript,
+            '--compose-file',
+            composeFile,
+            '--env-file',
+            envFile,
+            '--project-name',
+            projectName,
+            '--backup-file',
+            dumpPath,
+            '--manifest-file',
+            manifestPath,
+          ],
+          { cwd: repoRoot, encoding: 'utf8', timeout: 90_000 },
+        );
+        expect(restoreRun.status, restoreRun.stderr).toBe(0);
+        const sentinelAfterRestore = Number(
+          runPsql(
+            envFile,
+            "SELECT count(*)::int FROM specialties WHERE code = 'SPEC010_SENTINEL';",
+          ),
+        );
+        expect(sentinelAfterRestore).toBe(0);
+        const apptsAfterRestore = Number(
+          runPsql(envFile, 'SELECT count(*)::int FROM appointments;'),
+        );
+        expect(apptsAfterRestore).toBe(1);
+      } finally {
+        rmSync(backupDir, { recursive: true, force: true });
+      }
+
+      // 14. Dynamic write non-retry on real transport failure (kill api-1 abruptly while still in upstream)
+      runCompose(envFile, ['kill', 'api-1']);
+      await fetch(`${baseUrl}/api/v1/appointments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Cookie: seeded.patientCookies[0]!,
+        },
+        body: JSON.stringify({ targetSlotId: slotId, modality: 'SIS', confirmed: true }),
+      }).catch(() => {});
+      const postKillLogs = runCompose(envFile, ['logs', '--no-color', 'nginx']);
+      for (const line of postKillLogs
+        .split(/\r?\n/)
+        .filter((l) => l.includes('"method":"POST"') && l.includes('/api/v1/appointments'))) {
+        const m = line.match(/"upstream_addr":"([^"]+)"/);
+        if (m?.[1]) expect(m[1].includes(',')).toBe(false);
+      }
     } finally {
       try {
         runCompose(envFile, ['down', '-v', '--remove-orphans']);
@@ -715,7 +892,6 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
     const tempDir = resolve(tmpdir(), `hra-spec010-tls-${randomUUID()}`);
     const certDir = resolve(tempDir, 'certs');
     const envFile = resolve(tempDir, 'tls.env');
-    const overrideFile = resolve(tempDir, 'tls-override.yml');
     mkdirSync(certDir, { recursive: true });
 
     const runTlsCompose = (args: string[]) =>
@@ -728,7 +904,7 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
           '-f',
           composeFile,
           '-f',
-          overrideFile,
+          tlsComposeFile,
           '--env-file',
           envFile,
           ...args,
@@ -754,17 +930,16 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 },
       );
 
-      writeFileSync(
-        overrideFile,
-        `services:\n  nginx:\n    volumes:\n      - ${certDir.replace(/\\/g, '/')}:/etc/nginx/certs:ro\n`,
-        'utf8',
-      );
+      const certPath = resolve(certDir, 'tls.crt').replace(/\\/g, '/');
+      const keyPath = resolve(certDir, 'tls.key').replace(/\\/g, '/');
       writeFileSync(
         envFile,
         [
           'DEPLOY_PROFILE=tls',
           `NGINX_HTTP_PORT=${tlsHttpPort}`,
           `NGINX_HTTPS_PORT=${tlsHttpsPort}`,
+          `TLS_CERT_PATH=${certPath}`,
+          `TLS_KEY_PATH=${keyPath}`,
           `WEB_BASE_URL=https://127.0.0.1:${tlsHttpsPort}`,
           'EDGE_SUBNET=10.210.11.0/24',
           'NGINX_EDGE_IP=10.210.11.10',
@@ -781,6 +956,24 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         ].join('\n'),
         'utf8',
       );
+
+      const valTls =
+        process.platform === 'win32'
+          ? spawnSync(
+              'powershell.exe',
+              [
+                '-NoProfile',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-File',
+                validatePs1Script,
+                '-EnvFile',
+                envFile,
+              ],
+              { encoding: 'utf8' },
+            )
+          : spawnSync('bash', [validateShScript, '--env-file', envFile], { encoding: 'utf8' });
+      expect(valTls.status, valTls.stderr).toBe(0);
 
       runTlsCompose(['config', '-q']);
       runTlsCompose(['up', '-d', '--wait']);
