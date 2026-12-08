@@ -6,7 +6,13 @@ if (
   !process.env.SPEC007_TEST_RUN ||
   !['postgres:', 'postgresql:'].includes(url.protocol) ||
   !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
-  !(url.port === '5433' || (process.env.CI === 'true' && url.port === '5432')) ||
+  !(
+    url.port === '5433' ||
+    (process.env.CI === 'true' &&
+      process.env.NODE_ENV === 'test' &&
+      url.username === 'hra_ci' &&
+      (url.port === '5432' || url.port === '15432'))
+  ) ||
   !/^\/hra_test_appointments_[a-f0-9]{32}$/.test(url.pathname) ||
   url.search !== ''
 )

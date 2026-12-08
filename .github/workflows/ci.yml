@@ -5,6 +5,18 @@ on:
     branches: [main]
   push:
     branches-ignore: [main]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'SPEC-009 profile for dedicated-host manual campaign'
+        required: true
+        type: choice
+        options: [A, B, C, D, E, F, G, H, Stress3000, Demand800]
+      confirm_dedicated_host:
+        description: 'Confirm dedicated qualified dual-host lab (never ubuntu-latest for SC-005)'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,7 +92,7 @@ jobs:
           POSTGRES_PASSWORD: hra_ci_synthetic_password
           POSTGRES_DB: hra_citas_v2_ci
         ports:
-          - 5432:5432
+          - 15432:5432
         options: >-
           --health-cmd="pg_isready -U hra_ci -d hra_citas_v2_ci"
           --health-interval=5s
@@ -89,26 +101,39 @@ jobs:
       mailpit:
         image: axllent/mailpit:v1.24
         ports:
-          - 1025:1025
-          - 8025:8025
+          - 11025:1025
+          - 18025:8025
         env:
           MP_MAX_MESSAGES: 500
           MP_SMTP_AUTH_ACCEPT_ANY: 1
           MP_SMTP_AUTH_ALLOW_INSECURE: 1
+      redis:
+        image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:5432/hra_citas_v2_ci
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
       TRUST_PROXY: 'false'
       COOKIE_SECURE: 'false'
       CSRF_SECRET: ci_synthetic_csrf_secret_minimum_32_characters_value
       MFA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 1025
-      MAILPIT_UI_PORT: 8025
+      SMTP_PORT: 11025
+      MAILPIT_UI_PORT: 18025
       SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
+      SPEC009_K6_BIN: /usr/local/bin/k6
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Upgrade tests read 0020/0021 schemas by immutable full commit SHA.
+          fetch-depth: 0
 
       - name: Setup Node.js 24 LTS
         uses: actions/setup-node@v4
@@ -139,14 +164,76 @@ jobs:
       - name: Build workspaces
         run: npm run build
 
+      - name: Install reproducible k6 v2.4.0 (official release + SHA-256 verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          K6_TARBALL="/tmp/k6-v2.4.0-linux-amd64.tar.gz"
+          curl -fsSL "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz" -o "$K6_TARBALL"
+          echo "5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87  $K6_TARBALL" | sha256sum -c -
+          tar -xzf "$K6_TARBALL" -C /tmp k6-v2.4.0-linux-amd64/k6
+          sudo install -m 0755 /tmp/k6-v2.4.0-linux-amd64/k6 /usr/local/bin/k6
+          sha256sum /usr/local/bin/k6
+          /usr/local/bin/k6 version | grep -Fq "v2.4.0"
+          rm -rf "$K6_TARBALL" /tmp/k6-v2.4.0-linux-amd64
+
+      - name: Qualify Linux CI clock stability (DA-01 fail-closed)
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { evaluateClockBrackets, CLOCK_WATCH_DEFAULTS } from "./apps/api/tests/load/spec009-clock-watch.js";
+            const originNs = process.hrtime.bigint();
+            const brackets = [];
+            const take = (boundary) => {
+              for (let a = 0; a <= CLOCK_WATCH_DEFAULTS.maxPreemptedRetries; a++) {
+                const b = Number(process.hrtime.bigint() - originNs) / 1e6;
+                const u = Date.now();
+                const e = Number(process.hrtime.bigint() - originNs) / 1e6;
+                const s = { monoBeforeMs: b, utcMs: u, monoAfterMs: e, boundary };
+                if (e - b <= CLOCK_WATCH_DEFAULTS.maxReadWidthMs) { brackets.push(s); return; }
+                if (a === CLOCK_WATCH_DEFAULTS.maxPreemptedRetries) s.retriesExhausted = true;
+                brackets.push(s);
+              }
+            };
+            take("start");
+            const intervalMs = 250;
+            while (Number(process.hrtime.bigint() - originNs) / 1e6 < 10_000) {
+              await new Promise((r) => setTimeout(r, intervalMs));
+              if (Number(process.hrtime.bigint() - originNs) / 1e6 < 10_000) take("periodic");
+            }
+            take("end");
+            const ev = evaluateClockBrackets(brackets, { intervalMs });
+            console.log("CI_LINUX_CLOCK_QUALIFICATION=" + JSON.stringify(ev));
+            if (!ev.accredited) process.exit(1);
+          '
+
       - name: Run API unit and PostgreSQL persistence tests
         run: npm test
 
       - name: Install Playwright Chromium for E2E & WCAG 2.2 AA tests
-        run: npx --workspace apps/web playwright install --with-deps chromium
+        run: |
+          if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+            npx --workspace apps/web playwright install --with-deps chromium
+          else
+            npx --workspace apps/web playwright install chromium
+          fi
 
       - name: Run Web Playwright E2E and WCAG 2.2 AA accessibility tests
         run: npm run test:e2e
 
       - name: Validate Docker Compose configuration
         run: docker compose -f docker/docker-compose.yml config -q
+
+  intensive-campaign-manual:
+    name: SPEC-009 manual intensive campaign gate (dedicated host only)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce dedicated qualified host confirmation (fail-closed)
+        shell: bash
+        run: |
+          if [ "${{ inputs.confirm_dedicated_host }}" != "true" ]; then
+            echo "SPEC009_INTENSIVE_MANUAL_GATE_BLOCKED: dedicated dual-host lab confirmation required; ubuntu-latest is not a capacity accreditation host."
+            exit 1
+          fi
+          echo "Manual intensive campaign gate acknowledged for profile ${{ inputs.profile }} (sanitized summary; zero secrets published)."

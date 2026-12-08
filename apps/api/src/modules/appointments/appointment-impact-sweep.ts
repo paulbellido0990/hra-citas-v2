@@ -1,3 +1,4 @@
+import { admissionForPrisma } from '../../shared/db/prisma.js';
 import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import {
   captureNotificationSource,
@@ -60,38 +61,40 @@ export async function sweepAppointmentImpacts(
   clock?: () => Date,
   sourceCapture?: NotificationSourceCapturePort,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
-    await lockSchedulingEstablishment(tx);
-    const now =
-      clock?.() ?? (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
-    const [state] = await tx.$queryRaw<
-      [
-        {
-          scannedThrough: Date;
-          boundaryRevisionId: string | null;
-          afterAppointmentId: string | null;
-        },
-      ]
-    >`
+  const resources = admissionForPrisma(prisma)?.resources;
+  const work = () =>
+    prisma.$transaction(async (tx) => {
+      const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
+      await lockSchedulingEstablishment(tx);
+      const now =
+        clock?.() ?? (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
+      const [state] = await tx.$queryRaw<
+        [
+          {
+            scannedThrough: Date;
+            boundaryRevisionId: string | null;
+            afterAppointmentId: string | null;
+          },
+        ]
+      >`
       SELECT scanned_through AS "scannedThrough",boundary_revision_id AS "boundaryRevisionId",
         after_appointment_id AS "afterAppointmentId" FROM appointment_impact_checkpoints WHERE scope='HRA'
     `;
-    const [boundary] = await tx.$queryRaw<{ id: string; at: Date }[]>`
+      const [boundary] = await tx.$queryRaw<{ id: string; at: Date }[]>`
       SELECT p.id,p.effective_until AS at FROM scheduling_policy_revisions p
       WHERE ${gapPredicate} AND p.effective_until<=${now}
         AND (${state.boundaryRevisionId}::uuid IS NULL AND p.effective_until>${state.scannedThrough}
           OR p.id=${state.boundaryRevisionId}::uuid)
       ORDER BY p.effective_until,p.id LIMIT 1
     `;
-    if (!boundary) {
-      await tx.$executeRaw`UPDATE appointment_impact_checkpoints SET scanned_through=GREATEST(scanned_through,${now}) WHERE scope='HRA'`;
-      return;
-    }
+      if (!boundary) {
+        await tx.$executeRaw`UPDATE appointment_impact_checkpoints SET scanned_through=GREATEST(scanned_through,${now}) WHERE scope='HRA'`;
+        return;
+      }
 
-    const affected = await tx.$queryRaw<
-      { appointmentId: string; assignmentId: string; resolvedAt: Date | null }[]
-    >`
+      const affected = await tx.$queryRaw<
+        { appointmentId: string; assignmentId: string; resolvedAt: Date | null }[]
+      >`
       SELECT a.id AS "appointmentId", assignment.id AS "assignmentId", closure.at AS "resolvedAt"
       FROM appointments a
       CROSS JOIN LATERAL (
@@ -109,43 +112,44 @@ export async function sweepAppointmentImpacts(
         AND (${state.afterAppointmentId}::uuid IS NULL OR a.id>${state.afterAppointmentId}::uuid)
       ORDER BY a.id LIMIT ${batch + 1}
     `;
-    const correlationId = randomUUID();
-    const page = affected.slice(0, batch);
-    for (const row of page) {
-      const written = await tx.$executeRaw`
+      const correlationId = randomUUID();
+      const page = affected.slice(0, batch);
+      for (const row of page) {
+        const written = await tx.$executeRaw`
         INSERT INTO appointment_impacts(id,appointment_id,assignment_id,cause_kind,cause_key,effective_at,detected_at,resolved_at)
         VALUES(${randomUUID()}::uuid,${row.appointmentId}::uuid,${row.assignmentId}::uuid,
           'VENCIMIENTO',${boundary.id},${boundary.at},${now},${row.resolvedAt})
         ON CONFLICT DO NOTHING
       `;
-      if (!written) continue;
-      const eventId = randomUUID();
-      await tx.appointmentEvent.create({
-        data: {
-          id: eventId,
-          appointmentId: row.appointmentId,
-          kind: 'IMPACT_OPENED',
-          fromAssignmentId: row.assignmentId,
+        if (!written) continue;
+        const eventId = randomUUID();
+        await tx.appointmentEvent.create({
+          data: {
+            id: eventId,
+            appointmentId: row.appointmentId,
+            kind: 'IMPACT_OPENED',
+            fromAssignmentId: row.assignmentId,
+            reasonCode: 'SCHEDULE_IMPACT',
+            recordedAt: now,
+            correlationId,
+          },
+        });
+        await captureNotificationSource({ tx, barrier }, sourceCapture, eventId);
+        await audit.recordSuccessInTransaction(tx, {
+          action: 'APPOINTMENT_IMPACT_OPENED',
+          targetResource: 'appointment',
+          targetId: row.appointmentId,
           reasonCode: 'SCHEDULE_IMPACT',
-          recordedAt: now,
           correlationId,
-        },
-      });
-      await captureNotificationSource({ tx, barrier }, sourceCapture, eventId);
-      await audit.recordSuccessInTransaction(tx, {
-        action: 'APPOINTMENT_IMPACT_OPENED',
-        targetResource: 'appointment',
-        targetId: row.appointmentId,
-        reasonCode: 'SCHEDULE_IMPACT',
-        correlationId,
-        metadata: { scope: 'appointments' },
-      });
-    }
-    const next = affected.length > batch ? page.at(-1)!.appointmentId : null;
-    await tx.$executeRaw`UPDATE appointment_impact_checkpoints
+          metadata: { scope: 'appointments' },
+        });
+      }
+      const next = affected.length > batch ? page.at(-1)!.appointmentId : null;
+      await tx.$executeRaw`UPDATE appointment_impact_checkpoints
       SET scanned_through=${next ? state.scannedThrough : boundary.at},
           boundary_revision_id=${next ? boundary.id : null}::uuid,
           after_appointment_id=${next}::uuid
       WHERE scope='HRA'`;
-  });
+    });
+  return resources ? resources.scope('background', work) : work();
 }

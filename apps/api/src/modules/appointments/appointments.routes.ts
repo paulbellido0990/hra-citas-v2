@@ -38,6 +38,7 @@ import {
 import {
   confirmAppointment,
   linkedPatient,
+  linkedPatientAndReceipt,
   missingAppointment,
   ownTicket,
 } from './booking.service.js';
@@ -89,6 +90,8 @@ export function appointmentsRouter(
       clock: testClock,
       sourceCapture,
       authorizeObject: ({ tx }) => linkedPatient(tx, actor.session.accountId),
+      authorizeObjectAndReceipt: ({ tx }, selector) =>
+        linkedPatientAndReceipt(tx, actor.session.accountId, selector),
       authorizeReplay: async ({ tx }, patientId, projection) => {
         const saved = z.object({ appointmentId: uuid }).safeParse(projection);
         if (!saved.success) throw missingAppointment();

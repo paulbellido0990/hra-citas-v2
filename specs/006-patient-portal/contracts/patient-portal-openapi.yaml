@@ -34,6 +34,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/CorrelationIdHeader'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Resumen propio autorizado del portal del paciente.
           headers:
@@ -67,6 +69,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/CorrelationIdHeader'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Estado vigente e historial reciente del consentimiento opt-in propio.
           headers:
@@ -110,6 +114,8 @@ paths:
             schema:
               $ref: '#/components/schemas/UpdateNotificationConsentRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Consentimiento opt-in actualizado (o confirmado sin cambio duplicado) y auditado.
           headers:
@@ -160,6 +166,8 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateHospitalRecordRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '201':
           description: Registro hospitalario sintético creado y auditado.
           headers:
@@ -211,6 +219,8 @@ paths:
             schema:
               $ref: '#/components/schemas/HospitalRecordLookupRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Registro hospitalario sintético encontrado con proyección administrativa autorizada.
           headers:
@@ -255,6 +265,8 @@ paths:
         - $ref: '#/components/parameters/CorrelationIdHeader'
         - $ref: '#/components/parameters/RecordIdPath'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Detalle administrativo autorizado del registro hospitalario sintético.
           headers:
@@ -311,6 +323,8 @@ paths:
             schema:
               $ref: '#/components/schemas/CorrectHospitalRecordRequest'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Registro hospitalario corregido, historial inmutable añadido y auditoría consolidada.
           headers:
@@ -358,6 +372,8 @@ paths:
         - $ref: '#/components/parameters/CursorQuery'
         - $ref: '#/components/parameters/LimitQuery'
       responses:
+        '503':
+          $ref: '#/components/responses/AdmissionUnavailable'
         '200':
           description: Página de correcciones inmutables del registro hospitalario sintético.
           headers:
@@ -1042,3 +1058,35 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+
+    AdmissionUnavailable:
+      description: 'Servicio temporalmente no disponible. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            spec009Admission:
+              value:
+                code: SERVICE_UNAVAILABLE
+                message: El servicio no esta disponible.
+                correlationId: 00000000-0000-4000-8000-000000000009
+      headers:
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum:
+              - no-store
+        X-Correlation-Id:
+          required: true
+          schema:
+            type: string
+            format: uuid
+        Retry-After:
+          description: Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.
+          required: false
+          schema:
+            type: string
+            enum:
+              - '1'

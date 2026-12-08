@@ -1,3 +1,4 @@
+import type { CacheAside } from '../../shared/cache/cache-aside.js';
 import {
   acquireEligibilityBarrier,
   type EligibilityBarrier,
@@ -14,7 +15,13 @@ import {
   currentAttendableAppointments,
   registerAppointmentImpacts,
 } from '../appointments/appointment-impact.service.js';
-import { listAvailability } from './availability.service.js';
+import {
+  listAvailability,
+  listAvailabilitySnapshot,
+  availabilityScope,
+  type AvailabilitySnapshot,
+  type OfferFilters,
+} from './availability.service.js';
 import {
   publishSchedule,
   withdrawSchedule,
@@ -100,6 +107,7 @@ export function schedulingRouter(
   deps: AuthzMiddlewareDependencies,
   testClock?: () => Date,
   notificationSource?: NotificationSourceCapturePort,
+  cache?: CacheAside,
 ) {
   const router = Router();
   const clock = testClock ?? (() => new Date());
@@ -108,6 +116,7 @@ export function schedulingRouter(
     permission: PermissionPair | ((req: Request) => PermissionPair),
     run: (tx: Tx, req: Request) => Promise<object>,
     requireVerified = true,
+    cached?: (req: Request, actor: AccessActor, pair: PermissionPair) => Promise<object>,
   ) {
     return [
       requireSession(deps, { touchActivity: false }),
@@ -118,10 +127,14 @@ export function schedulingRouter(
         try {
           const pair = typeof permission === 'function' ? permission(req) : permission;
           resource = pair.resource;
-          const value = await deps.prisma.$transaction(async (tx) => {
-            await authorizeInTransaction(tx, actor, pair, clock, { requireMfa: requireVerified });
-            return run(tx, req);
-          });
+          const value = cached
+            ? await cached(req, actor, pair)
+            : await deps.prisma.$transaction(async (tx) => {
+                await authorizeInTransaction(tx, actor, pair, clock, {
+                  requireMfa: requireVerified,
+                });
+                return run(tx, req);
+              });
           res.set('Cache-Control', 'no-store').json(value);
         } catch (error) {
           await rethrowWithAccessAudit(deps.auditRepository, actor, resource, error);
@@ -340,6 +353,44 @@ export function schedulingRouter(
       p.read,
       (tx, req) => listAvailability(tx, clock(), zParse(offerQuery, req.query)),
       false,
+      cache
+        ? async (req, actor, pair) => {
+            let filters: OfferFilters | undefined;
+            const snapshot = await cache.read<AvailabilitySnapshot>({
+              family: 'offer',
+              get query() {
+                if (!filters) throw new Error('Authorization must precede offer parsing');
+                return filters;
+              },
+              authorize: async (tx) => {
+                await authorizeInTransaction(tx, actor, pair, clock, { requireMfa: false });
+                filters ??= zParse(offerQuery, req.query);
+              },
+              scope: (tx) => availabilityScope(tx, filters!),
+              load: async (tx, at) => {
+                const now =
+                  at ??
+                  (await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0]!.now;
+                return listAvailabilitySnapshot(tx, now, filters!);
+              },
+              boundary: (value) => value.validUntil,
+              project: ({ page }) => ({
+                items: page.items,
+                total: page.total,
+                nextCursor: page.nextCursor,
+                zone: page.zone,
+              }),
+              restore: (payload, now, validUntil) => ({
+                page: {
+                  ...(payload as Omit<AvailabilitySnapshot['page'], 'asOf'>),
+                  asOf: now.toISOString(),
+                },
+                validUntil,
+              }),
+            });
+            return snapshot.page;
+          }
+        : undefined,
     ),
   );
   const transitionRoutes = [

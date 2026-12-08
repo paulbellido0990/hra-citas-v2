@@ -1,5 +1,6 @@
 import { Prisma, type AuditAction, type RoleCode } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
+import { ResourceBusy } from '../../shared/db/resource-admission.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import type { ReportSql } from '../reports/report-transaction.js';
 import type { ValidatedSessionContext } from '../auth/session.service.js';
@@ -12,22 +13,53 @@ export interface AccessActor {
 
 export type ReportActor = { session: Pick<ValidatedSessionContext, 'accountId' | 'sessionId'> };
 
+/** Opaque, opt-in evidence; the transaction object owns all four row locks
+ * until its real COMMIT/ROLLBACK. No cross-transaction authorization cache. */
+export type AuthorizationLockEvidence = Readonly<{ locked: true }>;
+type AuthorizationOptions = {
+  targetId?: string;
+  requireMfa?: boolean;
+  locks?: AuthorizationLockEvidence;
+};
+const authorizationLocks = new WeakMap<
+  AuthorizationLockEvidence,
+  {
+    tx: Prisma.TransactionClient;
+    accountId: string;
+    sessionId: string;
+    targetId: string;
+    permission: string;
+    requireMfa: boolean;
+    rows: Awaited<ReturnType<typeof lockActor>>;
+  }
+>();
+
 export async function authorizeInTransaction(
   tx: Prisma.TransactionClient,
   actor: AccessActor,
   permission: PermissionPair,
   clock: () => Date,
-  options: { targetId?: string; requireMfa?: boolean } = {},
+  options: AuthorizationOptions = {},
 ): Promise<void> {
   await lockAndCheckActor(tx, actor, permission, clock, options);
 }
 
-export function authorizeReportSessionInTransaction(
+export async function authorizeAndLockInTransaction(
+  tx: Prisma.TransactionClient,
+  actor: AccessActor,
+  permission: PermissionPair,
+  clock: () => Date,
+  options: AuthorizationOptions = {},
+): Promise<AuthorizationLockEvidence> {
+  return (await lockAndCheckActor(tx, actor, permission, clock, options)).locks;
+}
+
+export async function authorizeReportSessionInTransaction(
   tx: Prisma.TransactionClient,
   actor: AccessActor,
   clock: () => Date,
 ) {
-  return lockAndCheckActor(tx, actor, null, clock, { requireMfa: true });
+  return (await lockAndCheckActor(tx, actor, null, clock, { requireMfa: true })).roles;
 }
 
 type ReadRows = <T extends object>(statement: Prisma.Sql) => Promise<T[]>;
@@ -111,33 +143,56 @@ async function lockAndCheckActor(
   actor: AccessActor,
   permission: PermissionPair | null,
   clock: () => Date,
-  options: { targetId?: string; requireMfa?: boolean },
+  options: AuthorizationOptions,
 ) {
   const { accountId, sessionId } = actor.session;
-  const { roles, grants } = await lockActor(
-    (statement) => tx.$queryRaw(statement),
-    actor,
-    options.targetId ?? accountId,
-    permission,
+  const targetId = options.targetId ?? accountId;
+  const permissionKey = JSON.stringify(
+    permission ? [permission.resource, permission.action] : null,
   );
-  const session = await tx.session.findUnique({
-    where: { id: sessionId },
-    select: {
-      accountId: true,
-      status: true,
-      authLevel: true,
-      idleExpiresAt: true,
-      absoluteExpiresAt: true,
-      account: { select: { status: true, mfaStatus: true, contactVerifiedAt: true } },
-    },
-  });
+  const existing = options.locks ? authorizationLocks.get(options.locks) : undefined;
+  if (
+    options.locks &&
+    (!existing ||
+      existing.tx !== tx ||
+      existing.accountId !== accountId ||
+      existing.sessionId !== sessionId ||
+      existing.targetId !== targetId ||
+      existing.permission !== permissionKey ||
+      existing.requireMfa !== !!options.requireMfa)
+  )
+    throw new Error('AUTHORIZATION_LOCK_EVIDENCE_MISMATCH');
+  const rows =
+    existing?.rows ??
+    (await lockActor((statement) => tx.$queryRaw(statement), actor, targetId, permission));
+  const { roles, grants } = rows;
+  // Account/session/RBAC rows remain locked above in COM-014 order. Read
+  // session and account together at the same final decision point; Prisma's
+  // relation lookup required two SQL round trips while holding HRA (T049).
+  const [session] = await tx.$queryRaw<
+    {
+      accountId: string;
+      status: string;
+      authLevel: string;
+      idleExpiresAt: Date;
+      absoluteExpiresAt: Date;
+      accountStatus: string;
+      mfaStatus: string;
+      contactVerifiedAt: Date | null;
+    }[]
+  >`
+    SELECT s.account_id AS "accountId",s.status,s.auth_level AS "authLevel",
+      s.idle_expires_at AS "idleExpiresAt",s.absolute_expires_at AS "absoluteExpiresAt",
+      a.status AS "accountStatus",a.mfa_status AS "mfaStatus",a.contact_verified_at AS "contactVerifiedAt"
+    FROM sessions s JOIN digital_accounts a ON a.id=s.account_id WHERE s.id=${sessionId}::uuid
+  `;
   const now = clock();
   if (
     !session ||
     session.accountId !== accountId ||
     session.status !== 'ACTIVE' ||
-    session.account.status !== 'ACTIVE' ||
-    !session.account.contactVerifiedAt ||
+    session.accountStatus !== 'ACTIVE' ||
+    !session.contactVerifiedAt ||
     session.idleExpiresAt <= now ||
     session.absoluteExpiresAt <= now
   ) {
@@ -148,11 +203,22 @@ async function lockAndCheckActor(
   if (
     session.authLevel === 'MFA_PENDING' ||
     ((options.requireMfa || roles.some((role) => role.is_privileged)) &&
-      (session.authLevel !== 'MFA_VERIFIED' || session.account.mfaStatus !== 'ENABLED'))
+      (session.authLevel !== 'MFA_VERIFIED' || session.mfaStatus !== 'ENABLED'))
   ) {
     throw new HttpError(401, 'MFA_REQUIRED', 'Se requiere una sesión con MFA vigente.');
   }
-  return roles.map(({ code }) => code);
+  const locks = options.locks ?? Object.freeze({ locked: true as const });
+  if (!existing)
+    authorizationLocks.set(locks, {
+      tx,
+      accountId,
+      sessionId,
+      targetId,
+      permission: permissionKey,
+      requireMfa: !!options.requireMfa,
+      rows,
+    });
+  return { roles: roles.map(({ code }) => code), locks };
 }
 
 export async function rethrowWithAccessAudit(
@@ -164,17 +230,21 @@ export async function rethrowWithAccessAudit(
   targetId?: string,
 ): Promise<never> {
   const known = error instanceof HttpError;
-  await audit.recordNonSuccessIndependent({
+  await audit.recordNonSuccessForDecision({
     action: known && [401, 403].includes(error.statusCode) ? 'AUTHORIZATION_DENIED' : action,
     actorAccountId: actor.session.accountId,
     targetResource: resource,
     targetId,
     ipAddress: actor.ipAddress,
     outcome: known ? 'DENIED' : 'FAILED',
-    reasonCode: known ? error.code : 'ACCESS_TRANSACTION_FAILED',
+    reasonCode: known
+      ? error.code
+      : error instanceof ResourceBusy
+        ? 'RESOURCE_CAPACITY'
+        : 'ACCESS_TRANSACTION_FAILED',
     metadata: { scope: 'rbac' },
   });
-  throw known
+  throw known || error instanceof ResourceBusy
     ? error
     : new HttpError(500, 'INTERNAL_SERVER_ERROR', 'No fue posible completar la operación.');
 }

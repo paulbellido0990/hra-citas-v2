@@ -1,5 +1,11 @@
 import { Router } from 'express';
 import { HttpError } from '../../shared/http/errors.js';
+import {
+  DIAGNOSTICS_VENDOR_MEDIA_TYPE,
+  extractRawAcceptHeader,
+  negotiateDiagnosticsAccept,
+} from '../../shared/http/accept-negotiation.js';
+import type { CachePerformanceSnapshot } from '../../shared/observability/cache-performance.js';
 import type { createMetrics } from '../../shared/observability/metrics.js';
 import {
   minimizeAuthorizationAudit,
@@ -19,12 +25,14 @@ export function createDiagnosticsRouter(
   deps: AuthzMiddlewareDependencies,
   clock: () => Date,
   snapshot: ReturnType<typeof createMetrics>['snapshot'],
+  performanceSnapshot?: () => CachePerformanceSnapshot,
 ) {
   const router = Router();
   router.get(
     '/admin/observability/metrics',
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
+      res.vary('Accept');
       next();
     },
     minimizeAuthorizationAudit,
@@ -33,9 +41,8 @@ export function createDiagnosticsRouter(
     async (req, res) => {
       const actor = { session: (req as AuthenticatedRequest).authSession! };
       try {
-        if (Object.keys(req.query).length)
-          throw new HttpError(400, 'VALIDATION_ERROR', 'Consulta no valida.');
-        const result = await deps.prisma.$transaction(async (tx) => {
+        const rawAccept = extractRawAcceptHeader(req.rawHeaders, req.headers.accept);
+        const negotiated = await deps.prisma.$transaction(async (tx) => {
           const roles = await authorizeReportSessionInTransaction(tx, actor, clock);
           const grants = await tx.$queryRaw<{ generation: string }[]>`
             SELECT s.generation FROM report_scopes s JOIN hra_establishment h ON h.id=s.establishment_id
@@ -44,6 +51,24 @@ export function createDiagnosticsRouter(
           `;
           if (!grants.length || !eligibleReportScope('diagnostics_read', roles))
             throw forbiddenAccess();
+          if (Object.keys(req.query).length)
+            throw new HttpError(400, 'VALIDATION_ERROR', 'Consulta no valida.');
+          const decision = negotiateDiagnosticsAccept(rawAccept);
+          if (!decision.ok) {
+            if (decision.status === 400)
+              throw new HttpError(400, 'VALIDATION_ERROR', 'Encabezado Accept no válido.');
+            throw new HttpError(406, 'NOT_ACCEPTABLE', 'Representación no aceptable.');
+          }
+          if (decision.variant === 'vendor' && performanceSnapshot) {
+            const perf = performanceSnapshot();
+            await deps.auditRepository.recordSuccessInTransaction(tx, {
+              action: 'OBSERVABILITY_QUERIED',
+              targetResource: 'observability',
+              actorAccountId: actor.session.accountId,
+              metadata: { scope: 'reports', reportCount: perf.operations.length },
+            });
+            return { variant: 'vendor' as const, body: perf };
+          }
           const data = snapshot();
           await deps.auditRepository.recordSuccessInTransaction(tx, {
             action: 'OBSERVABILITY_QUERIED',
@@ -51,9 +76,15 @@ export function createDiagnosticsRouter(
             actorAccountId: actor.session.accountId,
             metadata: { scope: 'reports', reportCount: data.series.length },
           });
-          return data;
+          return { variant: 'json' as const, body: data };
         });
-        res.json(result);
+        if (negotiated.variant === 'vendor') {
+          res
+            .set('Content-Type', `${DIAGNOSTICS_VENDOR_MEDIA_TYPE}; charset=utf-8`)
+            .send(JSON.stringify(negotiated.body));
+        } else {
+          res.json(negotiated.body);
+        }
       } catch (error) {
         await rethrowWithAccessAudit(
           deps.auditRepository,

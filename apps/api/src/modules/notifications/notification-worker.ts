@@ -1,3 +1,4 @@
+import { admissionForPrisma } from '../../shared/db/prisma.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import type { NotificationDispatchService } from './notification-dispatch.service.js';
 import type { NotificationIntentService } from './notification-intent.service.js';
@@ -66,6 +67,12 @@ export class NotificationWorker {
   }
 
   private async executeCycle(): Promise<WorkerCycleResult> {
+    const resources = admissionForPrisma(this.prisma)?.resources;
+    const work = () => this.executeCycleAdmitted();
+    return resources ? resources.scope('background', work) : work();
+  }
+
+  private async executeCycleAdmitted(): Promise<WorkerCycleResult> {
     if (!(await this.mechanism.isDeliveryActive())) {
       return { skippedDisabled: true, consumed: 0, processed: 0 };
     }

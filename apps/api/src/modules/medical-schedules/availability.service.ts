@@ -1,3 +1,4 @@
+import { offerValidUntil } from '../../shared/cache/offer-validity.js';
 import { z } from 'zod';
 import { invalid } from './scheduling-validation.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -98,7 +99,7 @@ export const bookableOffer = Prisma.sql`
   AND NOT EXISTS (SELECT 1 FROM appointment_occupancies WHERE slot_id = c.id)
 `;
 
-interface OfferFilters {
+export interface OfferFilters {
   date?: string;
   physicianId?: string;
   specialtyId?: string;
@@ -136,7 +137,7 @@ function decodeCursor(raw: string, binding: string): Cursor {
     return invalid('El cursor no corresponde a esta consulta.');
   }
 }
-export async function listAvailability(
+export async function listAvailabilitySnapshot(
   tx: Prisma.TransactionClient,
   now: Date,
   filters: OfferFilters,
@@ -151,7 +152,9 @@ export async function listAvailability(
   const bound = cursor
     ? Prisma.sql`WHERE (starts_at,id)>(${cursor.startsAt}::timestamptz,${cursor.id}::uuid)`
     : Prisma.empty;
-  const [row] = await tx.$queryRaw<[{ total: number; items: OfferItem[]; anchorExists: boolean }]>`
+  const [row] = await tx.$queryRaw<
+    [{ total: number; items: OfferItem[]; anchorExists: boolean; nextBoundary: Date | null }]
+  >`
     ${schedulingEligibility(now)},
     matches AS (
       SELECT c.* FROM candidates c
@@ -159,7 +162,15 @@ export async function listAvailability(
     ), page AS (
       SELECT * FROM matches ${bound} ORDER BY starts_at,id LIMIT ${limit + 1}
     )
-    SELECT (SELECT count(*)::int FROM matches) AS total,
+    SELECT LEAST(
+      (SELECT min(starts_at) FROM matches),
+      (((${now}::timestamptz AT TIME ZONE 'America/Lima')::date+1)::timestamp AT TIME ZONE 'America/Lima'),
+      (SELECT min(boundary) FROM (
+        SELECT effective_from AS boundary FROM scheduling_policy_revisions WHERE effective_from>${now}
+        UNION ALL SELECT effective_until FROM scheduling_policy_revisions WHERE effective_until>${now}
+      ) AS boundaries)
+    ) AS "nextBoundary",
+      (SELECT count(*)::int FROM matches) AS total,
       ${cursor ? Prisma.sql`EXISTS (SELECT 1 FROM availability_slots WHERE id=${cursor.id}::uuid AND starts_at=${cursor.startsAt}::timestamptz)` : Prisma.sql`true`} AS "anchorExists",
       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'id',id,'physicianId',physician_id,'specialtyId',specialty_id,'physicianName',display_name,
@@ -177,5 +188,37 @@ export async function listAvailability(
           'base64url',
         )
       : null;
-  return { items, nextCursor, total: row.total, asOf: now.toISOString(), zone: 'America/Lima' };
+  return {
+    page: { items, nextCursor, total: row.total, asOf: now.toISOString(), zone: 'America/Lima' },
+    validUntil: offerValidUntil(now, row.nextBoundary),
+  };
+}
+
+export type AvailabilitySnapshot = Awaited<ReturnType<typeof listAvailabilitySnapshot>>;
+export async function listAvailability(
+  tx: Prisma.TransactionClient,
+  now: Date,
+  filters: OfferFilters,
+) {
+  return (await listAvailabilitySnapshot(tx, now, filters)).page;
+}
+/** Same cursor binding/anchor rule as the canonical page; no eligibility query
+ * or payload is duplicated on a hit. Must run under the caller's authorization. */
+export async function availabilityScope(tx: Prisma.TransactionClient, filters: OfferFilters) {
+  const binding = JSON.stringify([
+    filters.date ?? null,
+    filters.physicianId ?? null,
+    filters.specialtyId ?? null,
+  ]);
+  if (filters.cursor) {
+    const cursor = decodeCursor(filters.cursor, binding);
+    const [anchor] = await tx.$queryRaw<
+      { present: boolean }[]
+    >`SELECT EXISTS(SELECT 1 FROM availability_slots WHERE id=${cursor.id}::uuid AND starts_at=${cursor.startsAt}::timestamptz) AS present`;
+    if (!anchor?.present) invalid('El cursor no corresponde a un cupo.');
+  }
+  return (
+    (await tx.hraEstablishment.findUnique({ where: { singletonKey: 1 }, select: { id: true } }))
+      ?.id ?? null
+  );
 }

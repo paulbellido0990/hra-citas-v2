@@ -1,3 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { CacheAside } from './shared/cache/cache-aside.js';
+import { RedisRuntime } from './shared/cache/redis-runtime.js';
+import { parseSpec009Configuration } from './config/env.js';
+import { createAdmissionGate } from './shared/http/admission-gate.middleware.js';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { Router, type ErrorRequestHandler, type Express } from 'express';
@@ -84,6 +89,7 @@ import {
 } from './shared/observability/correlation.js';
 import { createHttpLogger, createLogger } from './shared/observability/logger.js';
 import { createMetrics } from './shared/observability/metrics.js';
+import { createCachePerformanceTracker } from './shared/observability/cache-performance.js';
 import { createOperationRegistry } from './shared/observability/operation-registry.js';
 import { createDiagnosticsRouter } from './modules/reports/diagnostics.routes.js';
 import { createReportsRouter, reportPersistenceErrors } from './modules/reports/reports.routes.js';
@@ -168,6 +174,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const notificationAttempts = new NotificationAttemptService(
     env.DATABASE_URL,
     notificationEvidence,
+    undefined,
+    db.resources,
   );
   const notificationCaptures = new DemoMailCaptureRepository(
     env.CSRF_SECRET,
@@ -177,6 +185,8 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const notificationRecovery = new NotificationRecoveryService(
     env.DATABASE_URL,
     notificationEvidence,
+    undefined,
+    db.resources,
   );
   const notificationDispatch = new NotificationDispatchService(
     db.prisma,
@@ -240,6 +250,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   const app = express();
   app.use((req, res, next) => metrics.middleware(req, res, next));
+  app.use((req, res, next) => performanceTracker.middleware(req, res, next));
   app.use(correlationMiddleware);
   app.use((req, res, next) => httpLogger(req, res, next));
   app.disable('x-powered-by');
@@ -315,7 +326,23 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     contactWork,
   );
   const login = new LoginService(db.prisma, sessionService, auditRepository, abuseProtection);
+  app.use('/api/v1', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   app.use('/api/v1', startReportRequest);
+  app.use(
+    '/api/v1',
+    createAdmissionGate({
+      resources: db.resources,
+      audit: auditRepository,
+      logger,
+      markRejected: (req, res) => {
+        registry.markAdmissionRejected(req, res);
+        performanceTracker.markOverloadRejected(res);
+      },
+    }),
+  );
   installReportExportBodyParser(app, auditExportRejection);
   app.use(express.json({ limit: '64kb' }));
   const reportScopeBodyErrors: ErrorRequestHandler = (error: unknown, req, res, next) => {
@@ -357,20 +384,42 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   });
 
   // Resuelve contexto de sesión vigente en PostgreSQL antes de emitir/validar CSRF en /api/v1.
-  app.use(
-    '/api/v1',
-    withReportSessionPrefilter(
-      authzDeps,
-      reportTransactions,
-      createActiveSessionContextMiddleware({
-        sessionService,
-        sessionCookieName: csrf.cookieNames.sessionCookieName,
-      }),
-    ),
+  const activeSessionContext = withReportSessionPrefilter(
+    authzDeps,
+    reportTransactions,
+    createActiveSessionContextMiddleware(authzDeps),
+  );
+  app.use('/api/v1', (req, res, next) =>
+    db.resources
+      ? db.resources.scope('foreground', () => activeSessionContext(req, res, next))
+      : activeSessionContext(req, res, next),
   );
 
   const apiRouter = Router();
   const clock = options.clock ?? (() => new Date());
+  const cacheConfiguration =
+    db.resources && process.env.CACHE_MODE === 'shared'
+      ? parseSpec009Configuration(process.env)
+      : undefined;
+  const cache = cacheConfiguration
+    ? new CacheAside(
+        db,
+        new RedisRuntime({
+          url: cacheConfiguration.REDIS_URL,
+          runId: cacheConfiguration.SPEC009_RUN_ID,
+          owner: db.resources!.options.instanceId,
+        }),
+        cacheConfiguration.SPEC009_RUN_ID,
+        readFileSync(new URL('./shared/cache/cache-quota.lua', import.meta.url), 'utf8'),
+        db.observer,
+        {
+          recordCache: (family, field) => performanceTracker.recordCache(family, field),
+          recordRedisLatency: (family, durationMs) =>
+            performanceTracker.recordRedisLatency(family, durationMs),
+        },
+      )
+    : undefined;
+
   const auditQuery = new AuditQueryService(db.prisma, auditRepository, clock);
   apiRouter.use(createAuditRouter(auditQuery, authzDeps));
   apiRouter.use(createCsrfRouter(csrf));
@@ -392,7 +441,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     },
   );
   apiRouter.use(csrf.csrfProtectionMiddleware);
-  apiRouter.use(schedulingRouter(authzDeps, options.clock, notificationSource));
+  apiRouter.use(schedulingRouter(authzDeps, options.clock, notificationSource, cache));
   apiRouter.use(appointmentsRouter(authzDeps, options.clock, notificationSource));
   apiRouter.use(
     referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock, notificationSource),
@@ -448,12 +497,24 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   );
   apiRouter.use(createAdminAccountsRouter(authzDeps, accounts, hospitalRecords, clock));
   apiRouter.use(createReportCapabilitiesRouter(authzDeps, clock));
-  apiRouter.use(createDiagnosticsRouter(authzDeps, clock, () => metrics.snapshot()));
+  apiRouter.use(
+    createDiagnosticsRouter(
+      authzDeps,
+      clock,
+      () => metrics.snapshot(),
+      () => performanceTracker.snapshot(),
+    ),
+  );
   apiRouter.use(createReportsRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   apiRouter.use(createReportExportRouter(authzDeps, reportTransactions, env.REPORT_SEAL_KEY));
   const establishmentService = new EstablishmentService(db.prisma, auditRepository, clock);
-  const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock);
-  const consultationRoomService = new ConsultationRoomService(db.prisma, auditRepository, clock);
+  const specialtyService = new SpecialtyService(db.prisma, auditRepository, clock, cache);
+  const consultationRoomService = new ConsultationRoomService(
+    db.prisma,
+    auditRepository,
+    clock,
+    cache,
+  );
   apiRouter.use(
     createCatalogsRouter({
       authzDeps,
@@ -475,6 +536,27 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     { router: apiRouter, prefix },
   ]);
   const metrics = createMetrics(registry);
+  const performanceTracker = createCachePerformanceTracker({
+    instance: metrics.snapshot().instance,
+    clock: () => clock().getTime(),
+    registry,
+    readState: () => cache?.snapshotResources().health.state ?? 'CLOSED',
+    readResources: () => {
+      const cacheSnap = cache?.snapshotResources();
+      const resSnap = db.resources?.snapshot();
+      return {
+        poolTotal: db.pool.totalCount,
+        poolIdle: db.pool.idleCount,
+        poolWaiting: db.pool.waitingCount,
+        dedicated: resSnap ? resSnap.notifications.pair + resSnap.notifications.recovery : 0,
+        redisClients: cacheSnap?.redis.ready ?? 0,
+        inFlight: resSnap?.http.active ?? 0,
+        admissionWaiting: resSnap?.http.waiting ?? 0,
+        refreshInFlight: cacheSnap?.origin.active ?? 0,
+        refreshQueued: cacheSnap?.publication.queued ?? 0,
+      };
+    },
+  });
   const httpLogger = createHttpLogger(logger, registry.resolve);
 
   app.use((_req, res, next) => {
@@ -484,7 +566,12 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use(createNotFoundHandler());
   app.use(csrf.csrfErrorHandler);
   app.use(protectedReports, reportPersistenceErrors);
-  app.use(createErrorHandler());
+  app.use(
+    createErrorHandler(db.resources, (req, res) => {
+      registry.markAdmissionRejected(req, res);
+      performanceTracker.markOverloadRejected(res);
+    }),
+  );
 
   return {
     app,
@@ -493,7 +580,9 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     drainBackgroundWork: async () => {
       await readiness.close();
       await notificationWorker.stop();
+      await cache?.close();
       await contactWork.drain();
+      await reportTransactions.close();
     },
   };
 }

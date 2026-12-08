@@ -10,6 +10,7 @@ import { sendApiError } from '../../shared/http/errors.js';
 import { resolveCorrelationId } from '../../shared/observability/correlation.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import type { SessionService, ValidatedSessionContext } from '../auth/session.service.js';
+import { admissionForPrisma } from '../../shared/db/prisma.js';
 
 export interface AuthzMiddlewareDependencies {
   prisma: PrismaClient;
@@ -56,7 +57,7 @@ async function auditAuthzDenial(
     roleCodes?: ValidatedSessionContext['roles'];
   },
 ): Promise<void> {
-  await auditRepository.recordNonSuccessIndependent({
+  await auditRepository.recordNonSuccessForDecision({
     action: AuditAction.AUTHORIZATION_DENIED,
     targetResource: input.targetResource,
     outcome: AuditOutcome.DENIED,
@@ -72,34 +73,45 @@ async function auditAuthzDenial(
   });
 }
 
+function foreground(deps: { prisma?: PrismaClient }, handler: RequestHandler): RequestHandler {
+  const managed = deps.prisma ? admissionForPrisma(deps.prisma) : undefined;
+  return managed
+    ? (req, res, next) => managed.resources.scope('foreground', () => handler(req, res, next))
+    : handler;
+}
+
 export function createActiveSessionContextMiddleware(
-  deps: Pick<AuthzMiddlewareDependencies, 'sessionService' | 'sessionCookieName'>,
+  deps: Pick<AuthzMiddlewareDependencies, 'sessionService' | 'sessionCookieName'> &
+    Partial<Pick<AuthzMiddlewareDependencies, 'prisma'>>,
 ): RequestHandler {
-  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
-    const authReq = req as AuthenticatedRequest;
-    authReq.activeCsrfSessionId = undefined;
+  return foreground(
+    deps,
+    async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+      const authReq = req as AuthenticatedRequest;
+      authReq.activeCsrfSessionId = undefined;
 
-    const rawToken = readCookieValue(req, deps.sessionCookieName);
-    if (!rawToken) {
+      const rawToken = readCookieValue(req, deps.sessionCookieName);
+      if (!rawToken) {
+        next();
+        return;
+      }
+
+      // Validación contra PostgreSQL sin extender actividad (touchActivity: false)
+      // para vincular el contexto CSRF únicamente a sesiones realmente vigentes.
+      const validated = await deps.sessionService.validateSession({
+        rawToken,
+        touchActivity: false,
+        ipAddress: req.ip ?? null,
+        correlationId: resolveCorrelationId(),
+      });
+
+      if (validated.valid) {
+        authReq.activeCsrfSessionId = validated.session.sessionId;
+      }
+
       next();
-      return;
-    }
-
-    // Validación contra PostgreSQL sin extender actividad (touchActivity: false)
-    // para vincular el contexto CSRF únicamente a sesiones realmente vigentes.
-    const validated = await deps.sessionService.validateSession({
-      rawToken,
-      touchActivity: false,
-      ipAddress: req.ip ?? null,
-      correlationId: resolveCorrelationId(),
-    });
-
-    if (validated.valid) {
-      authReq.activeCsrfSessionId = validated.session.sessionId;
-    }
-
-    next();
-  };
+    },
+  );
 }
 
 export function requireSession(
@@ -108,95 +120,101 @@ export function requireSession(
 ): RequestHandler {
   const allowMfaPending = options.allowMfaPending === true;
 
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const rawToken = readCookieValue(req, deps.sessionCookieName);
-    if (!rawToken) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        targetResource: 'session',
-        reasonCode: 'UNAUTHENTICATED',
-      });
-      sendApiError(res, 401, 'UNAUTHENTICATED', 'Autenticación requerida.');
-      return;
-    }
-
-    const validated = await deps.sessionService.validateSession({
-      rawToken,
-      touchActivity: options.touchActivity ?? true,
-      ipAddress: req.ip ?? null,
-      correlationId: resolveCorrelationId(),
-    });
-
-    if (!validated.valid) {
-      // SESSION_EXPIRED y ACCOUNT_INACTIVE ya registraron su evento específico en SessionService.
-      if (
-        validated.reason !== 'SESSION_IDLE_EXPIRED' &&
-        validated.reason !== 'SESSION_ABSOLUTE_EXPIRED' &&
-        validated.reason !== 'ACCOUNT_INACTIVE'
-      ) {
+  return foreground(
+    deps,
+    async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+      const rawToken = readCookieValue(req, deps.sessionCookieName);
+      if (!rawToken) {
         await auditAuthzDenial(deps.auditRepository, req, {
           targetResource: 'session',
-          reasonCode: validated.reason,
+          reasonCode: 'UNAUTHENTICATED',
         });
+        sendApiError(res, 401, 'UNAUTHENTICATED', 'Autenticación requerida.');
+        return;
       }
-      sendApiError(res, 401, 'UNAUTHENTICATED', 'Sesión ausente, expirada o revocada.');
-      return;
-    }
 
-    if (validated.session.authLevel === AuthLevel.MFA_PENDING && !allowMfaPending) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        actorAccountId: validated.session.accountId,
-        targetResource: 'mfa',
-        reasonCode: 'MFA_REQUIRED',
-        authLevel: validated.session.authLevel,
-        roleCodes: validated.session.roles,
+      const validated = await deps.sessionService.validateSession({
+        rawToken,
+        touchActivity: options.touchActivity ?? true,
+        ipAddress: req.ip ?? null,
+        correlationId: resolveCorrelationId(),
       });
-      sendApiError(
-        res,
-        401,
-        'MFA_REQUIRED',
-        'Debe completar la verificación multifactor (MFA) antes de acceder a este recurso.',
-      );
-      return;
-    }
 
-    const authReq = req as AuthenticatedRequest;
-    authReq.authSession = validated.session;
-    authReq.activeCsrfSessionId = validated.session.sessionId;
-    next();
-  };
+      if (!validated.valid) {
+        // SESSION_EXPIRED y ACCOUNT_INACTIVE ya registraron su evento específico en SessionService.
+        if (
+          validated.reason !== 'SESSION_IDLE_EXPIRED' &&
+          validated.reason !== 'SESSION_ABSOLUTE_EXPIRED' &&
+          validated.reason !== 'ACCOUNT_INACTIVE'
+        ) {
+          await auditAuthzDenial(deps.auditRepository, req, {
+            targetResource: 'session',
+            reasonCode: validated.reason,
+          });
+        }
+        sendApiError(res, 401, 'UNAUTHENTICATED', 'Sesión ausente, expirada o revocada.');
+        return;
+      }
+
+      if (validated.session.authLevel === AuthLevel.MFA_PENDING && !allowMfaPending) {
+        await auditAuthzDenial(deps.auditRepository, req, {
+          actorAccountId: validated.session.accountId,
+          targetResource: 'mfa',
+          reasonCode: 'MFA_REQUIRED',
+          authLevel: validated.session.authLevel,
+          roleCodes: validated.session.roles,
+        });
+        sendApiError(
+          res,
+          401,
+          'MFA_REQUIRED',
+          'Debe completar la verificación multifactor (MFA) antes de acceder a este recurso.',
+        );
+        return;
+      }
+
+      const authReq = req as AuthenticatedRequest;
+      authReq.authSession = validated.session;
+      authReq.activeCsrfSessionId = validated.session.sessionId;
+      next();
+    },
+  );
 }
 
 export function requireMfa(deps: AuthzMiddlewareDependencies): RequestHandler {
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const session = (req as AuthenticatedRequest).authSession;
-    if (!session) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        targetResource: 'mfa',
-        reasonCode: 'UNAUTHENTICATED',
-      });
-      sendApiError(res, 401, 'UNAUTHENTICATED', 'Autenticación requerida.');
-      return;
-    }
+  return foreground(
+    deps,
+    async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+      const session = (req as AuthenticatedRequest).authSession;
+      if (!session) {
+        await auditAuthzDenial(deps.auditRepository, req, {
+          targetResource: 'mfa',
+          reasonCode: 'UNAUTHENTICATED',
+        });
+        sendApiError(res, 401, 'UNAUTHENTICATED', 'Autenticación requerida.');
+        return;
+      }
 
-    if (session.authLevel !== AuthLevel.MFA_VERIFIED || session.mfaStatus !== MfaStatus.ENABLED) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        actorAccountId: session.accountId,
-        targetResource: 'mfa',
-        reasonCode: 'MFA_REQUIRED',
-        authLevel: session.authLevel,
-        roleCodes: session.roles,
-      });
-      sendApiError(
-        res,
-        401,
-        'MFA_REQUIRED',
-        'Se requiere una sesión con autenticación multifactor (MFA) verificada.',
-      );
-      return;
-    }
+      if (session.authLevel !== AuthLevel.MFA_VERIFIED || session.mfaStatus !== MfaStatus.ENABLED) {
+        await auditAuthzDenial(deps.auditRepository, req, {
+          actorAccountId: session.accountId,
+          targetResource: 'mfa',
+          reasonCode: 'MFA_REQUIRED',
+          authLevel: session.authLevel,
+          roleCodes: session.roles,
+        });
+        sendApiError(
+          res,
+          401,
+          'MFA_REQUIRED',
+          'Se requiere una sesión con autenticación multifactor (MFA) verificada.',
+        );
+        return;
+      }
 
-    next();
-  };
+      next();
+    },
+  );
 }
 
 export function requirePermission(
@@ -204,97 +222,100 @@ export function requirePermission(
   resource: string,
   action: string,
 ): RequestHandler {
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const session = (req as AuthenticatedRequest).authSession;
-    if (!session) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        targetResource: resource,
-        reasonCode: 'UNAUTHENTICATED',
-      });
-      sendApiError(res, 401, 'UNAUTHENTICATED', 'Autenticación requerida.');
-      return;
-    }
+  return foreground(
+    deps,
+    async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+      const session = (req as AuthenticatedRequest).authSession;
+      if (!session) {
+        await auditAuthzDenial(deps.auditRepository, req, {
+          targetResource: resource,
+          reasonCode: 'UNAUTHENTICATED',
+        });
+        sendApiError(res, 401, 'UNAUTHENTICATED', 'Autenticación requerida.');
+        return;
+      }
 
-    if (session.authLevel === AuthLevel.MFA_PENDING) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        actorAccountId: session.accountId,
-        targetResource: resource,
-        reasonCode: 'MFA_REQUIRED',
-        authLevel: session.authLevel,
-        roleCodes: session.roles,
-      });
-      sendApiError(
-        res,
-        401,
-        'MFA_REQUIRED',
-        'Debe completar la verificación multifactor (MFA) antes de acceder a este recurso.',
-      );
-      return;
-    }
+      if (session.authLevel === AuthLevel.MFA_PENDING) {
+        await auditAuthzDenial(deps.auditRepository, req, {
+          actorAccountId: session.accountId,
+          targetResource: resource,
+          reasonCode: 'MFA_REQUIRED',
+          authLevel: session.authLevel,
+          roleCodes: session.roles,
+        });
+        sendApiError(
+          res,
+          401,
+          'MFA_REQUIRED',
+          'Debe completar la verificación multifactor (MFA) antes de acceder a este recurso.',
+        );
+        return;
+      }
 
-    // Evaluación en vivo sobre PostgreSQL (denegación por defecto si el permiso no existe o fue revocado).
-    const grantedRole = await deps.prisma.accountRole.findFirst({
-      where: {
-        accountId: session.accountId,
-        role: {
-          rolePermissions: {
-            some: {
-              permission: {
-                resource,
-                action,
+      // Evaluación en vivo sobre PostgreSQL (denegación por defecto si el permiso no existe o fue revocado).
+      const grantedRole = await deps.prisma.accountRole.findFirst({
+        where: {
+          accountId: session.accountId,
+          role: {
+            rolePermissions: {
+              some: {
+                permission: {
+                  resource,
+                  action,
+                },
               },
             },
           },
         },
-      },
-      include: {
-        role: {
-          select: {
-            code: true,
-            isPrivileged: true,
+        include: {
+          role: {
+            select: {
+              code: true,
+              isPrivileged: true,
+            },
           },
         },
-      },
-    });
-
-    if (!grantedRole) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        actorAccountId: session.accountId,
-        targetResource: resource,
-        reasonCode: 'PERMISSION_DENIED',
-        authLevel: session.authLevel,
-        roleCodes: session.roles,
       });
-      sendApiError(
-        res,
-        403,
-        'FORBIDDEN',
-        'No cuenta con permisos suficientes para ejecutar esta acción en el HRA.',
-      );
-      return;
-    }
 
-    // Defensa en profundidad FR-009: todo rol privilegiado exige sesión MFA_VERIFIED y mfaStatus=ENABLED.
-    if (
-      (grantedRole.role.isPrivileged || session.isPrivileged) &&
-      (session.authLevel !== AuthLevel.MFA_VERIFIED || session.mfaStatus !== MfaStatus.ENABLED)
-    ) {
-      await auditAuthzDenial(deps.auditRepository, req, {
-        actorAccountId: session.accountId,
-        targetResource: resource,
-        reasonCode: 'MFA_REQUIRED',
-        authLevel: session.authLevel,
-        roleCodes: session.roles,
-      });
-      sendApiError(
-        res,
-        401,
-        'MFA_REQUIRED',
-        'Se requiere verificación multifactor (MFA) vigente para operaciones privilegiadas.',
-      );
-      return;
-    }
+      if (!grantedRole) {
+        await auditAuthzDenial(deps.auditRepository, req, {
+          actorAccountId: session.accountId,
+          targetResource: resource,
+          reasonCode: 'PERMISSION_DENIED',
+          authLevel: session.authLevel,
+          roleCodes: session.roles,
+        });
+        sendApiError(
+          res,
+          403,
+          'FORBIDDEN',
+          'No cuenta con permisos suficientes para ejecutar esta acción en el HRA.',
+        );
+        return;
+      }
 
-    next();
-  };
+      // Defensa en profundidad FR-009: todo rol privilegiado exige sesión MFA_VERIFIED y mfaStatus=ENABLED.
+      if (
+        (grantedRole.role.isPrivileged || session.isPrivileged) &&
+        (session.authLevel !== AuthLevel.MFA_VERIFIED || session.mfaStatus !== MfaStatus.ENABLED)
+      ) {
+        await auditAuthzDenial(deps.auditRepository, req, {
+          actorAccountId: session.accountId,
+          targetResource: resource,
+          reasonCode: 'MFA_REQUIRED',
+          authLevel: session.authLevel,
+          roleCodes: session.roles,
+        });
+        sendApiError(
+          res,
+          401,
+          'MFA_REQUIRED',
+          'Se requiere verificación multifactor (MFA) vigente para operaciones privilegiadas.',
+        );
+        return;
+      }
+
+      next();
+    },
+  );
 }

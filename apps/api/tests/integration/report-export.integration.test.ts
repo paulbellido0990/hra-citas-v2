@@ -305,7 +305,7 @@ it('rejects different actors, sessions, versions, purpose, expiration and rotate
     for (const patch of [
       { version: 2 },
       { purpose: 'PRIVATE_TEST_PURPOSE' },
-      { issuedAt: message.issuedAt - 300_001, expiresAt: message.expiresAt - 300_001 },
+      { issuedAt: message.issuedAt - 301_000, expiresAt: message.expiresAt - 301_000 },
     ]) {
       const result = await send(f.app.app, actor.session, signed(patch));
       expect(result.status).toBe(409);

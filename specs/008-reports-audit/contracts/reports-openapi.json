@@ -773,14 +773,14 @@
           "403": {
             "$ref": "#/components/responses/Error403"
           },
+          "404": {
+            "$ref": "#/components/responses/Error404Target"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404Target"
+            "$ref": "#/components/responses/AdmissionUnavailable"
           }
         }
       }
@@ -914,6 +914,9 @@
           "403": {
             "$ref": "#/components/responses/Error403"
           },
+          "404": {
+            "$ref": "#/components/responses/Error404Target"
+          },
           "409": {
             "description": "IDEMPOTENCY_CONFLICT for changed intent with the same live key; REPORT_SCOPE_STALE for an outdated revision; ACCOUNT_STATE_CONFLICT for ineligible activation.",
             "headers": {
@@ -962,10 +965,7 @@
             "$ref": "#/components/responses/Error500"
           },
           "503": {
-            "$ref": "#/components/responses/Error503"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404Target"
+            "$ref": "#/components/responses/AdmissionUnavailable"
           }
         }
       }
@@ -1065,12 +1065,24 @@
                   "type": "string",
                   "format": "uuid"
                 }
+              },
+              "Vary": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 6
+                }
               }
             },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Metrics"
+                }
+              },
+              "application/vnd.hra.performance.v1+json": {
+                "schema": {
+                  "$ref": "../../009-cache-and-scaling/contracts/performance.schema.json"
                 }
               }
             }
@@ -1083,6 +1095,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "406": {
+            "$ref": "#/components/responses/Error406"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -1175,6 +1190,39 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error406": {
+        "description": "NOT_ACCEPTABLE en negociación Accept.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "Vary": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 6
             }
           }
         },
@@ -1324,7 +1372,7 @@
         }
       },
       "Error503": {
-        "description": "SERVICE_UNAVAILABLE. Sin resultado parcial.",
+        "description": "REPORT_UNAVAILABLE. Sin resultado parcial. SPEC-009: admision G anterior a parsers y autenticacion devuelve REPORT_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.",
         "headers": {
           "Cache-Control": {
             "required": true,
@@ -1339,12 +1387,29 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "Retry-After": {
+            "description": "Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            }
           }
         },
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "spec009Admission": {
+                "value": {
+                  "code": "REPORT_UNAVAILABLE",
+                  "message": "No fue posible consultar el reporte.",
+                  "correlationId": "00000000-0000-4000-8000-000000000009"
+                }
+              }
             }
           }
         }
@@ -1382,6 +1447,49 @@
                   }
                 }
               ]
+            }
+          }
+        }
+      },
+      "AdmissionUnavailable": {
+        "description": "SERVICE_UNAVAILABLE. Sin resultado parcial. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["no-store"]
+            }
+          },
+          "X-Correlation-Id": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "Retry-After": {
+            "description": "Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "spec009Admission": {
+                "value": {
+                  "code": "SERVICE_UNAVAILABLE",
+                  "message": "El servicio no esta disponible.",
+                  "correlationId": "00000000-0000-4000-8000-000000000009"
+                }
+              }
             }
           }
         }

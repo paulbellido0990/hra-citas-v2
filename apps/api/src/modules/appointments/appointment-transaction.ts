@@ -2,7 +2,12 @@ import {
   acquireEligibilityBarrier,
   type EligibilityBarrier,
 } from '../../shared/notifications/eligibility-barrier.js';
-import { Prisma, type AuditAction, type PrismaClient } from '../../generated/prisma/client.js';
+import {
+  Prisma,
+  type AuditAction,
+  type PrismaClient,
+  type AppointmentReceipt,
+} from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
 import {
@@ -13,11 +18,22 @@ import {
 } from '../../shared/http/idempotency.middleware.js';
 import { secureCompareHexHashes, hashOpaqueToken } from '../../shared/security/tokens.js';
 import type { PermissionPair } from '../access-control/rbac-policy.js';
-import { authorizeInTransaction, type AccessActor } from '../access-control/transactional-authz.js';
+import {
+  authorizeAndLockInTransaction,
+  type AccessActor,
+} from '../access-control/transactional-authz.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
-import { lockSchedulingEstablishment } from '../medical-schedules/scheduling-transaction.js';
+import { lockSchedulingEstablishmentAt } from '../medical-schedules/scheduling-transaction.js';
 
 type Tx = Prisma.TransactionClient;
+export type AppointmentReceiptSelector = Pick<
+  AppointmentReceipt,
+  'actorAccountId' | 'operation' | 'keyDigest'
+>;
+export type AppointmentReceiptRead = Pick<
+  AppointmentReceipt,
+  'intentDigest' | 'resultStatus' | 'resultProjection'
+>;
 type Mutation = {
   status: 200 | 201 | 204;
   body: Prisma.InputJsonObject | null;
@@ -32,6 +48,30 @@ export type AppointmentTransactionContext = {
   now: Date;
   establishmentId: string;
 };
+
+export const MAX_CONCURRENT_HRA_WRITES_PER_INSTANCE = 8;
+const hraWriteGates = new WeakMap<object, { active: number; queue: Array<() => void> }>();
+
+export async function withHraWriteGate<R>(key: object, work: () => Promise<R>): Promise<R> {
+  let gate = hraWriteGates.get(key);
+  if (!gate) {
+    gate = { active: 0, queue: [] };
+    hraWriteGates.set(key, gate);
+  }
+  if (gate.active >= MAX_CONCURRENT_HRA_WRITES_PER_INSTANCE) {
+    await new Promise<void>((resolve) => {
+      gate!.queue.push(resolve);
+    });
+  }
+  gate.active++;
+  try {
+    return await work();
+  } finally {
+    gate.active--;
+    const next = gate.queue.shift();
+    if (next) next();
+  }
+}
 
 export async function runAppointmentTransaction<T>(options: {
   prisma: PrismaClient;
@@ -49,6 +89,10 @@ export async function runAppointmentTransaction<T>(options: {
   advisoryLockKey?: bigint;
   resolveTargetAccount?: (tx: Tx) => Promise<string>;
   authorizeObject: (context: AppointmentTransactionContext) => Promise<T>;
+  authorizeObjectAndReceipt?: (
+    context: AppointmentTransactionContext,
+    selector: AppointmentReceiptSelector,
+  ) => Promise<{ authorized: T; prior: AppointmentReceiptRead | null }>;
   authorizeReplay?: (
     context: AppointmentTransactionContext,
     authorized: T,
@@ -66,58 +110,76 @@ export async function runAppointmentTransaction<T>(options: {
     const keyDigest = hashOpaqueToken(key);
     const intentDigest = computeIdempotencyRequestHash({ operation, body: options.intent });
     const selector = { actorAccountId, operation, keyDigest };
-    return await prisma.$transaction(
-      async (tx) => {
-        const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lock}::bigint)`;
-        const targetId = await options.resolveTargetAccount?.(tx);
-        await authorizeInTransaction(tx, actor, permission, clock, { requireMfa, targetId });
-        const establishmentId = await lockSchedulingEstablishment(tx);
-        const now =
-          options.clock?.() ??
-          (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
-        await authorizeInTransaction(tx, actor, permission, () => now, { requireMfa, targetId });
-        const context = { tx, now, establishmentId, barrier, sourceCapture: options.sourceCapture };
-        const authorized = await options.authorizeObject(context);
-        const prior = await tx.appointmentReceipt.findUnique({
-          where: { actorAccountId_operation_keyDigest: selector },
-        });
-        if (prior) {
-          if (!secureCompareHexHashes(prior.intentDigest, intentDigest)) {
-            throw new HttpError(
-              409,
-              'IDEMPOTENCY_CONFLICT',
-              'La clave ya se utilizó con otra solicitud.',
-            );
+    return await withHraWriteGate(prisma, () =>
+      prisma.$transaction(
+        async (tx) => {
+          const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lock}::bigint)`;
+          const targetId = await options.resolveTargetAccount?.(tx);
+          const locks = await authorizeAndLockInTransaction(tx, actor, permission, clock, {
+            requireMfa,
+            targetId,
+          });
+          const locked = await lockSchedulingEstablishmentAt(tx);
+          const establishmentId = locked.establishmentId;
+          const now = options.clock?.() ?? locked.now;
+          await authorizeAndLockInTransaction(tx, actor, permission, () => now, {
+            requireMfa,
+            targetId,
+            locks,
+          });
+          const context = {
+            tx,
+            now,
+            establishmentId,
+            barrier,
+            sourceCapture: options.sourceCapture,
+          };
+          const { authorized, prior } = options.authorizeObjectAndReceipt
+            ? await options.authorizeObjectAndReceipt(context, selector)
+            : {
+                authorized: await options.authorizeObject(context),
+                prior: await tx.appointmentReceipt.findUnique({
+                  where: { actorAccountId_operation_keyDigest: selector },
+                }),
+              };
+          if (prior) {
+            if (!secureCompareHexHashes(prior.intentDigest, intentDigest)) {
+              throw new HttpError(
+                409,
+                'IDEMPOTENCY_CONFLICT',
+                'La clave ya se utilizó con otra solicitud.',
+              );
+            }
+            await options.authorizeReplay?.(context, authorized, prior.resultProjection);
+            return { status: prior.resultStatus, body: prior.resultProjection, replayed: true };
           }
-          await options.authorizeReplay?.(context, authorized, prior.resultProjection);
-          return { status: prior.resultStatus, body: prior.resultProjection, replayed: true };
-        }
 
-        const result = await options.mutate(context, authorized);
-        assertNoSecretsInIdempotentResponse(result.body);
-        await audit.recordSuccessInTransaction(tx, {
-          action,
-          targetResource: permission.resource,
-          targetId: result.targetId,
-          actorAccountId,
-          reasonCode: result.reasonCode,
-          ipAddress: actor.ipAddress,
-          metadata: { scope: 'appointments' },
-        });
-        await tx.appointmentReceipt.create({
-          data: {
-            ...selector,
-            intentDigest,
-            resultStatus: result.status,
-            resultProjection: result.body ?? Prisma.DbNull,
-            recordedAt: now,
-          },
-        });
-        await options.afterReceipt?.(context, result);
-        return { status: result.status, body: result.body, replayed: false };
-      },
-      { maxWait: 15_000, timeout: 20_000 },
+          const result = await options.mutate(context, authorized);
+          assertNoSecretsInIdempotentResponse(result.body);
+          await audit.recordSuccessInTransaction(tx, {
+            action,
+            targetResource: permission.resource,
+            targetId: result.targetId,
+            actorAccountId,
+            reasonCode: result.reasonCode,
+            ipAddress: actor.ipAddress,
+            metadata: { scope: 'appointments' },
+          });
+          await tx.appointmentReceipt.create({
+            data: {
+              ...selector,
+              intentDigest,
+              resultStatus: result.status,
+              resultProjection: result.body ?? Prisma.DbNull,
+              recordedAt: now,
+            },
+          });
+          await options.afterReceipt?.(context, result);
+          return { status: result.status, body: result.body, replayed: false };
+        },
+        { maxWait: 15_000, timeout: 20_000 },
+      ),
     );
   } catch (error) {
     const status = error instanceof HttpError ? error.statusCode : 500;

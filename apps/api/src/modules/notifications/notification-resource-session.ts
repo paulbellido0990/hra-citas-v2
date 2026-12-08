@@ -1,3 +1,4 @@
+import type { ResourceAdmission, NotificationLease } from '../../shared/db/resource-admission.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import {
@@ -19,6 +20,9 @@ export class NotificationResourceSession {
     readonly pid: number,
     readonly resourceLockKey: number,
     readonly barrier: EligibilityBarrier,
+    private readonly connectionString: string,
+    private readonly resources?: ResourceAdmission,
+    private readonly lease?: NotificationLease,
   ) {
     this.watchdog = setTimeout(() => {
       void this.close();
@@ -26,8 +30,14 @@ export class NotificationResourceSession {
     this.watchdog.unref();
   }
 
-  static async open(connectionString: string) {
-    const client = new Client({ connectionString, connectionTimeoutMillis: 1000 });
+  static async open(connectionString: string, resources?: ResourceAdmission) {
+    const lease = resources?.reserveNotification('pair');
+    const client = new Client({
+      connectionString,
+      connectionTimeoutMillis: 1000,
+      ...(resources ? { application_name: `spec009-notify:${resources.options.instanceId}` } : {}),
+    });
+    lease?.bind('R', client);
     // A killed backend must not become an unhandled client error or a transparent reconnect.
     client.on('error', () => {});
     try {
@@ -53,11 +63,39 @@ export class NotificationResourceSession {
         identity.pid,
         key,
         barrier,
+        connectionString,
+        resources,
+        lease,
       );
     } catch (error) {
+      lease?.seal();
       await client.end().catch(() => {});
       throw error;
     }
+  }
+
+  assertAdmission(resources?: ResourceAdmission) {
+    if (resources && this.resources !== resources)
+      throw new Error('Notification admission owner mismatch.');
+  }
+
+  openPrepareClient(): Client {
+    // P is accounting: it may persist a spent slot after R has ended. A sealed
+    // original pair cannot be reused; reserve a new bounded pair before opening P.
+    const postmortem = this.closing ? this.resources?.reserveNotification('pair') : undefined;
+    const client = new Client({
+      connectionString: this.connectionString,
+      connectionTimeoutMillis: 1000,
+      ...(this.resources
+        ? { application_name: `spec009-notify:${this.resources.options.instanceId}` }
+        : {}),
+    });
+    if (postmortem) {
+      postmortem.bind('P', client);
+      postmortem.seal();
+    } else if (!this.closing) this.lease?.bind('P', client);
+    client.on('error', () => {});
+    return client;
   }
 
   async commit() {
@@ -70,6 +108,7 @@ export class NotificationResourceSession {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     clearTimeout(this.watchdog);
+    this.lease?.seal();
     this.closing = (async () => {
       try {
         if (!this.committed) await this.client.query('ROLLBACK');

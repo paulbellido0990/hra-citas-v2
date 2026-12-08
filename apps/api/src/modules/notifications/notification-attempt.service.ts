@@ -1,5 +1,6 @@
+import { ResourceBusy, type ResourceAdmission } from '../../shared/db/resource-admission.js';
 import { createHmac } from 'node:crypto';
-import { Client, type QueryResultRow } from 'pg';
+import type { Client, QueryResultRow } from 'pg';
 import { z } from 'zod';
 import { AccountStatus } from '../../generated/prisma/client.js';
 import type { NotificationEvidenceRepository } from './notification-evidence.repository.js';
@@ -85,6 +86,7 @@ export class NotificationAttemptService {
     private readonly connectionString: string,
     private readonly evidence: NotificationEvidenceRepository,
     private readonly testHooks?: { commit?: (client: Client) => Promise<void> },
+    private readonly resources?: ResourceAdmission,
   ) {
     if (testHooks) {
       const url = new URL(connectionString);
@@ -105,12 +107,13 @@ export class NotificationAttemptService {
   ): Promise<T> {
     let r: NotificationResourceSession | undefined;
     try {
-      r = await NotificationResourceSession.open(this.connectionString);
+      r = await NotificationResourceSession.open(this.connectionString, this.resources);
       await this.prepare(notificationId, r);
       const result = await write(r);
       await r.commit();
       return result;
     } catch (error) {
+      if (error instanceof ResourceBusy) throw error;
       throw new NotificationResourceFailure(error);
     } finally {
       await r?.close();
@@ -121,13 +124,10 @@ export class NotificationAttemptService {
     notificationId: string,
     r: NotificationResourceSession,
   ): Promise<PreparedNotificationAttempt> {
-    const p = new Client({
-      connectionString: this.connectionString,
-      connectionTimeoutMillis: 1000,
-    });
-    p.on('error', () => {});
-    await p.connect();
+    r.assertAdmission(this.resources);
+    const p = r.openPrepareClient();
     try {
+      await p.connect();
       await p.query(
         "BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout='1s'; SET LOCAL statement_timeout='2s'; SET LOCAL idle_in_transaction_session_timeout='2s'",
       );

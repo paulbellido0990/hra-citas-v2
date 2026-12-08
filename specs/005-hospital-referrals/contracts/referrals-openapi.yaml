@@ -2032,22 +2032,33 @@ components:
                     enum:
                       - INTERNAL_SERVER_ERROR
     Error503:
-      description: >-
-        Servicio indisponible o resultado no verificable. Reintentar con la misma clave en
-        mutaciones.
+      description: 'Servicio indisponible o resultado no verificable. Reintentar con la misma clave en mutaciones. SPEC-009: admision G anterior a parsers y autenticacion devuelve SERVICE_UNAVAILABLE; Retry-After: 1 es obligatorio en G. Otros errores 503 conservan los codigos y cabeceras de su dominio.'
       headers:
         X-Correlation-Id:
-          $ref: "#/components/headers/Correlation"
+          $ref: '#/components/headers/Correlation'
         Cache-Control:
-          $ref: "#/components/headers/NoStore"
+          $ref: '#/components/headers/NoStore'
+        Retry-After:
+          description: Obligatorio con valor 1 para admision G; otros 503 mantienen sus cabeceras previas.
+          required: false
+          schema:
+            type: string
+            enum:
+              - '1'
       content:
         application/json:
           schema:
             allOf:
-              - $ref: "#/components/schemas/ErrorShape"
+              - $ref: '#/components/schemas/ErrorShape'
               - properties:
                   code:
                     type: string
                     enum:
                       - SERVICE_UNAVAILABLE
                       - REFERRAL_RESULT_UNCERTAIN
+          examples:
+            spec009Admission:
+              value:
+                code: SERVICE_UNAVAILABLE
+                message: El servicio no esta disponible.
+                correlationId: 00000000-0000-4000-8000-000000000009

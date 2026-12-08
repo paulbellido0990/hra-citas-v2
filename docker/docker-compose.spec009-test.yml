@@ -1,0 +1,79 @@
+name: spec009-${SPEC009_RUN_ID:?explicit run required}
+
+# Provision must validate exact manifest identities before invoking this file.
+# No default ports, personal env file, or reuse of the development Compose.
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    container_name: spec009-${SPEC009_RUN_ID:?}-pg
+    environment:
+      POSTGRES_USER: ${SPEC009_POSTGRES_USER:?}
+      POSTGRES_DB: hra_test_spec009_${SPEC009_RUN_ID_COMPACT:?}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    command:
+      - postgres
+      - -c
+      - max_connections=80
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - cluster_name=spec009-${SPEC009_POSTGRES_INCARNATION:?}
+    ports:
+      - '127.0.0.1:${SPEC009_POSTGRES_PORT:?}:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+    labels:
+      hra.spec009.run: ${SPEC009_RUN_ID:?}
+      hra.spec009.owner: ${SPEC009_OWNER:?}
+      hra.spec009.incarnation: ${SPEC009_POSTGRES_INCARNATION:?}
+    mem_limit: 12g
+    cpus: 8
+
+  redis:
+    image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+    container_name: spec009-${SPEC009_RUN_ID:?}-redis
+    # Mounted config carries AUTH outside the repository/CLI/process listing.
+    command:
+      - redis-server
+      - /run/secrets/redis_config
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --maxclients
+      - '32'
+      - --databases
+      - '1'
+    ports:
+      - '127.0.0.1:${SPEC009_REDIS_PORT:?}:6379'
+    secrets:
+      - redis_config
+    labels:
+      hra.spec009.run: ${SPEC009_RUN_ID:?}
+      hra.spec009.owner: ${SPEC009_OWNER:?}
+      hra.spec009.incarnation: ${SPEC009_REDIS_INCARNATION:?}
+    mem_limit: 512m
+    cpus: 1
+
+  k6:
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    profiles: ['generator']
+    labels:
+      hra.spec009.run: ${SPEC009_RUN_ID:?}
+      hra.spec009.owner: ${SPEC009_OWNER:?}
+
+volumes:
+  postgres_data:
+    name: spec009-${SPEC009_RUN_ID:?}-pgdata
+    labels:
+      hra.spec009.run: ${SPEC009_RUN_ID:?}
+      hra.spec009.owner: ${SPEC009_OWNER:?}
+      hra.spec009.incarnation: ${SPEC009_POSTGRES_INCARNATION:?}
+
+secrets:
+  postgres_password:
+    file: ${SPEC009_POSTGRES_PASSWORD_FILE:?external secret required}
+  redis_config:
+    file: ${SPEC009_REDIS_CONFIG_FILE:?external secret required}

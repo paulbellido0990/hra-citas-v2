@@ -70,7 +70,7 @@ export class LoginService {
   private async checkBlocks(keys: string[], context: ReturnType<LoginService['auditContext']>) {
     const blocks = await Promise.all(keys.map((key) => this.abuse.isBlocked('login', key)));
     if (!blocks.some((result) => result.blocked)) return;
-    await this.audit.recordNonSuccessIndependent({
+    await this.audit.recordNonSuccessForDecision({
       ...context,
       action: 'ABUSE_LIMIT_TRIGGERED',
       targetResource: 'session',
@@ -94,7 +94,7 @@ export class LoginService {
     context: ReturnType<LoginService['auditContext']>,
     reasonCode: string,
   ) {
-    await this.audit.recordNonSuccessIndependent({
+    await this.audit.recordNonSuccessForDecision({
       ...context,
       action: 'LOGIN_FAILED',
       targetResource: 'session',
@@ -102,16 +102,27 @@ export class LoginService {
       reasonCode,
     });
     // Complete both writes even when one fails, so the other scope is accounted for.
-    const results = await Promise.allSettled(
-      keys.map((subjectKey) =>
-        this.abuse.consumeAttempt({
-          policy: 'login',
-          subjectKey,
-          ipAddress: context.ipAddress,
-          correlationId: context.correlationId,
-        }),
-      ),
-    );
+    // Each subject's limiter may perform a second SQL statement when the
+    // threshold is reached. Finish that scope before the next subject starts,
+    // preserving the prohibition on nested checkout/control while holding SQL.
+    const results: PromiseSettledResult<
+      Awaited<ReturnType<AbuseProtectionStore['consumeAttempt']>>
+    >[] = [];
+    for (const subjectKey of keys) {
+      try {
+        results.push({
+          status: 'fulfilled',
+          value: await this.abuse.consumeAttempt({
+            policy: 'login',
+            subjectKey,
+            ipAddress: context.ipAddress,
+            correlationId: context.correlationId,
+          }),
+        });
+      } catch (reason) {
+        results.push({ status: 'rejected', reason });
+      }
+    }
     let retryAfter = 0;
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason;
@@ -234,7 +245,7 @@ export class LoginService {
         };
       })
       .catch(async () => {
-        await this.audit.recordNonSuccessIndependent({
+        await this.audit.recordNonSuccessForDecision({
           ...context,
           action: 'LOGIN_FAILED',
           targetResource: 'session',

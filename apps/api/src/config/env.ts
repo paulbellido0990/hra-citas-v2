@@ -3,7 +3,10 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config({ path: path.resolve(import.meta.dirname, '../../../../.env') });
+// TEST children receive an explicit environment; never merge a personal .env.
+if (process.env.NODE_ENV !== 'test' && process.env.SPEC009_RUN_ID === undefined) {
+  dotenv.config({ path: path.resolve(import.meta.dirname, '../../../../.env') });
+}
 
 const PLACEHOLDER_PATTERN = /(replace_with|change_me|example|placeholder)/i;
 const HEX_32_BYTES_PATTERN = /^[0-9a-fA-F]{64}$/;
@@ -206,7 +209,89 @@ export function requireReportSealConfiguration(env: AppEnv) {
 }
 
 export function parseEnv(source: Record<string, string | undefined> = process.env): AppEnv {
+  if (source.SPEC009_RUN_ID !== undefined) parseSpec009Configuration(source);
   return envSchema.parse(source);
+}
+
+const spec009Int = (value: number) => z.coerce.number().int().pipe(z.literal(value)).default(value);
+const spec009Schema = z.object({
+  NODE_ENV: z.literal('test'),
+  SPEC009_RUN_ID: z.uuidv4(),
+  CACHE_MODE: z.enum(['off', 'shared']),
+  CACHE_NAMESPACE: z.string(),
+  DATABASE_URL: z.string(),
+  REDIS_URL: z.string(),
+  CSRF_SECRET: z.string().min(32),
+  MFA_ENCRYPTION_KEY: mfaEncryptionKeySchema,
+  REPORT_SEAL_KEY: reportSealKey,
+  PG_POOL_MAX: spec009Int(24),
+  PG_DEDICATED_MAX: spec009Int(3),
+  PG_MAX_CONNECTIONS: spec009Int(80),
+  PG_CHECKOUT_MS: spec009Int(1000),
+  HTTP_ACTIVE_MAX: spec009Int(256),
+  HTTP_WAIT_MAX: spec009Int(128),
+  HTTP_WAIT_MS: spec009Int(100),
+  CACHE_ENTRY_BYTES: spec009Int(65536),
+  CACHE_KEY_MAX: spec009Int(4096),
+  REDIS_MAXMEMORY: spec009Int(256 * 1024 * 1024),
+  REDIS_CONTAINER_MEMORY: spec009Int(512 * 1024 * 1024),
+  REDIS_DATA_CLIENTS: spec009Int(4),
+  REDIS_PROBE_CLIENTS: spec009Int(1),
+  REDIS_MAXCLIENTS: spec009Int(32),
+  REDIS_COMMAND_DEADLINE_MS: spec009Int(750),
+  REDIS_REQUEST_BUDGET_MS: spec009Int(850),
+  REDIS_PUBLICATION_BUDGET_MS: spec009Int(1250),
+  REDIS_CONNECT_MS: spec009Int(250),
+  REDIS_PROBE_INTERVAL_MS: spec009Int(250),
+  REDIS_OFFLINE_QUEUE: booleanStringSchema.pipe(z.literal(false)).default(false),
+  REDIS_IN_REQUEST_RETRY: spec009Int(0),
+  REDIS_QUEUE_MAX: spec009Int(64),
+  REDIS_ADMITTED_PER_CONNECTION: spec009Int(16),
+  REFRESH_ACTIVE: spec009Int(8),
+  REFRESH_QUEUE: spec009Int(16),
+  COALESCE_KEYS: spec009Int(128),
+  COALESCE_WAITERS_PER_KEY: spec009Int(32),
+  COALESCE_WAIT_MS: spec009Int(100),
+  CATALOG_TTL_MAX: spec009Int(1800),
+  OFFER_TTL_MAX: spec009Int(5),
+  EMPTY_TTL_MAX: spec009Int(5),
+  REDIS_REFILL_LOCK_MS: spec009Int(1500),
+  SHUTDOWN_REDIS_DRAIN_MS: spec009Int(250),
+});
+
+export function parseSpec009Configuration(
+  source: Record<string, string | undefined>,
+  nodeVersion = process.versions.node,
+) {
+  if (!/^24\.\d+\.\d+$/.test(nodeVersion)) throw new Error('SPEC-009 requires Node 24 LTS.');
+  const value = spec009Schema.parse(source);
+  // Do not include rejected URLs or Zod input values in public errors/evidence.
+  try {
+    const database = new URL(value.DATABASE_URL);
+    const redis = new URL(value.REDIS_URL);
+    const ownedPort = (url: URL) =>
+      /^\d+$/.test(url.port) && +url.port >= 49152 && +url.port <= 65535;
+    if (
+      value.CACHE_NAMESPACE !== `hra:spec009:${value.SPEC009_RUN_ID}:v1` ||
+      !['postgres:', 'postgresql:'].includes(database.protocol) ||
+      database.hostname !== '127.0.0.1' ||
+      database.pathname !== `/hra_test_spec009_${value.SPEC009_RUN_ID.replaceAll('-', '')}` ||
+      database.search !== '' ||
+      database.hash !== '' ||
+      !ownedPort(database) ||
+      !['redis:', 'rediss:'].includes(redis.protocol) ||
+      redis.hostname !== '127.0.0.1' ||
+      redis.pathname !== '/0' ||
+      redis.search !== '' ||
+      redis.hash !== '' ||
+      !ownedPort(redis) ||
+      database.port === redis.port
+    )
+      throw new Error();
+  } catch {
+    throw new Error('Invalid explicit SPEC-009 destination or namespace.');
+  }
+  return value;
 }
 
 let cachedEnv: AppEnv | null = null;

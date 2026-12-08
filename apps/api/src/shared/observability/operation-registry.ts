@@ -29,6 +29,7 @@ export function createOperationRegistry(mounts: ReadonlyArray<{ router: Router; 
   const registration = new WeakMap<object, Map<string, Operation>>();
   const fallbacks = new WeakMap<Response, Operation>();
   const keys = new Set<string>();
+  const early: { pattern: RegExp; byMethod: Map<string, Operation> }[] = [];
 
   function register(stack: RouterLayer[], prefix: string, explicitMounts: Set<Router>) {
     for (const layer of stack) {
@@ -75,6 +76,22 @@ export function createOperationRegistry(mounts: ReadonlyArray<{ router: Router; 
         const get = byMethod.get('GET');
         if (get && !byMethod.has('HEAD')) byMethod.set('HEAD', get);
       }
+      for (const routePath of Array.isArray(route.path) ? route.path : [route.path]) {
+        if (typeof routePath !== 'string') continue;
+        const fullPath = (prefix + routePath).replace(/\/$/, '');
+        const pattern = new RegExp(
+          '^' +
+            fullPath
+              .split('/')
+              .map((part) =>
+                part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+              )
+              .join('/') +
+            '/?$',
+          'i',
+        );
+        early.push({ pattern, byMethod });
+      }
       registration.set(route, byMethod);
     }
   }
@@ -92,6 +109,14 @@ export function createOperationRegistry(mounts: ReadonlyArray<{ router: Router; 
       return (
         fallbacks.get(res) ?? registered?.get(req.method) ?? registered?.get('*') ?? preRouting
       );
+    },
+    markAdmissionRejected(req: Request, res: Response) {
+      const path = req.originalUrl.split('?')[0]!;
+      const match = early.find(
+        (entry) =>
+          entry.pattern.test(path) && (entry.byMethod.has(req.method) || entry.byMethod.has('*')),
+      );
+      fallbacks.set(res, match?.byMethod.get(req.method) ?? match?.byMethod.get('*') ?? unmatched);
     },
     markUnmatched(res: Response) {
       fallbacks.set(res, unmatched);

@@ -1,6 +1,7 @@
-import { Prisma } from '../../generated/prisma/client.js';
+import { Prisma, type AppointmentModality } from '../../generated/prisma/client.js';
 import type { NotificationPertinenceSql } from '../../shared/notifications/source-capture.port.js';
 import { HttpError } from '../../shared/http/errors.js';
+import { demoEligibilityQuery } from './demo-eligibility.js';
 import { bookableOffer, schedulingEligibility } from '../medical-schedules/availability.service.js';
 
 export function unavailableSlot() {
@@ -20,7 +21,28 @@ type Slot = {
   specialtyName: string;
 };
 
-export async function loadBookableSlot(tx: Prisma.TransactionClient, slotId: string, now: Date) {
+export async function loadBookableSlot(
+  tx: Prisma.TransactionClient,
+  slotId: string,
+  now: Date,
+  demo?: { patientId: string; modality: Exclude<AppointmentModality, 'REFERRED'> },
+) {
+  // Occupancy alone makes bookableOffer false. Reject this necessary SQL
+  // predicate before planning the full eligibility relation for a known loser.
+  // The caller has already authorized and locked HRA; this never confirms a
+  // booking and the full canonical predicate still decides every candidate.
+  const [existing] = await tx.$queryRaw<{ eligible: boolean; occupied: boolean }[]>`
+    ${demo ? Prisma.sql`WITH eligibility AS MATERIALIZED (${demoEligibilityQuery(demo.patientId, demo.modality, now)})` : Prisma.empty}
+    SELECT ${demo ? Prisma.sql`coalesce((SELECT eligible FROM eligibility),false)` : Prisma.sql`true`} AS eligible,
+      EXISTS (SELECT 1 FROM appointment_occupancies WHERE slot_id=${slotId}::uuid) AS occupied
+  `;
+  if (!existing?.eligible)
+    throw new HttpError(
+      403,
+      'DEMO_ELIGIBILITY_REQUIRED',
+      'La modalidad no está habilitada para este trámite.',
+    );
+  if (existing?.occupied) throw unavailableSlot();
   const [slot] = await tx.$queryRaw<Slot[]>`
     ${schedulingEligibility(now)}
     SELECT c.id, c.specialty_id AS "specialtyId", c.local_date AS "localDate",

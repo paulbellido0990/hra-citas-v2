@@ -1,3 +1,4 @@
+import type { CacheAside } from '../../shared/cache/cache-aside.js';
 import { Prisma, type PrismaClient, type Specialty } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
 import { CATALOG_MANAGE, CATALOG_READ_ACTIVE } from '../access-control/rbac-policy.js';
@@ -115,28 +116,28 @@ function buildSpecialtyPredicates(options: {
   return Prisma.join(clauses, ' AND ');
 }
 
+type SpecialtyPageOptions = {
+  status: 'ALL' | 'ACTIVE' | 'INACTIVE';
+  search?: string;
+  cursor?: string;
+  limit?: number;
+};
+
 export class SpecialtyService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly audit: AuditRepository,
     private readonly clock: () => Date,
+    private readonly cache?: CacheAside,
   ) {}
 
-  private async queryPage(
-    tx: Prisma.TransactionClient,
-    options: {
-      status: 'ALL' | 'ACTIVE' | 'INACTIVE';
-      search?: string;
-      cursor?: string;
-      limit?: number;
-    },
-  ): Promise<SpecialtyPageResponseDto> {
+  private async preparePage(tx: Prisma.TransactionClient, options: SpecialtyPageOptions) {
     const establishment = await tx.hraEstablishment.findUnique({
       where: { singletonKey: 1 },
       select: { id: true },
     });
     if (!establishment) {
-      return { items: [], nextCursor: null };
+      return null;
     }
 
     const limit = options.limit ?? 20;
@@ -161,6 +162,16 @@ export class SpecialtyService {
       )`;
     }
 
+    return { establishmentId: establishment.id, limit, whereSql, cursorClause };
+  }
+
+  private async queryPage(
+    tx: Prisma.TransactionClient,
+    options: SpecialtyPageOptions,
+  ): Promise<SpecialtyPageResponseDto> {
+    const prepared = await this.preparePage(tx, options);
+    if (!prepared) return { items: [], nextCursor: null };
+    const { limit, whereSql, cursorClause } = prepared;
     const rows = await tx.$queryRaw<SpecialtySqlRow[]>`
       SELECT
         s.id,
@@ -189,6 +200,28 @@ export class SpecialtyService {
     actor: AccessActor,
     query: ActiveSpecialtiesQuery,
   ): Promise<SpecialtyPageResponseDto> {
+    if (this.cache && !query.search)
+      return this.cache.read({
+        family: 'specialties',
+        query,
+        authorize: (tx) => authorizeInTransaction(tx, actor, CATALOG_READ_ACTIVE, this.clock),
+        scope: async (tx) =>
+          (
+            await this.preparePage(tx, {
+              status: 'ACTIVE',
+              search: query.search,
+              cursor: query.cursor,
+              limit: query.limit,
+            })
+          )?.establishmentId ?? null,
+        load: (tx) =>
+          this.queryPage(tx, {
+            status: 'ACTIVE',
+            search: query.search,
+            cursor: query.cursor,
+            limit: query.limit,
+          }),
+      });
     return this.prisma.$transaction(async (tx) => {
       await authorizeInTransaction(tx, actor, CATALOG_READ_ACTIVE, this.clock);
       return this.queryPage(tx, {

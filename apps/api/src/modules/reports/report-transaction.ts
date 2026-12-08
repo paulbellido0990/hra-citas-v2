@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { admissionForPool } from '../../shared/db/prisma.js';
+import { ReportAdmissionGuardService } from './report-admission-guard.service.js';
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { HttpError } from '../../shared/http/errors.js';
 
@@ -250,7 +253,12 @@ function runAttempt<T>(
 
 export function createReportTransaction(pool: Pool) {
   const active = new Set<string>();
+  const managed = admissionForPool(pool);
+  const guard = managed
+    ? new ReportAdmissionGuardService(pool, managed.resources, managed.independent)
+    : undefined;
   return {
+    guard,
     async run<T>(
       sessionId: string,
       signal: AbortSignal,
@@ -258,11 +266,31 @@ export function createReportTransaction(pool: Pool) {
       deadline = reportDeadline(),
       admissionError = reportBusy,
     ) {
-      if (active.has(sessionId) || active.size >= 4)
-        throw new ReportFailure(admissionError(), 'admission', 'no_lease');
-      active.add(sessionId);
-      let attempt = runAttempt(pool, signal, deadline, operation);
-      try {
+      let entry;
+      if (guard) {
+        try {
+          entry = await guard.acquire(sessionId, deadline, signal);
+        } catch (error) {
+          const response =
+            error instanceof HttpError
+              ? error.code === 'REPORT_BUSY'
+                ? admissionError()
+                : error
+              : reportUnavailable();
+          throw new ReportFailure(
+            response,
+            response.statusCode === 429 ? 'admission' : 'persistence_unavailable',
+            'no_lease',
+          );
+        }
+      } else {
+        if (active.has(sessionId) || active.size >= 4)
+          throw new ReportFailure(admissionError(), 'admission', 'no_lease');
+        active.add(sessionId);
+      }
+      let attempt: ReturnType<typeof runAttempt<T>> | undefined;
+      const execute = async () => {
+        attempt = runAttempt(pool, signal, deadline, operation);
         try {
           return await attempt.result;
         } catch (error) {
@@ -271,14 +299,46 @@ export function createReportTransaction(pool: Pool) {
           attempt = runAttempt(pool, signal, deadline, operation);
           return await attempt.result;
         }
+      };
+      let cleanup = Promise.resolve();
+      try {
+        if (guard && entry && managed) {
+          guard.startWork(entry);
+          const tracked = managed.resources.track('report', execute, { deadline, signal });
+          cleanup = tracked.cleanup;
+          try {
+            return await tracked.result;
+          } catch (error) {
+            if (error instanceof ReportFailure)
+              throw new ReportFailure(error, error.state, error.disposition, tracked.cleanup);
+            throw error;
+          }
+        }
+        return await execute();
       } finally {
-        void attempt.cleanup.then(() => {
-          active.delete(sessionId);
-        });
+        if (guard && entry) await guard.finish(entry, cleanup, deadline);
+        else
+          void (attempt?.cleanup ?? Promise.resolve()).then(() => {
+            active.delete(sessionId);
+          });
       }
     },
+    close: async () => {
+      await guard?.close();
+    },
     prefilter<T>(signal: AbortSignal, deadline: number, operation: (sql: ReportSql) => Promise<T>) {
-      return runAttempt(pool, signal, deadline - cleanupMs, operation, 0).result;
+      const run = () => runAttempt(pool, signal, deadline - cleanupMs, operation, 0).result;
+      if (!managed) return run();
+      const tracked = managed.resources.track('foreground', run, {
+        deadline,
+        signal,
+        detached: false,
+      });
+      return tracked.result.catch((error) => {
+        if (error instanceof ReportFailure)
+          throw new ReportFailure(error, error.state, error.disposition, tracked.cleanup);
+        throw error;
+      });
     },
     async recordFailure(
       error: unknown,
@@ -314,13 +374,17 @@ export function createReportTransaction(pool: Pool) {
             ? 'DENIED'
             : 'FAILED';
       // The request can be disconnected. The independent lease still has the original deadline.
-      await runAttempt(
-        pool,
-        new AbortController().signal,
-        end,
-        (sql) => record(sql, outcome, response.code),
-        0,
-      ).result.catch(() => undefined);
+      const audit = () =>
+        runAttempt(
+          pool,
+          new AbortController().signal,
+          end,
+          (sql) => record(sql, outcome, response.code),
+          0,
+        ).result;
+      if (managed)
+        await managed.independent.run('A', randomUUID(), audit, end).catch(() => undefined);
+      else await audit().catch(() => undefined);
     },
   };
 }

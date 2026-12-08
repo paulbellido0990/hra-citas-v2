@@ -1,3 +1,5 @@
+import { ResourceBusy } from '../../shared/db/resource-admission.js';
+import { createLogger } from '../../shared/observability/logger.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import {
@@ -14,6 +16,7 @@ import {
   type SecurityAuditLog,
 } from '../../generated/prisma/client.js';
 import { getCorrelationId, isValidUuidV4 } from '../../shared/observability/correlation.js';
+import { admissionForPrisma } from '../../shared/db/prisma.js';
 
 export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   channel: z.enum(['synthetic_email', 'cli', 'web', 'api']).optional(),
@@ -162,6 +165,8 @@ function resolveRequiredCorrelationId(explicit?: string): string {
   return candidate.trim().toLowerCase();
 }
 
+const decisionAuditLogger = createLogger();
+
 export class AuditRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -227,6 +232,24 @@ export class AuditRepository {
     });
   }
 
+  /** A known denial remains a denial if the bounded audit queue is full.
+   * No row or successful persistence is claimed; other audit errors still throw. */
+  async recordNonSuccessForDecision(input: AuditNonSuccessInput): Promise<void> {
+    try {
+      await this.recordNonSuccessIndependent(input);
+    } catch (error) {
+      if (!(error instanceof ResourceBusy)) throw error;
+      decisionAuditLogger.warn(
+        {
+          event: 'decision_audit_capacity_unavailable',
+          correlationId: resolveRequiredCorrelationId(input.correlationId),
+          persisted: false,
+        },
+        'No se persistio la auditoria de una decision ya evaluada por falta de capacidad.',
+      );
+    }
+  }
+
   async recordNonSuccessIndependent(input: AuditNonSuccessInput): Promise<SecurityAuditLog> {
     if (
       input.outcome !== AuditOutcome.FAILED &&
@@ -240,6 +263,40 @@ export class AuditRepository {
 
     const correlationId = resolveRequiredCorrelationId(input.correlationId);
     const metadata = sanitizeAuditMetadata(input.metadata);
+
+    const managed = admissionForPrisma(this.prisma);
+    if (managed) {
+      const deadline = Math.min(
+        performance.now() + 1000,
+        managed.resources.current()?.deadline ?? Infinity,
+      );
+      return managed.independent.run(
+        'A',
+        randomUUID(),
+        () =>
+          this.prisma.$transaction(
+            async (tx) => {
+              const remaining = String(Math.max(1, Math.floor(deadline - performance.now())));
+              await tx.$executeRaw`SELECT set_config('statement_timeout', ${remaining}, true),set_config('lock_timeout', ${remaining}, true)`;
+              return tx.securityAuditLog.create({
+                data: {
+                  correlationId,
+                  actorAccountId: input.actorAccountId ?? null,
+                  action: input.action,
+                  targetResource: input.targetResource,
+                  targetId: input.targetId ?? null,
+                  outcome: input.outcome,
+                  reasonCode: input.reasonCode ?? null,
+                  ipAddress: input.ipAddress ?? null,
+                  metadata,
+                },
+              });
+            },
+            { maxWait: 1000, timeout: 1000 },
+          ),
+        deadline,
+      );
+    }
 
     return this.prisma.securityAuditLog.create({
       data: {

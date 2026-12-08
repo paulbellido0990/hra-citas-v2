@@ -12,6 +12,20 @@ export async function lockSchedulingEstablishment(tx: Prisma.TransactionClient):
   return row.id;
 }
 
+/** The clock projection consumes the already locked CTE row. Putting the
+ * volatile clock inside the FOR UPDATE projection could timestamp before wait. */
+export async function lockSchedulingEstablishmentAt(tx: Prisma.TransactionClient) {
+  const [row] = await tx.$queryRaw<{ id: string; now: Date }[]>`
+    WITH locked AS MATERIALIZED (
+      SELECT id FROM hra_establishment WHERE singleton_key = 1 FOR UPDATE
+    )
+    SELECT id,clock_timestamp() AS now FROM locked
+  `;
+  if (!row)
+    throw new HttpError(503, 'SCHEDULING_UNAVAILABLE', 'La programación no está disponible.');
+  return { establishmentId: row.id, now: row.now };
+}
+
 // All account and permission rows must already be locked by the idempotency authorization callback.
 export async function beginSchedulingWrite(
   tx: Prisma.TransactionClient,

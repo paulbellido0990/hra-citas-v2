@@ -12,13 +12,14 @@
     "reset:admin-mfa": "tsx src/cli/reset-admin-mfa.ts",
     "db:seed:synthetic": "tsx prisma/seeds/synthetic.seed.ts",
     "typecheck": "npm run db:generate && tsc --noEmit",
-    "build": "npm run db:generate && tsc -p tsconfig.build.json",
+    "build": "npm run db:generate && tsc -p tsconfig.build.json && node --input-type=module -e \"import {copyFileSync} from 'node:fs'; copyFileSync('src/shared/cache/cache-quota.lua','dist/shared/cache/cache-quota.lua');\"",
     "start": "node dist/index.js",
     "test": "vitest run"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
+    "@redis/client": "6.4.0",
     "argon2": "^0.44.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",

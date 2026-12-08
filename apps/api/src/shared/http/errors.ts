@@ -1,3 +1,4 @@
+import { ResourceBusy, type ResourceAdmission } from '../db/resource-admission.js';
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { resolveCorrelationId } from '../observability/correlation.js';
@@ -23,6 +24,12 @@ export class HttpError extends Error {
   }
 }
 
+const responseErrorCodes = new WeakMap<Response, string>();
+
+export function httpErrorCodeForResponse(res: Response): string | undefined {
+  return responseErrorCodes.get(res);
+}
+
 export function sendApiError(
   res: Response,
   statusCode: number,
@@ -30,6 +37,7 @@ export function sendApiError(
   message: string,
   retryAfterSeconds?: number,
 ): void {
+  responseErrorCodes.set(res, code);
   if (typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0) {
     res.setHeader('Retry-After', String(Math.ceil(retryAfterSeconds)));
   }
@@ -63,7 +71,23 @@ export function jsonBodyTooLarge(error: unknown, message: string): HttpError | u
   }
 }
 
-export function createErrorHandler() {
+export function capacityUnavailable(req: Pick<Request, 'originalUrl'>) {
+  const report =
+    /^\/api\/v1\/admin\/(?:reports(?:\/|$)|observability(?:\/|$)|audit-logs\/actions(?:\/|$))/i.test(
+      req.originalUrl.split('?')[0]!,
+    );
+  return new HttpError(
+    503,
+    report ? 'REPORT_UNAVAILABLE' : 'SERVICE_UNAVAILABLE',
+    report ? 'No fue posible consultar el reporte.' : 'El servicio no esta disponible.',
+    1,
+  );
+}
+
+export function createErrorHandler(
+  resources?: ResourceAdmission,
+  markCapacity?: (req: Request, res: Response) => void,
+) {
   return (err: unknown, _req: Request, res: Response, _next: NextFunction): void => {
     // Express identifies error middleware by its four parameters.
     void _next;
@@ -73,6 +97,18 @@ export function createErrorHandler() {
       return;
     }
 
+    if (
+      !(err instanceof ZodError) &&
+      !isMalformedJsonError(err) &&
+      (err instanceof ResourceBusy ||
+        (resources?.capacityFailed() && (!(err instanceof HttpError) || err.statusCode === 500)))
+    ) {
+      markCapacity?.(_req, res);
+      const error = capacityUnavailable(_req);
+      res.set('Cache-Control', 'no-store');
+      sendApiError(res, error.statusCode, error.code, error.message, error.retryAfterSeconds);
+      return;
+    }
     if (err instanceof HttpError) {
       sendApiError(res, err.statusCode, err.code, err.message, err.retryAfterSeconds);
       return;
