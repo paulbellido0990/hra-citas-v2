@@ -281,3 +281,52 @@ describe('T013–T016 SPEC-010 real /ready watcher, DNS re-resolution, write non
     expect(httpTpl).toContain('location @api_unavailable');
   });
 });
+
+describe('T018–T021 SPEC-010 supervised watcher, TLS 1.2/1.3, HSTS, 64KB 413 JSON, anti-spoofing & security headers', () => {
+  const watcherPath = resolve(repoRoot, 'docker/nginx/readiness-watcher.sh');
+  const entrypointPath = resolve(repoRoot, 'docker/nginx/entrypoint.sh');
+  const nginxConfPath = resolve(repoRoot, 'docker/nginx/nginx.conf');
+  const httpTemplatePath = resolve(repoRoot, 'docker/nginx/templates/http.conf.template');
+  const tlsTemplatePath = resolve(repoRoot, 'docker/nginx/templates/tls.conf.template');
+
+  it('supervises watcher and nginx fail-closed and fails closed on nginx -t / reload error', () => {
+    const watcher = readFileSync(watcherPath, 'utf8');
+    expect(watcher).toContain('exit 1');
+    expect(watcher).toContain('READINESS_RELOAD_FAILED');
+
+    const entrypoint = readFileSync(entrypointPath, 'utf8');
+    expect(entrypoint).toContain('DEPLOY_PROFILE');
+    expect(entrypoint).toContain('NGINX_PID');
+    expect(entrypoint).toContain('WATCHER_PID');
+    expect(entrypoint).toContain('kill -0');
+  });
+
+  it('enforces safe X-Correlation-Id map, 64KB 413 JSON, web security headers, TLS 1.2/1.3, HSTS, and HTTP->HTTPS 301', () => {
+    const nginxConf = readFileSync(nginxConfPath, 'utf8');
+    expect(nginxConf).toContain('map $http_x_correlation_id $hra_correlation_id');
+    expect(nginxConf).toContain('default $request_id;');
+
+    const httpTpl = readFileSync(httpTemplatePath, 'utf8');
+    expect(httpTpl).toContain('error_page 413 = @api_payload_too_large;');
+    expect(httpTpl).toContain('PAYLOAD_TOO_LARGE');
+    expect(httpTpl).toContain('proxy_set_header X-Correlation-Id $hra_correlation_id;');
+    expect(httpTpl).toContain('X-Content-Type-Options');
+    expect(httpTpl).toContain('X-Frame-Options');
+    expect(httpTpl).toContain('Referrer-Policy');
+    expect(httpTpl).toContain('Permissions-Policy');
+    expect(httpTpl).toContain('Content-Security-Policy');
+
+    const tlsTpl = readFileSync(tlsTemplatePath, 'utf8');
+    expect(tlsTpl).toContain('ssl_protocols TLSv1.2 TLSv1.3;');
+    expect(tlsTpl).toContain('Strict-Transport-Security');
+    expect(tlsTpl).toContain('return 301 https://');
+    expect(tlsTpl).toContain('client_max_body_size 64k;');
+    expect(tlsTpl).toContain('PAYLOAD_TOO_LARGE');
+    expect(tlsTpl).toContain('proxy_set_header X-Forwarded-For $remote_addr;');
+    expect(tlsTpl).toContain('proxy_set_header X-Correlation-Id $hra_correlation_id;');
+    expect(tlsTpl).toContain('proxy_intercept_errors off;');
+    expect(tlsTpl).toContain('proxy_next_upstream off;');
+    expect(tlsTpl).not.toContain('non_idempotent');
+    expect(tlsTpl).not.toContain('http_503');
+  });
+});

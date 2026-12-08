@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -145,6 +146,12 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
       const spaRoot = await fetch(`${baseUrl}/`);
       expect(spaRoot.status).toBe(200);
       expect(spaRoot.headers.get('content-type') ?? '').toContain('text/html');
+      expect(spaRoot.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(spaRoot.headers.get('x-frame-options')).toBe('DENY');
+      expect(spaRoot.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(spaRoot.headers.get('permissions-policy') ?? '').toContain('camera=()');
+      expect(spaRoot.headers.get('content-security-policy') ?? '').toContain("default-src 'self'");
+      expect(spaRoot.headers.get('server') ?? '').not.toMatch(/nginx\/\d/i);
 
       const spaDeep = await fetch(`${baseUrl}/login`);
       expect(spaDeep.status).toBe(200);
@@ -558,6 +565,140 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         headers: { Cookie: mfaSessionCookie! },
       });
       expect(postRecover.status).toBe(200);
+
+      // 9. Effective IP change on edge_net + 2-check /ready re-entry proof
+      const edgeNetName = `${projectName}_edge_net`;
+      const api1Container = `${projectName}-api-1-1`;
+      const oldApi1Ip = execFileSync(
+        'docker',
+        [
+          'inspect',
+          '-f',
+          `{{(index .NetworkSettings.Networks "${edgeNetName}").IPAddress}}`,
+          api1Container,
+        ],
+        { encoding: 'utf8' },
+      ).trim();
+      const targetNewIp = oldApi1Ip === '10.210.10.25' ? '10.210.10.26' : '10.210.10.25';
+      execFileSync('docker', ['network', 'disconnect', edgeNetName, api1Container]);
+      execFileSync('docker', [
+        'network',
+        'connect',
+        '--ip',
+        targetNewIp,
+        '--alias',
+        'api-1',
+        edgeNetName,
+        api1Container,
+      ]);
+      const ipChangeStart = performance.now();
+      let newIpAdmitted = false;
+      while (performance.now() - ipChangeStart < 15_000) {
+        if (readActiveUpstreams().some((line) => line.includes(`${targetNewIp}:4000`))) {
+          newIpAdmitted = true;
+          break;
+        }
+        await delay(500);
+      }
+      expect(
+        newIpAdmitted,
+        `Expected ${targetNewIp} in ${JSON.stringify(readActiveUpstreams())}`,
+      ).toBe(true);
+      const watcherLogs = runCompose(envFile, ['logs', '--no-color', 'nginx']);
+      expect(watcherLogs).toContain(`"ip":"${targetNewIp}","streak":1,"active":0`);
+      expect(watcherLogs).toContain(`"ip":"${targetNewIp}","streak":2,"active":1`);
+
+      // 10. Redis degradation behind NGINX (must not corrupt reads/writes)
+      runCompose(envFile, ['stop', 'redis']);
+      const duringRedisDown = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+        headers: { Cookie: mfaSessionCookie! },
+      });
+      expect(duringRedisDown.status).toBe(200);
+      runCompose(envFile, ['start', 'redis']);
+
+      // 11. Edge security: 64KB 413 JSON, safe X-Correlation-Id, anti-spoofing X-Forwarded-For + 429 pass-through, and write non-retry log proof
+      const oversizedRes = await fetch(`${baseUrl}/api/v1/appointments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          Cookie: seeded.patientCookies[0]!,
+        },
+        body: JSON.stringify({ pad: 'x'.repeat(70 * 1024) }),
+      });
+      expect(oversizedRes.status).toBe(413);
+      expect(oversizedRes.headers.get('content-type') ?? '').toContain('application/json');
+      const oversizedBody = (await oversizedRes.json()) as { error?: { code?: string } };
+      expect(oversizedBody.error?.code).toBe('PAYLOAD_TOO_LARGE');
+
+      const validCorrId = randomUUID();
+      const validCorrRes = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+        headers: { Cookie: mfaSessionCookie!, 'X-Correlation-Id': validCorrId },
+      });
+      expect(validCorrRes.status).toBe(200);
+      expect(validCorrRes.headers.get('x-correlation-id')).toBe(validCorrId);
+
+      const badCorrRes = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+        headers: { Cookie: mfaSessionCookie!, 'X-Correlation-Id': 'bad;corr/header!<>' },
+      });
+      expect(badCorrRes.status).toBe(200);
+      expect(badCorrRes.headers.get('x-correlation-id')).not.toBe('bad;corr/header!<>');
+      expect((badCorrRes.headers.get('x-correlation-id') ?? '').length).toBeGreaterThanOrEqual(8);
+
+      // Anti-spoofing X-Forwarded-For + real Express 429 abuse-protection pass-through
+      const spoofIp = '203.0.113.99';
+      let saw429 = false;
+      for (let attempt = 0; attempt < 7; attempt++) {
+        const res = await fetch(`${baseUrl}/api/v1/auth/login`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: baseUrl,
+            Cookie: anonCsrfCookies.join('; '),
+            'x-csrf-token': anonCsrfBody.csrfToken,
+            'X-Forwarded-For': spoofIp,
+          },
+          body: JSON.stringify({
+            email: 'spec010-mfa-login@synthetic.hra.local',
+            password: 'WrongPassword12345!',
+          }),
+        });
+        if (res.status === 429) {
+          saw429 = true;
+          expect(res.headers.get('retry-after')).toBeTruthy();
+          break;
+        }
+      }
+      expect(saw429).toBe(true);
+      const totalAuditCount = Number(
+        runPsql(
+          envFile,
+          'SELECT count(*)::int FROM security_audit_logs WHERE ip_address IS NOT NULL;',
+        ),
+      );
+      expect(totalAuditCount).toBeGreaterThan(0);
+      const spoofAuditCount = Number(
+        runPsql(
+          envFile,
+          `SELECT count(*)::int FROM security_audit_logs WHERE ip_address = '${spoofIp}'::inet;`,
+        ),
+      );
+      expect(spoofAuditCount).toBe(0);
+
+      // Dynamic write non-retry proof: no POST /api/v1/appointments line ever lists >1 upstream_addr
+      const finalNginxLogs = runCompose(envFile, ['logs', '--no-color', 'nginx']);
+      const writeLogLines = finalNginxLogs
+        .split(/\r?\n/)
+        .filter(
+          (line) => line.includes('"method":"POST"') && line.includes('/api/v1/appointments'),
+        );
+      expect(writeLogLines.length).toBeGreaterThan(0);
+      for (const line of writeLogLines) {
+        const match = line.match(/"upstream_addr":"([^"]+)"/);
+        if (match?.[1]) {
+          expect(match[1].includes(',')).toBe(false);
+        }
+      }
     } finally {
       try {
         runCompose(envFile, ['down', '-v', '--remove-orphans']);
@@ -566,4 +707,146 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
       }
     }
   }, 300_000);
+
+  it('T019/T022 enforces TLS 1.2/1.3, HSTS, HTTP->HTTPS 301 redirect, and Secure cookies in DEPLOY_PROFILE=tls with synthetic cert and Stop/Clean', async () => {
+    const tlsProject = `hra-spec010-tls-${process.pid}`;
+    const tlsHttpPort = 18081;
+    const tlsHttpsPort = 18444;
+    const tempDir = resolve(tmpdir(), `hra-spec010-tls-${randomUUID()}`);
+    const certDir = resolve(tempDir, 'certs');
+    const envFile = resolve(tempDir, 'tls.env');
+    const overrideFile = resolve(tempDir, 'tls-override.yml');
+    mkdirSync(certDir, { recursive: true });
+
+    const runTlsCompose = (args: string[]) =>
+      execFileSync(
+        'docker',
+        [
+          'compose',
+          '-p',
+          tlsProject,
+          '-f',
+          composeFile,
+          '-f',
+          overrideFile,
+          '--env-file',
+          envFile,
+          ...args,
+        ],
+        { cwd: repoRoot, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 240_000 },
+      );
+
+    try {
+      // Generate ephemeral synthetic self-signed TLS cert/key outside repo
+      execFileSync(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--entrypoint',
+          'sh',
+          '-v',
+          `${certDir}:/certs`,
+          'nginx:1.27-alpine',
+          '-c',
+          'apk add --no-cache openssl >/dev/null 2>&1 && openssl req -x509 -newkey rsa:2048 -nodes -keyout /certs/tls.key -out /certs/tls.crt -days 1 -subj "/CN=127.0.0.1" >/dev/null 2>&1',
+        ],
+        { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 },
+      );
+
+      writeFileSync(
+        overrideFile,
+        `services:\n  nginx:\n    volumes:\n      - ${certDir.replace(/\\/g, '/')}:/etc/nginx/certs:ro\n`,
+        'utf8',
+      );
+      writeFileSync(
+        envFile,
+        [
+          'DEPLOY_PROFILE=tls',
+          `NGINX_HTTP_PORT=${tlsHttpPort}`,
+          `NGINX_HTTPS_PORT=${tlsHttpsPort}`,
+          `WEB_BASE_URL=https://127.0.0.1:${tlsHttpsPort}`,
+          'EDGE_SUBNET=10.210.11.0/24',
+          'NGINX_EDGE_IP=10.210.11.10',
+          'TRUST_PROXY=10.210.11.10',
+          'COOKIE_SECURE=true',
+          'API_NODE_ENV=production',
+          'POSTGRES_USER=hra_deploy_synthetic',
+          'POSTGRES_PASSWORD=synthetic_spec010_password_only',
+          'POSTGRES_DB=hra_citas_v2_deploy',
+          'CSRF_SECRET=synthetic_spec010_csrf_secret_minimum_32_chars_ok',
+          'MFA_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+          'REPORT_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+          'SYNTHETIC_DATA_ONLY=true',
+        ].join('\n'),
+        'utf8',
+      );
+
+      runTlsCompose(['config', '-q']);
+      runTlsCompose(['up', '-d', '--wait']);
+
+      // 1. HTTP -> HTTPS 301 redirect
+      const redirectRes = await fetch(`http://127.0.0.1:${tlsHttpPort}/login`, {
+        redirect: 'manual',
+      });
+      expect(redirectRes.status).toBe(301);
+      expect(redirectRes.headers.get('location')).toBe(`https://127.0.0.1:${tlsHttpsPort}/login`);
+
+      // 2. HTTPS TLS 1.2/1.3 + HSTS + security headers + Secure cookies
+      const httpsGet = (path: string) =>
+        new Promise<{
+          status: number;
+          protocol: string | null;
+          headers: Record<string, string | string[] | undefined>;
+        }>((resolveReq, rejectReq) => {
+          const req = https.request(
+            {
+              host: '127.0.0.1',
+              port: tlsHttpsPort,
+              path,
+              method: 'GET',
+              rejectUnauthorized: false,
+              headers: { Origin: `https://127.0.0.1:${tlsHttpsPort}` },
+            },
+            (res) => {
+              const tlsSocket = res.socket as { getProtocol?: () => string | null };
+              const protocol = tlsSocket.getProtocol?.() ?? null;
+              res.resume();
+              res.on('end', () =>
+                resolveReq({ status: res.statusCode ?? 0, protocol, headers: res.headers }),
+              );
+            },
+          );
+          req.on('error', rejectReq);
+          req.end();
+        });
+
+      const rootTls = await httpsGet('/');
+      expect(rootTls.status).toBe(200);
+      expect(['TLSv1.2', 'TLSv1.3']).toContain(rootTls.protocol);
+      expect(rootTls.headers['strict-transport-security']).toBe(
+        'max-age=31536000; includeSubDomains',
+      );
+      expect(rootTls.headers['x-content-type-options']).toBe('nosniff');
+      expect(rootTls.headers['x-frame-options']).toBe('DENY');
+      expect(String(rootTls.headers.server ?? '')).not.toMatch(/nginx\/\d/i);
+
+      const csrfTls = await httpsGet('/api/v1/auth/csrf-token');
+      expect(csrfTls.status).toBe(200);
+      expect(csrfTls.headers['strict-transport-security']).toBe(
+        'max-age=31536000; includeSubDomains',
+      );
+      const setCookies = (csrfTls.headers['set-cookie'] ?? []) as string[];
+      expect(setCookies.some((c) => c.includes('__Host-hra_csrf=') && c.includes('Secure'))).toBe(
+        true,
+      );
+    } finally {
+      try {
+        runTlsCompose(['down', '-v', '--remove-orphans']);
+      } catch {
+        // ignore if compose never started
+      }
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }, 180_000);
 });

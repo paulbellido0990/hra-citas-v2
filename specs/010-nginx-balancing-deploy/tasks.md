@@ -92,14 +92,14 @@ description: 'Actionable, dependency-ordered implementation tasks for SPEC-010 (
 
 ### Tests for User Story 3 (RED)
 
-- [ ] T018 [P] [US3] RED — Add edge security static tests (TLS 1.2/1.3, HSTS, `server_tokens off`, `client_max_body_size 64k`, `X-Forwarded-For $remote_addr`, safe `X-Correlation-Id` handling, CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy) in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`. (Depends on T016; Traza: FR-006, FR-007, FR-008)
-- [ ] T019 [P] [US3] RED — Add edge security integration tests (forged `X-Forwarded-For` ignored by Express audit/abuse protection, `> 64 KB` early `413` JSON, web security headers, `/health` & `/ready` blocked externally `404`, and zero published host ports on internal services) in `apps/api/tests/topology/spec010-topology.test.ts`. (Depends on T017; Traza: FR-006, FR-007, FR-008, FR-009, FR-014, SC-004)
+- [x] T018 [P] [US3] RED — Add edge security static tests (TLS 1.2/1.3, HSTS, `server_tokens off`, `client_max_body_size 64k`, `X-Forwarded-For $remote_addr`, safe `X-Correlation-Id` handling, CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy) in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`. (Depends on T016; Traza: FR-006, FR-007, FR-008)
+- [x] T019 [P] [US3] RED — Add edge security integration tests (forged `X-Forwarded-For` ignored by Express audit/abuse protection, `> 64 KB` early `413` JSON, web security headers, `/health` & `/ready` blocked externally `404`, and zero published host ports on internal services) in `apps/api/tests/topology/spec010-topology.test.ts`. (Depends on T017; Traza: FR-006, FR-007, FR-008, FR-009, FR-014, SC-004)
 
 ### Implementation for User Story 3 (GREEN)
 
-- [ ] T020 [P] [US3] GREEN — Create TLS profile template (`TLSv1.2 TLSv1.3`, `HSTS`, HTTP→HTTPS `301` redirect, externally mounted cert/key paths, identical API/security directives) in `docker/nginx/templates/tls.conf.template` and profile selector in `docker/nginx/entrypoint.sh`. (Depends on T018; Traza: FR-007, FR-011)
-- [ ] T021 [US3] GREEN — Enforce edge security headers, `client_max_body_size 64k` + sanitized `413` JSON on `/api/`, `X-Forwarded-For $remote_addr`, regex-validated `X-Correlation-Id` fallback to `$request_id`, and preserved Express `helmet`/`Cache-Control: no-store` across `docker/nginx/nginx.conf`, `docker/nginx/templates/http.conf.template`, and `docker/nginx/templates/tls.conf.template`. (Depends on T018, T020; Traza: FR-006, FR-007, FR-008)
-- [ ] T022 [US3] CHECK — Run US3 unit + integration tests in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts` and `apps/api/tests/topology/spec010-topology.test.ts` (including `nginx -t` validation for both `http` and `tls` templates with ephemeral synthetic test cert). (Depends on T019, T021; Traza: SC-004)
+- [x] T020 [P] [US3] GREEN — Create TLS profile template (`TLSv1.2 TLSv1.3`, `HSTS`, HTTP→HTTPS `301` redirect, externally mounted cert/key paths, identical API/security directives) in `docker/nginx/templates/tls.conf.template` and profile selector in `docker/nginx/entrypoint.sh`. (Depends on T018; Traza: FR-007, FR-011)
+- [x] T021 [US3] GREEN — Enforce edge security headers, `client_max_body_size 64k` + sanitized `413` JSON on `/api/`, `X-Forwarded-For $remote_addr`, regex-validated `X-Correlation-Id` fallback to `$request_id`, and preserved Express `helmet`/`Cache-Control: no-store` across `docker/nginx/nginx.conf`, `docker/nginx/templates/http.conf.template`, and `docker/nginx/templates/tls.conf.template`. (Depends on T018, T020; Traza: FR-006, FR-007, FR-008)
+- [x] T022 [US3] CHECK — Run US3 unit + integration tests in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts` and `apps/api/tests/topology/spec010-topology.test.ts` (including `nginx -t` validation for both `http` and `tls` templates with ephemeral synthetic test cert). (Depends on T019, T021; Traza: SC-004)
 
 **Checkpoint US3**: Borde endurecido en perfiles `http` y `tls`, anti-suplantación verificada y servicios internos completamente aislados.
 
@@ -213,3 +213,16 @@ flowchart LR
   - `http.conf.template`: `proxy_intercept_errors off`, `@api_write` (`proxy_next_upstream off`), lecturas `proxy_next_upstream error timeout http_502 http_504` (sin `http_503` ni `non_idempotent`) y `@api_unavailable` `503` JSON sanitizado.
   - `spec010-deploy-config.unit.test.ts`: **8/8 PASS** (`131ms`).
   - `vitest run --config vitest.topology.config.ts`: **1/1 PASS** (`56.33s`) verificando login + MFA TOTP real tras NGINX, pass-through de `409`, failover vía `/ready < 10 s`, caída total `503` JSON sanitizado, `--force-recreate api-1` con re-resolución DNS + reingreso tras `/ready` y Stop/Clean con servicios personales intactos.
+
+### Evidencia CI `#48160276231` + Phase 5 — US3 (`T018–T022`, `22/34` tareas completadas)
+
+- **CI integral `#48160276231` sobre `c78a199`**: **SUCCESS** (`985/985` API, `I4` `4/4`, runners `10/10`, wall time **`22m 53s`**; E2E flaky de `spec008-real-api-fixture.spec.ts` mantenido registrado sin ocultarlo).
+- **Garantías adicionales Phase 4 + Phase 5 (`T018–T022`)**:
+  - Supervisión fail-closed en `docker/nginx/entrypoint.sh` (`NGINX_PID` + `WATCHER_PID`) y fallo cerrado ante `nginx -t` / `nginx -s reload` fallido (`READINESS_RELOAD_FAILED`, `exit 1`) en `docker/nginx/readiness-watcher.sh`.
+  - Perfil TLS (`docker/nginx/templates/tls.conf.template`): `TLSv1.2 TLSv1.3`, `Strict-Transport-Security: max-age=31536000; includeSubDomains` (con `proxy_hide_header` para evitar duplicación), redirect `301` HTTP→HTTPS, `client_max_body_size 64k` + `413` JSON (`PAYLOAD_TOO_LARGE`), `map $http_x_correlation_id $hra_correlation_id`, cabeceras de seguridad web y anti-suplantación `X-Forwarded-For $remote_addr`.
+  - **Validación focalizada real (`T022`)**:
+    - `T018` RED previo confirmado (`T018_RED_EXIT_CODE=1`); `spec010-deploy-config.unit.test.ts` **10/10 PASS** (`131ms`).
+    - `vitest run --config vitest.topology.config.ts`: **2/2 PASS** (`90.51s`):
+      - Perfil `HTTP`: cambio efectivo de IP (`10.210.10.25`) + transición `streak:1,active:0 → streak:2,active:1` (2 checks `/ready`), degradación controlada de Redis, `413` JSON (`PAYLOAD_TOO_LARGE`), correlación UUID preservada vs malformada saneada, anti-suplantación `X-Forwarded-For` (`0` registros con `203.0.113.99` en `security_audit_logs` + `429` real pass-through), prueba dinámica de no reintento de escrituras (`upstream_addr` único en `POST /api/v1/appointments`).
+      - Perfil `TLS` con certificado sintético efímero: redirect HTTP→HTTPS `301`, `TLSv1.2`/`TLSv1.3`, `HSTS`, cabeceras de seguridad y cookie `Secure` (`__Host-hra_csrf`).
+      - Stop/Clean verificado (`docker ps`: solo `hra-citas-v2-local-postgres-1` y `hra-citas-v2-local-mailpit-1`).
