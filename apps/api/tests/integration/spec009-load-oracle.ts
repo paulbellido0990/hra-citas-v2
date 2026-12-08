@@ -40,6 +40,8 @@ export interface DurableIntegritySummary {
   crossActorReceiptLeakage: number;
   missingAuditForConfirmedReceipts: number;
   unbackedSuccessAttempts: number;
+  unresolvedAttempts: number;
+  activeTransactions: number;
   csvExportsChecked: number;
   csvDigestMismatches: number;
   csvMalformedRows: number;
@@ -388,6 +390,27 @@ export async function reconcileSpec009LedgerAgainstSql(
     );
     const knownReceipts = new Set(receiptRows.rows.map((r) => r.key_digest));
 
+    const catalogReceiptRows = await client.query<{ idempotency_key: string }>(`
+      SELECT r.idempotency_key FROM idempotency_records r
+      JOIN specialties s ON s.id::text = r.response_body->>'id'
+      WHERE r.operation = 'updateSpecialty' AND r.response_status = 200
+      AND EXISTS (SELECT 1 FROM security_audit_logs a
+        WHERE a.action = 'SPECIALTY_UPDATED' AND a.outcome = 'SUCCESS'
+        AND a.target_id = s.id::text AND a.actor_account_id = r.actor_account_id)
+    `);
+    const knownCatalogReceipts = new Set(
+      catalogReceiptRows.rows.map((r) => createHash('sha256').update(r.idempotency_key).digest('hex')),
+    );
+
+    const activeTxRow = await client.query<{ active_tx: number }>(`
+      SELECT count(*)::int AS active_tx
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+        AND pid <> pg_backend_pid()
+        AND (xact_start IS NOT NULL OR state IN ('active', 'idle in transaction', 'idle in transaction (aborted)'))
+    `);
+    const activeTransactions = activeTxRow.rows[0]?.active_tx ?? 0;
+
     const reconciledAtUtc = new Date().toISOString();
     const prelim = evaluateRunLedger(events, {
       windowStartUtc: '1970-01-01T00:00:00.000Z',
@@ -398,6 +421,7 @@ export async function reconcileSpec009LedgerAgainstSql(
 
     const reconcileEvents: ReconcileEvent[] = [];
     let unbackedSuccessAttempts = 0;
+    let unresolvedAttempts = 0;
 
     for (const attempt of prelim.attempts) {
       if (attempt.category !== 'M') continue;
@@ -406,34 +430,24 @@ export async function reconcileSpec009LedgerAgainstSql(
         actorOpaque: attempt.actorOpaque,
         ordinal: attempt.ordinal,
       };
-      if (attempt.receiptRef) {
-        if (knownReceipts.has(attempt.receiptRef)) {
-          reconcileEvents.push({
-            type: 'RECONCILE',
-            attemptId,
-            reconciledAtUtc,
-            durableOutcome: 'CONFIRMED',
-            receiptRef: attempt.receiptRef,
-          });
-        } else if (attempt.acceptanceClass === 'SUCCESS') {
-          unbackedSuccessAttempts++;
-          reconcileEvents.push({
-            type: 'RECONCILE',
-            attemptId,
-            reconciledAtUtc,
-            durableOutcome: 'INTEGRITY_VIOLATION',
-            receiptRef: attempt.receiptRef,
-            note: 'Claimed SUCCESS receipt absent from durable appointment_receipts',
-          });
-        } else {
-          reconcileEvents.push({
-            type: 'RECONCILE',
-            attemptId,
-            reconciledAtUtc,
-            durableOutcome: 'NOT_CONFIRMED',
-            receiptRef: attempt.receiptRef,
-          });
-        }
+      const lookupDigest = attempt.receiptRef || attempt.idempotencyDigest || null;
+      const source =
+        attempt.operationId === 'updateSpecialty' ? knownCatalogReceipts : knownReceipts;
+      const ambiguousOutcome =
+        attempt.censored ||
+        attempt.operationalOutcome === 'TIMEOUT' ||
+        attempt.operationalOutcome === 'UNCERTAIN' ||
+        attempt.operationalOutcome === 'INTERRUPTED' ||
+        attempt.operationalOutcome === 'INCOMPLETE';
+
+      if (lookupDigest && source.has(lookupDigest)) {
+        reconcileEvents.push({
+          type: 'RECONCILE',
+          attemptId,
+          reconciledAtUtc,
+          durableOutcome: 'CONFIRMED',
+          receiptRef: lookupDigest,
+        });
       } else if (attempt.acceptanceClass === 'SUCCESS') {
         unbackedSuccessAttempts++;
         reconcileEvents.push({
@@ -441,7 +455,23 @@ export async function reconcileSpec009LedgerAgainstSql(
           attemptId,
           reconciledAtUtc,
           durableOutcome: 'INTEGRITY_VIOLATION',
-          note: 'Claimed SUCCESS mutation without durable receiptRef',
+          ...(lookupDigest ? { receiptRef: lookupDigest } : {}),
+          note: lookupDigest
+            ? 'Claimed SUCCESS receipt absent from durable appointment_receipts'
+            : 'Claimed SUCCESS mutation without durable receiptRef',
+        });
+      } else if (ambiguousOutcome && (!lookupDigest || activeTransactions > 0)) {
+        unresolvedAttempts++;
+        reconcileEvents.push({
+          type: 'RECONCILE',
+          attemptId,
+          reconciledAtUtc,
+          durableOutcome: 'UNRESOLVED',
+          ...(lookupDigest ? { receiptRef: lookupDigest } : {}),
+          note:
+            activeTransactions > 0
+              ? 'Active in-flight SQL transaction prevents negative confirmation'
+              : 'Missing FIN and idempotencyDigest prevents negative confirmation',
         });
       } else {
         reconcileEvents.push({
@@ -449,6 +479,7 @@ export async function reconcileSpec009LedgerAgainstSql(
           attemptId,
           reconciledAtUtc,
           durableOutcome: 'NOT_CONFIRMED',
+          ...(lookupDigest ? { receiptRef: lookupDigest } : {}),
         });
       }
     }
@@ -488,6 +519,8 @@ export async function reconcileSpec009LedgerAgainstSql(
       crossActorReceiptLeakage: chk.cross_actor_receipt,
       missingAuditForConfirmedReceipts: chk.missing_audit_receipt,
       unbackedSuccessAttempts,
+      unresolvedAttempts,
+      activeTransactions,
       ...csvSummary,
     };
 
@@ -513,7 +546,7 @@ export async function reconcileSpec009LedgerAgainstSql(
     return {
       runId,
       reconciledAtUtc,
-      integrityOutcome: hasViolation ? 'VIOLATION' : 'RESOLVED',
+      integrityOutcome: hasViolation ? 'VIOLATION' : unresolvedAttempts > 0 ? 'PENDING' : 'RESOLVED',
       integrity,
       reconcileEvents,
       mergedAttempts: merged.attempts,

@@ -67,6 +67,7 @@ export interface ClockCalibration {
   maxDriftMs: number;
   jumped: boolean;
   regressed: boolean;
+  uncertain?: boolean;
 }
 
 export interface EvaluatedAttempt {

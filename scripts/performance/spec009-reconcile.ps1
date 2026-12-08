@@ -36,6 +36,11 @@ function Invoke-Spec009Reconcile {
         }
         $text = $res.Stdout.Trim()
         [IO.File]::WriteAllText((Join-Path $Manifest.runDirectory 'reconcile-summary.json'), $text, [Text.UTF8Encoding]::new($false))
+        $parsed = $text | ConvertFrom-Json
+        if ($parsed.integrityOutcome -ceq 'PENDING') {
+            $pending = if ($parsed.PSObject.Properties['pendingAttempts'] -and $parsed.pendingAttempts) { @($parsed.pendingAttempts) } else { @('reconcile-pending') }
+            Write-Spec009MinimumCustody -Manifest $Manifest -Context $Context -Reason 'RECONCILE_DURABLE_UNCERTAINTY_PENDING' -PendingAttempts $pending | Out-Null
+        }
         return $text
     } finally {
         $env:SPEC009_REPO_ROOT = $prevRoot

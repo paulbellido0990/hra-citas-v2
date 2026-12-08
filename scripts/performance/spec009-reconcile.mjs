@@ -98,13 +98,22 @@ try {
       AND a.target_id = s.id::text AND a.actor_account_id = r.actor_account_id)
   `);
   const knownCatalog = new Set(catalogReceipts.rows.map((r) => createHash('sha256').update(r.idempotency_key).digest('hex')));
+  const activeTxRow = await client.query(`
+    SELECT count(*)::int AS active_tx
+    FROM pg_stat_activity
+    WHERE datname = current_database()
+      AND pid <> pg_backend_pid()
+      AND (xact_start IS NOT NULL OR state IN ('active', 'idle in transaction', 'idle in transaction (aborted)'))
+  `);
+  const activeTransactions = activeTxRow.rows[0]?.active_tx ?? 0;
+
   const lines = readFileSync(process.env.SPEC009_LEDGER_FILE, 'utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
   const events = lines.map((l) => JSON.parse(l));
 
   // Build unique mutation attempt map (EMIT + optional FIN + existing RECONCILE)
   const keyOf = (id) => `${id.runId}|${id.actorOpaque}|${id.ordinal}`;
   const attempts = new Map();
-  const alreadyReconciled = new Set();
+  const alreadyResolved = new Set();
   for (const ev of events) {
     if (!ev.attemptId) continue;
     const k = keyOf(ev.attemptId);
@@ -112,45 +121,59 @@ try {
       const cur = attempts.get(k) || { attemptId: ev.attemptId };
       cur.category = ev.category;
       cur.operationId = ev.operationId;
+      cur.idempotencyDigest = ev.idempotencyDigest ?? null;
       attempts.set(k, cur);
     } else if (ev.type === 'FIN') {
       const cur = attempts.get(k) || { attemptId: ev.attemptId };
       cur.fin = ev;
       attempts.set(k, cur);
-    } else if (ev.type === 'RECONCILE') {
-      alreadyReconciled.add(k);
+    } else if (ev.type === 'RECONCILE' && ev.durableOutcome !== 'UNRESOLVED') {
+      alreadyResolved.add(k);
     }
   }
 
   const now = new Date().toISOString();
   const appended = [];
+  const pendingAttempts = [];
   let unbackedSuccessAttempts = 0;
+  let unresolvedAttempts = 0;
   for (const [k, item] of attempts.entries()) {
-    if (item.category !== 'M' || alreadyReconciled.has(k)) continue;
+    if (item.category !== 'M' || alreadyResolved.has(k)) continue;
     const fin = item.fin;
-    const receiptRef = fin?.receiptRef;
+    const lookupDigest = fin?.receiptRef || item.idempotencyDigest || null;
+    const source = item.operationId === 'updateSpecialty' ? knownCatalog : known;
+    const ambiguousOutcome =
+      !fin ||
+      fin.operationalOutcome === 'TIMEOUT' ||
+      fin.operationalOutcome === 'UNCERTAIN' ||
+      fin.operationalOutcome === 'INTERRUPTED' ||
+      fin.operationalOutcome === 'INCOMPLETE';
+
     let durableOutcome = 'NOT_CONFIRMED';
     let note;
-    if (receiptRef) {
-      const source = item.operationId === 'updateSpecialty' ? knownCatalog : known;
-      if (source.has(receiptRef)) {
-        durableOutcome = 'CONFIRMED';
-      } else if (fin?.acceptanceClass === 'SUCCESS') {
-        durableOutcome = 'INTEGRITY_VIOLATION';
-        unbackedSuccessAttempts++;
-        note = 'Claimed SUCCESS receipt absent from durable appointment_receipts';
-      }
+    if (lookupDigest && source.has(lookupDigest)) {
+      durableOutcome = 'CONFIRMED';
     } else if (fin?.acceptanceClass === 'SUCCESS') {
       durableOutcome = 'INTEGRITY_VIOLATION';
       unbackedSuccessAttempts++;
-      note = 'Claimed SUCCESS mutation without durable receiptRef';
+      note = lookupDigest
+        ? 'Claimed SUCCESS receipt absent from durable appointment_receipts'
+        : 'Claimed SUCCESS mutation without durable receiptRef';
+    } else if (ambiguousOutcome && (!lookupDigest || activeTransactions > 0)) {
+      durableOutcome = 'UNRESOLVED';
+      unresolvedAttempts++;
+      pendingAttempts.push(k);
+      note =
+        activeTransactions > 0
+          ? 'Active in-flight SQL transaction prevents negative confirmation'
+          : 'Missing FIN and idempotencyDigest prevents negative confirmation';
     }
     const rec = {
       type: 'RECONCILE',
       attemptId: item.attemptId,
       reconciledAtUtc: now,
       durableOutcome,
-      ...(receiptRef ? { receiptRef } : {}),
+      ...(lookupDigest ? { receiptRef: lookupDigest } : {}),
       ...(note ? { note } : {}),
     };
     appendFileSync(process.env.SPEC009_LEDGER_FILE, JSON.stringify(rec) + '\n', 'utf8');
@@ -237,6 +260,8 @@ try {
     crossActorReceiptLeakage: chk.cross_actor_receipt,
     missingAuditForConfirmedReceipts: chk.missing_audit_receipt,
     unbackedSuccessAttempts,
+    unresolvedAttempts,
+    activeTransactions,
     csvExportsChecked,
     csvDigestMismatches,
     csvMalformedRows,
@@ -265,9 +290,11 @@ try {
   console.log(JSON.stringify({
     runId: manifest.runId,
     reconciledAtUtc: now,
-    integrityOutcome: violations > 0 ? 'VIOLATION' : 'RESOLVED',
+    integrityOutcome: violations > 0 ? 'VIOLATION' : unresolvedAttempts > 0 ? 'PENDING' : 'RESOLVED',
     appended: appended.length,
     violations,
+    unresolvedAttempts,
+    pendingAttempts,
     integrity,
   }));
 } finally {
