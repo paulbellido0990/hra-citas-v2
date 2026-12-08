@@ -152,3 +152,65 @@ Resultados separados: ejecución/ACCEPT aprobado-fallido-inválido, integridad r
 **Pruebas causales de finalización:** provisión parcial; segunda API no inicia; generador cae después de EMIT; FIN posterior al corte; ACCEPT falla; PG cae con commit incierto; checkout tardío; Stop repetido; Clean con manifiesto ajeno o evidencia pendiente; auditoría/recolector saturados; supervisor interrumpido y reanudado. Barreras y oráculos prueban cierre/retención, no solo mocks de una llamada a Stop. Nunca marcar ACCEPT completo para desbloquearlas.
 
 Retención restringida7d y agregado sin secretos, sin certificar producción. Capacidad no acreditada ante criterio fallido, generador limitante, datos agotados, mezcla fuera de tolerancia, recursos ajenos o incertidumbre sin conciliar. SPEC-009 queda pendiente si falta cualquiera de sus criterios obligatorios, aunque CI documental sea verde.
+
+---
+
+## §8. Procedimiento reproducible diferido para laboratorio dedicado calificado (`T096–T108`, `T110`, `T118–T119`)
+
+> Este procedimiento usa exclusivamente comandos ya implementados y verificados en la rama `009-cache-and-scaling`. No ejecutar sobre `ubuntu-latest` CI ni sobre hosts con reloj `NOT_QUALIFIED`.
+
+### 8.1 Precondiciones del laboratorio dedicado
+1. **Topología dual-host para intensivos (`T096–T098`, `T104–T108`)**:
+   - Host Servicio: `≥16 vCPU`, `≥32 GiB RAM`, `≥100 GiB` disco libre (`PostgreSQL 16` exclusivo con `max_connections=80`, `Redis 8.12.0` digest `sha256:56a17377...`, 2 instancias API Express Node 24 LTS).
+   - Host Generador: `≥8 vCPU`, `≥16 GiB RAM`, `≥50 GiB` disco libre (`k6 v2.4.0` oficial verificado con `k6-v2.4.0-linux-amd64.tar.gz` SHA-256 `5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87`), techo `<70 %` CPU, `<75 %` RAM, `0` swap.
+2. **Calificación temporal previa obligatoria (60 s pasivos, DA-01 fail-closed)**:
+   ```bash
+   node --input-type=module -e '
+     import { evaluateClockBrackets, CLOCK_WATCH_DEFAULTS } from "./apps/api/tests/load/spec009-clock-watch.js";
+     const originNs = process.hrtime.bigint(); const brackets = [];
+     const take = (boundary) => {
+       for (let a = 0; a <= CLOCK_WATCH_DEFAULTS.maxPreemptedRetries; a++) {
+         const b = Number(process.hrtime.bigint() - originNs) / 1e6;
+         const u = Date.now();
+         const e = Number(process.hrtime.bigint() - originNs) / 1e6;
+         const s = { monoBeforeMs: b, utcMs: u, monoAfterMs: e, boundary };
+         if (e - b <= CLOCK_WATCH_DEFAULTS.maxReadWidthMs) { brackets.push(s); return; }
+         if (a === CLOCK_WATCH_DEFAULTS.maxPreemptedRetries) s.retriesExhausted = true;
+         brackets.push(s);
+       }
+     };
+     take("start");
+     while (Number(process.hrtime.bigint() - originNs) / 1e6 < 60_000) {
+       await new Promise((r) => setTimeout(r, 250));
+       if (Number(process.hrtime.bigint() - originNs) / 1e6 < 60_000) take("periodic");
+     }
+     take("end");
+     const ev = evaluateClockBrackets(brackets, { intervalMs: 250 });
+     console.log(JSON.stringify(ev));
+     if (!ev.accredited) process.exit(1);
+   '
+   ```
+
+### 8.2 Secuencia reproducible de ejecución (exclusión mutua de laboratorio)
+1. **Preflight Intensivo (`T096`, `I5` etapa 3)** — ejecutar antes de sembrar:
+   ```powershell
+   pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Preflight -Stage Intensive -Manifest <abs-manifest.json>
+   ```
+2. **Provisión e inicio de 2 APIs (`I1`)**:
+   ```powershell
+   pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Provision -Manifest <abs-manifest.json>
+   pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Start -Instances 2 -Manifest <abs-manifest.json>
+   ```
+3. **Preparación y autenticación masiva (`T097`–`T098`)**: ejecutar `apps/api/prisma/seeds/spec009-performance.seed.ts` (`3000` pacientes Argon2 + `2` privilegiados MFA + `≥1000000` cupos legales, bootstrap `67+4`) y `apps/api/tests/load/spec009-auth.js` (`3000` sesiones reales fuera del repo).
+4. **Perfiles `ACCEPT` secuenciales con exclusión mutua (`T099–T108`)**:
+   - Para cada perfil (`A`, `B`, `D`, `E`, `G`, `H`, `C` × 3 corridas independientes frescas, `F`, `Stress3000`, `Demand800`):
+     ```powershell
+     pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Preflight -Stage Ready -Manifest <abs-manifest.json>
+     pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Run -Profile <P> -Manifest <abs-manifest.json>
+     pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Reconcile -Manifest <abs-manifest.json>
+     pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Collect -Manifest <abs-manifest.json>
+     pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Stop -Manifest <abs-manifest.json>
+     pwsh -NoProfile -File scripts/performance/spec009.ps1 -Mode Clean -Manifest <abs-manifest.json>
+     ```
+5. **Consolidación (`T110`, `T118`, `T119`)**: registrar todos los resultados (incluyendo fallidos/inválidos) en `tasks.md`, validar los `12 SC` obligatorios, ejecutar revisión humana compacta (`T118`) y solo entonces cerrar `T119`.
+
