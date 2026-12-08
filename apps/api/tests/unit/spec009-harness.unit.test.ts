@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -299,4 +299,69 @@ describe('T076/T078/T079 harness Collect/Reconcile/I4 failure & custody separati
       rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it('handles graceful-exit TOCTOU races in Stop-Spec009Processes while failing closed immediately on forged process identity', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spec009-stop-race-'));
+    const runId = randomUUID();
+    const owner = 'spec009-stop-race-unit';
+    const env = { ...process.env, NODE_ENV: 'test', SPEC009_RUN_ID: runId, SPEC009_OWNER: owner };
+    const liveForeign = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: 'ignore',
+    });
+    try {
+      const original = writeRunDir(dir, runId, owner);
+      const input = join(dir, 'input.json');
+      renameSync(original, input);
+      await execFileAsync(
+        pwshBinary(),
+        ['-NoProfile', '-File', harnessScript, '-Mode', 'Provision', '-Manifest', input],
+        { env, timeout: 20_000 },
+      );
+
+      // 1) Repeated concurrent graceful-exit + Stop race (5 cycles): zero SPEC009_PROCESS_CLOSE_UNPROVEN
+      const nodePath = resolve(process.execPath);
+      const nodeDigest = createHash('sha256').update(readFileSync(nodePath)).digest('hex');
+      for (let i = 0; i < 5; i++) {
+        const dying = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 15)'], {
+          stdio: 'ignore',
+        });
+        const pid = dying.pid!;
+        const started =
+          process.platform === 'linux'
+            ? (() => {
+                const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+                const fields = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
+                return `linux:${fields[19]}`;
+              })()
+            : null;
+        // Register exact PROCESS_CREATED via manifest helper on Linux/Windows
+        const regCmd = started
+          ? `$m = Get-Content -Raw '${original}' | ConvertFrom-Json; $c = [pscustomobject]@{runId='${runId}';owner='${owner}';repositoryRoot='${repoRoot}'}; . '${resolve(repoRoot, 'scripts/performance/spec009-resources.ps1')}'; Write-Spec009Event -Manifest $m -Context $c -Type 'PROCESS_CREATED' -Data @{incarnation='race-${i}';pid=${pid};started='${started}';executable='${nodePath}';executableDigest='${nodeDigest}'} | Out-Null; Stop-Spec009Processes -Manifest $m -Context $c`
+          : `$m = Get-Content -Raw '${original}' | ConvertFrom-Json; $c = [pscustomobject]@{runId='${runId}';owner='${owner}';repositoryRoot='${repoRoot}'}; . '${resolve(repoRoot, 'scripts/performance/spec009-resources.ps1')}'; $p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $st = Get-Spec009ProcessStamp $p; Write-Spec009Event -Manifest $m -Context $c -Type 'PROCESS_CREATED' -Data @{incarnation='race-${i}';pid=${pid};started=$st;executable='${nodePath}';executableDigest='${nodeDigest}'} | Out-Null }; Stop-Spec009Processes -Manifest $m -Context $c`;
+        await execFileAsync(pwshBinary(), ['-NoProfile', '-Command', regCmd], {
+          env,
+          timeout: 20_000,
+        });
+      }
+
+      // 2) Forged executableDigest / mismatched birth stamp MUST fail closed and NEVER kill liveForeign
+      const fPid = liveForeign.pid!;
+      const forgedCmd = `$m = Get-Content -Raw '${original}' | ConvertFrom-Json; $c = [pscustomobject]@{runId='${runId}';owner='${owner}';repositoryRoot='${repoRoot}'}; . '${resolve(repoRoot, 'scripts/performance/spec009-resources.ps1')}'; Write-Spec009Event -Manifest $m -Context $c -Type 'PROCESS_CREATED' -Data @{incarnation='forged-1';pid=${fPid};started='linux:9999999999';executable='${nodePath}';executableDigest='${'0'.repeat(64)}'} | Out-Null; Stop-Spec009Processes -Manifest $m -Context $c`;
+      await expect(
+        execFileAsync(pwshBinary(), ['-NoProfile', '-Command', forgedCmd], {
+          env,
+          timeout: 15_000,
+        }),
+      ).rejects.toThrow(/SPEC009_PROCESS_CLOSE_UNPROVEN/);
+      // Verify liveForeign is STILL ALIVE (was NOT killed!)
+      expect(() => process.kill(fPid, 0)).not.toThrow();
+    } finally {
+      try {
+        liveForeign.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

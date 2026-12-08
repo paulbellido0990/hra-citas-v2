@@ -231,6 +231,27 @@ function Stop-Spec009ChildProcesses {
     }
 }
 
+function Test-Spec009SameBirthStamp {
+    param($Identity)
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+        try {
+            $stat = [IO.File]::ReadAllText('/proc/' + $Identity.pid + '/stat')
+            $rparen = $stat.LastIndexOf(') ')
+            if ($rparen -le 0) { return $false }
+            $fields = $stat.Substring($rparen + 2) -split ' '
+            return ($fields.Length -gt 19 -and ('linux:' + $fields[19]) -ceq $Identity.started)
+        } catch {
+            return $false
+        }
+    }
+    try {
+        $p = Get-Process -Id $Identity.pid -ErrorAction Stop
+        return ((Get-Spec009ProcessStamp $p) -ceq $Identity.started)
+    } catch {
+        return $false
+    }
+}
+
 function Stop-Spec009Processes {
     param($Manifest, $Context)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
@@ -239,28 +260,34 @@ function Stop-Spec009Processes {
     foreach ($event in @($events | Where-Object { $_.type -eq 'PROCESS_CREATED' })) {
         $identity=$event.data
         if (Test-Spec009ProcessClosed -Identity $identity) { continue }
-        $stage='lookup';$failure=$null
-        try {
-            $child=Get-Process -Id $identity.pid -ErrorAction Stop
-            $stage='identity'
-            Assert-Spec009ProcessIdentity -Child $child -Identity $identity
-            $stage='signal'
-            Stop-Spec009ChildProcesses -ParentPid ([int]$identity.pid)
-            if (-not $child.HasExited) { $child.Kill() }
-            $stage='wait'
-            try { $null = $child.WaitForExit(5000) } catch { $failure=$_.Exception.GetType().FullName }
-        } catch { $failure=$_.Exception.GetType().FullName }
-        # Reobserve kernel termination within the existing 5000ms budget. On Linux,
-        # Process.WaitForExit on a non-child Get-Process handle can return/throw before
-        # the kernel finishes tearing down /proc/<pid> after SIGKILL. This does not
-        # relax identity validation or SQL guard proof.
-        $closed = Test-Spec009ProcessClosed -Identity $identity
-        if (-not $closed -and $stage -in @('signal', 'wait')) {
-            $sw = [Diagnostics.Stopwatch]::StartNew()
-            while (-not $closed -and $sw.ElapsedMilliseconds -lt 5000) {
-                Start-Sleep -Milliseconds 25
-                $closed = Test-Spec009ProcessClosed -Identity $identity
+        $stage='lookup';$failure=$null;$failureMsg=$null;$closed=$false
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $closed -and $sw.ElapsedMilliseconds -lt 5000) {
+            if (Test-Spec009ProcessClosed -Identity $identity) { $closed = $true; break }
+            try {
+                $stage='lookup'
+                $child=Get-Process -Id $identity.pid -ErrorAction Stop
+                $stage='identity'
+                Assert-Spec009ProcessIdentity -Child $child -Identity $identity
+                $stage='signal'
+                Stop-Spec009ChildProcesses -ParentPid ([int]$identity.pid)
+                if (-not $child.HasExited) { $child.Kill() }
+                $stage='wait'
+                $remaining = [Math]::Max(50, 5000 - [int]$sw.ElapsedMilliseconds)
+                try { $null = $child.WaitForExit($remaining) } catch { $failure=$_.Exception.GetType().FullName; $failureMsg=$_.Exception.Message }
+            } catch {
+                $failure=$_.Exception.GetType().FullName
+                $failureMsg=$_.Exception.Message
             }
+            if (Test-Spec009ProcessClosed -Identity $identity) { $closed = $true; break }
+            # Fail closed immediately on explicit identity/digest mismatch or recycled PID:
+            # never wait on or signal a foreign or forged process.
+            if ($failureMsg -ceq 'SPEC009_PROCESS_IDENTITY') { break }
+            if ($stage -in @('lookup', 'identity') -and -not (Test-Spec009SameBirthStamp -Identity $identity)) {
+                if (Test-Spec009ProcessClosed -Identity $identity) { $closed = $true }
+                break
+            }
+            Start-Sleep -Milliseconds 25
         }
         if ($closed) {
             Write-Spec009Event -Manifest $Manifest -Context $Context -Type 'PROCESS_CLOSED_PROVEN' -Data @{pid=$identity.pid;incarnation=$identity.incarnation;started=$identity.started;stage=$stage;oracle='kernel termination'}
