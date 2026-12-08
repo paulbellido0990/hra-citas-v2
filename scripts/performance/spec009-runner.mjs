@@ -10,6 +10,16 @@ import {
   statSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import {
+  CLOCK_WATCH_DEFAULTS,
+  evaluateClockBrackets,
+  parseClockWatchIntervalMs,
+} from '../../apps/api/tests/load/spec009-clock-watch.js';
+
+// B3: Validate clock watch interval strictly BEFORE acquiring any resources or writing files.
+const clockWatchIntervalMs = parseClockWatchIntervalMs(process.env.SPEC009_CLOCK_WATCH_INTERVAL_MS);
+const MAX_READ_WIDTH_MS = CLOCK_WATCH_DEFAULTS.maxReadWidthMs;
+const MAX_PREEMPTED_RETRIES = CLOCK_WATCH_DEFAULTS.maxPreemptedRetries;
 
 const manifest = JSON.parse(readFileSync(process.env.SPEC009_MANIFEST_FILE, 'utf8'));
 const runner = process.env.SPEC009_RUNNER_FILE;
@@ -21,12 +31,6 @@ const collectorFailAfter =
   collectorFailAfterRaw !== undefined && collectorFailAfterRaw !== ''
     ? Number(collectorFailAfterRaw)
     : null;
-const clockWatchIntervalMs = Math.max(
-  25,
-  Number(process.env.SPEC009_CLOCK_WATCH_INTERVAL_MS ?? 250),
-);
-const MAX_READ_WIDTH_MS = 20;
-const MAX_ALLOWED_DRIFT_MS = 250;
 
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 if (!binary || !existsSync(binary)) throw new Error('SPEC009_K6_BINARY_REQUIRED');
@@ -73,7 +77,7 @@ function getProcessBirthStamp(pid) {
   return `pid:${pid}:${Date.now()}`;
 }
 
-function takeClockBracket(originNs) {
+function takeClockBracket(originNs, boundary) {
   const beforeNs = process.hrtime.bigint() - originNs;
   const utcMs = Date.now();
   const afterNs = process.hrtime.bigint() - originNs;
@@ -81,59 +85,24 @@ function takeClockBracket(originNs) {
     monoBeforeMs: Number(beforeNs) / 1e6,
     utcMs,
     monoAfterMs: Number(afterNs) / 1e6,
+    boundary,
   };
 }
 
-function evaluateClockBrackets(brackets) {
-  if (!Array.isArray(brackets) || brackets.length < 2) {
-    return {
-      accredited: false,
-      jumped: false,
-      regressed: false,
-      uncertain: true,
-      maxDriftMs: 0,
-      maxReadWidthMs: 0,
-      sampleCount: Array.isArray(brackets) ? brackets.length : 0,
-      reason: 'CLOCK_WATCH_INSUFFICIENT_SAMPLES',
-    };
+function captureClockObservation(originNs, brackets, boundary) {
+  for (let attempt = 0; attempt <= MAX_PREEMPTED_RETRIES; attempt++) {
+    const sample = takeClockBracket(originNs, boundary);
+    const widthMs = sample.monoAfterMs - sample.monoBeforeMs;
+    if (widthMs <= MAX_READ_WIDTH_MS) {
+      brackets.push(sample);
+      return true;
+    }
+    if (attempt === MAX_PREEMPTED_RETRIES) {
+      sample.retriesExhausted = true;
+    }
+    brackets.push(sample);
   }
-  let maxReadWidthMs = 0;
-  let maxDriftMs = 0;
-  let jumped = false;
-  let regressed = false;
-  let uncertain = false;
-  const first = brackets[0];
-  maxReadWidthMs = Math.max(maxReadWidthMs, first.monoAfterMs - first.monoBeforeMs);
-  if (first.monoAfterMs - first.monoBeforeMs > MAX_READ_WIDTH_MS) uncertain = true;
-  for (let i = 1; i < brackets.length; i++) {
-    const prev = brackets[i - 1];
-    const cur = brackets[i];
-    const width = cur.monoAfterMs - cur.monoBeforeMs;
-    if (width > maxReadWidthMs) maxReadWidthMs = width;
-    if (width > MAX_READ_WIDTH_MS) uncertain = true;
-    if (cur.utcMs < prev.utcMs) regressed = true;
-    const monoMin = Math.max(0, cur.monoBeforeMs - first.monoAfterMs);
-    const monoMax = Math.max(0, cur.monoAfterMs - first.monoBeforeMs);
-    const utcDelta = cur.utcMs - first.utcMs;
-    let drift = 0;
-    if (utcDelta < monoMin) drift = monoMin - utcDelta;
-    else if (utcDelta > monoMax) drift = utcDelta - monoMax;
-    if (drift > maxDriftMs) maxDriftMs = drift;
-    if (drift > MAX_ALLOWED_DRIFT_MS) jumped = true;
-  }
-  const accredited = !jumped && !regressed && !uncertain && maxDriftMs <= MAX_ALLOWED_DRIFT_MS;
-  return {
-    accredited,
-    jumped,
-    regressed,
-    uncertain,
-    maxDriftMs: Number(maxDriftMs.toFixed(3)),
-    maxReadWidthMs: Number(maxReadWidthMs.toFixed(3)),
-    maxAllowedDriftMs: MAX_ALLOWED_DRIFT_MS,
-    maxAllowedReadWidthMs: MAX_READ_WIDTH_MS,
-    sampleCount: brackets.length,
-    retrospectiveTimestampAdjustment: false,
-  };
+  return false;
 }
 
 const sessions = JSON.parse(readFileSync(manifest.sessionFile, 'utf8'));
@@ -189,6 +158,7 @@ appendOperationEvent('PROCESS_INTENT', {
 const originNs = process.hrtime.bigint();
 const brackets = [];
 let watchTimer = null;
+let clockObserverFailed = false;
 const runStartNs = process.hrtime.bigint();
 let code;
 let evidenceError;
@@ -218,9 +188,17 @@ process.on('SIGINT', onSignal);
 process.on('SIGTERM', onSignal);
 
 try {
-  brackets.push(takeClockBracket(originNs));
+  try {
+    captureClockObservation(originNs, brackets, 'start');
+  } catch {
+    clockObserverFailed = true;
+  }
   watchTimer = setInterval(() => {
-    brackets.push(takeClockBracket(originNs));
+    try {
+      captureClockObservation(originNs, brackets, 'periodic');
+    } catch {
+      clockObserverFailed = true;
+    }
   }, clockWatchIntervalMs);
 
   code = await new Promise((done, reject) => {
@@ -264,13 +242,28 @@ try {
   });
 } finally {
   if (watchTimer) clearInterval(watchTimer);
-  brackets.push(takeClockBracket(originNs));
+  try {
+    captureClockObservation(originNs, brackets, 'end');
+  } catch {
+    clockObserverFailed = true;
+  }
   process.removeListener('SIGINT', onSignal);
   process.removeListener('SIGTERM', onSignal);
 
   const injected = process.env.SPEC009_CLOCK_WATCH_INJECT_BRACKETS_JSON;
-  const effectiveBrackets = injected ? JSON.parse(injected) : brackets;
-  const clockWatch = evaluateClockBrackets(effectiveBrackets);
+  let clockWatch;
+  try {
+    const effectiveBrackets = injected ? JSON.parse(injected) : brackets;
+    clockWatch = evaluateClockBrackets(effectiveBrackets, {
+      intervalMs: clockWatchIntervalMs,
+      observerFailed: clockObserverFailed,
+    });
+  } catch {
+    clockWatch = evaluateClockBrackets([], {
+      intervalMs: clockWatchIntervalMs,
+      observerFailed: true,
+    });
+  }
   writeFileSync(clockWatchPath, JSON.stringify(clockWatch), { mode: 0o600 });
 
   const parseStartNs = process.hrtime.bigint();
