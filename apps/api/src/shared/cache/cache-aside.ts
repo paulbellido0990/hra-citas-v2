@@ -249,6 +249,7 @@ export class CacheAside {
   }
   private async readOwned<T>(reader: Reader<T>): Promise<T> {
     if (this.closed) throw new ResourceBusy();
+    const readStart = performance.now();
     if (!this.health.usable) {
       this.performance?.recordCache(reader.family, 'fallback');
       return this.uncached(reader);
@@ -267,10 +268,15 @@ export class CacheAside {
       return this.uncached(reader);
     }
     const getStart = performance.now();
+    const elapsedBeforeGet = getStart - readStart;
+    const foregroundRedisBudgetMs = Math.max(1, Math.min(600, 750 - elapsedBeforeGet));
     let redisErrored = false;
-    const raw = await new CacheReadAttempt(this.redis).get(this.key(initial), () => {
-      redisErrored = true;
-    });
+    const raw = await new CacheReadAttempt(this.redis, foregroundRedisBudgetMs).get(
+      this.key(initial),
+      () => {
+        redisErrored = true;
+      },
+    );
     this.performance?.recordRedisLatency(reader.family, performance.now() - getStart);
     if (redisErrored) this.performance?.recordCache(reader.family, 'redisError');
     // A failed transport has already discarded publication and marked this
