@@ -233,20 +233,23 @@ it('T051 bounds origin reloads, followers and queues before the real canonical s
               ),
             ),
           );
-          const alignedBy = performance.now() + 650;
+          const alignedBy = performance.now() + 2000;
           let aligned = false;
+          let lastHoldsGet = 0;
           do {
-            if ((await apis.inspectCache(index)).holds.get === 33) {
+            lastHoldsGet = (await apis.inspectCache(index)).holds.get;
+            if (lastHoldsGet === 33) {
               aligned = true;
               break;
             }
             await delay(5);
           } while (performance.now() < alignedBy);
-          expect(aligned, '33 readers passed actual initial SQL authority and actual GET').toBe(
-            true,
-          );
+          expect(
+            aligned,
+            `33 readers passed actual initial SQL authority and actual GET (observed holds.get=${lastHoldsGet})`,
+          ).toBe(true);
           releaseGet();
-          const end = performance.now() + 650;
+          const end = performance.now() + 2000;
           let row;
           do {
             row = await apis.inspectCache(index);

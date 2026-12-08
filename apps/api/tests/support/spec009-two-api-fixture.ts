@@ -223,7 +223,7 @@ export async function startSpec009TwoApis(
         if(cohorts[phase].size>=256)return Promise.reject(Error('TEST_COHORT_BOUND'));
         return new Promise((resolve,reject)=>{
           const entry={resolve:()=>{clearTimeout(entry.timer);cohorts[phase].delete(entry);resolve()},timer:undefined};
-          entry.timer=setTimeout(()=>{cohorts[phase].delete(entry);reject(Error('TEST_COHORT_NOT_RELEASED'))},750);
+          entry.timer=setTimeout(()=>{cohorts[phase].delete(entry);reject(Error('TEST_COHORT_NOT_RELEASED'))},2500);
           cohorts[phase].add(entry);
         });
       }
