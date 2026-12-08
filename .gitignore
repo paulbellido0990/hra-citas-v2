@@ -17,6 +17,7 @@ blob-report/
 .env
 .env.*
 !.env.example
+!docker/.env.deploy.example
 *.pem
 *.key
 
