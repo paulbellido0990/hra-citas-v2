@@ -2,10 +2,39 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'spec009-finalization.ps1')
 
 function Get-Spec009NodeBinary {
-    foreach ($candidate in @('/home/usuario/.local/node-v24.23.0-linux-x64/bin/node', 'node')) {
+    $portableWindows = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'hra-spec009-tools/node-v24.23.0-win-x64/node.exe' } else { '' }
+    foreach ($candidate in @($portableWindows, '/home/usuario/.local/node-v24.23.0-linux-x64/bin/node', 'node')) {
         if ($candidate -eq 'node' -or (Test-Path -LiteralPath $candidate)) { return $candidate }
     }
     return 'node'
+}
+
+function Invoke-Spec009NodeChild {
+    param(
+        [Parameter(Mandatory)][string]$ScriptPath,
+        [string]$NodeBinary = (Get-Spec009NodeBinary)
+    )
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $NodeBinary
+    $info.Arguments = '"' + $ScriptPath + '"'
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $child = $null
+    try {
+        $child = [Diagnostics.Process]::Start($info)
+        $stdout = $child.StandardOutput.ReadToEndAsync()
+        $stderr = $child.StandardError.ReadToEndAsync()
+        $child.WaitForExit()
+        return [pscustomobject]@{
+            ExitCode = [int]$child.ExitCode
+            Stdout   = [string]$stdout.Result
+            Stderr   = [string]$stderr.Result
+        }
+    } finally {
+        if ($child) { $child.Dispose() }
+    }
 }
 
 function Write-Spec009MinimumCustody {
@@ -73,9 +102,9 @@ function Invoke-Spec009Collect {
     try {
         $env:SPEC009_MANIFEST_FILE = Join-Path $Manifest.runDirectory 'manifest.json'
         $env:SPEC009_LEDGER_FILE = $ledgerPath
-        $out = & $nodeBin $collector
-        if ($LASTEXITCODE -ne 0) { throw 'SPEC009_COLLECT_EVALUATION_FAILED' }
-        $summaryText = ($out -join "`n").Trim()
+        $res = Invoke-Spec009NodeChild -ScriptPath $collector -NodeBinary $nodeBin
+        if ($res.ExitCode -ne 0) { throw 'SPEC009_COLLECT_EVALUATION_FAILED' }
+        $summaryText = $res.Stdout.Trim()
         [IO.File]::WriteAllText((Join-Path $Manifest.runDirectory 'collect-summary.json'), $summaryText, [Text.UTF8Encoding]::new($false))
         return $summaryText
     } finally {
