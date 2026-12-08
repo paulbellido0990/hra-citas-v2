@@ -364,6 +364,8 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
     const backup = readFileSync(backupShPath, 'utf8');
     expect(backup).toContain('pg_dump');
     expect(backup).toContain('--format=custom');
+    expect(backup).toContain('pg_export_snapshot');
+    expect(backup).toContain('--snapshot=');
     expect(backup).toContain('pg_restore --list');
     expect(backup).toContain('sha256sum');
     expect(backup).toContain('syntheticOnly');
@@ -373,6 +375,8 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
     expect(restore).toContain('hra_rollback_');
     expect(restore).toContain('--single-transaction');
     expect(restore).toContain('ALTER DATABASE');
+    expect(restore).toContain('FLUSHDB');
+    expect(restore).toContain('RESTORE_ROLLBACK_UNPROVEN');
     expect(restore).toContain('/ready');
 
     const wrapper = readFileSync(wrapperPs1Path, 'utf8');
@@ -446,5 +450,15 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
     expect(bad.stderr).toContain('SYNTHETIC_DATA_ONLY');
     // Keep execFileSync reference unused warning avoided
     expect(typeof execFileSync).toBe('function');
+  });
+
+  it('wires spec010-topology job with always() Docker cleanup into ci.yml and fail-closed ci-summary', () => {
+    const ci = readFileSync(ciPath, 'utf8');
+    expect(ci).toContain('spec010-topology:');
+    expect(ci).toContain('vitest.topology.config.ts');
+    expect(ci).toContain('docker-compose.deploy.yml');
+    expect(ci).toContain('docker-compose.tls.yml');
+    expect(ci).toContain('needs.spec010-topology.result');
+    expect(ci).toMatch(/spec010-topology:[\s\S]*if:\s*always\(\)/);
   });
 });

@@ -24,11 +24,16 @@ cp docker/.env.deploy.example .env.deploy.local
 # 2. Validar configuración fail-closed antes de levantar contenedores
 bash scripts/deploy/validate-env.sh --env-file .env.deploy.local
 
-# 3. Validar sintaxis de Compose
+# 3. Validar sintaxis de Compose (HTTP y TLS)
 docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local config -q
+# Para perfil TLS con certificados externos:
+# docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file .env.deploy.tls config -q
 
 # 4. Construir y levantar la topología completa (postgres, redis, migrate, api-1, api-2, nginx)
 docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local up -d --build --wait
+
+# 5. Ejecutar suite automatizada integral de topología SPEC-010 (HTTP + TLS + 1v2 + RF-062 + Stop/Clean)
+npx --workspace apps/api vitest run --config vitest.topology.config.ts
 ```
 
 **Resultado esperado**:

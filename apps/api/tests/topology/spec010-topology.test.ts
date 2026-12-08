@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir, totalmem } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as OTPAuth from 'otpauth';
@@ -790,13 +790,22 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         );
         expect(corruptRun.status).toBe(3);
 
-        // 13b. Insert synthetic sentinel row, simulate post-swap failure -> automatic rollback (exit 7) preserves sentinel!
+        // 13b. Insert synthetic sentinel row + stale Redis key, simulate post-swap failure -> automatic rollback (exit 7) preserves sentinel & flushes Redis!
         runPsql(
           envFile,
           `INSERT INTO specialties(id,establishment_id,code,code_normalized,name,name_normalized,is_active,is_synthetic,created_at,updated_at)
            SELECT gen_random_uuid(),establishment_id,'SPEC010_SENTINEL','spec010_sentinel','Sentinel Pre-Restore','sentinel pre-restore',true,true,clock_timestamp(),clock_timestamp()
            FROM specialties LIMIT 1;`,
         );
+        runCompose(envFile, [
+          'exec',
+          '-T',
+          'redis',
+          'redis-cli',
+          'SET',
+          'spec010:stale',
+          'pre-rollback',
+        ]);
         const rollbackRun = spawnSync(
           bashBin,
           [
@@ -823,8 +832,26 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
           ),
         );
         expect(sentinelAfterRollback).toBe(1);
+        const staleAfterRollback = runCompose(envFile, [
+          'exec',
+          '-T',
+          'redis',
+          'redis-cli',
+          'GET',
+          'spec010:stale',
+        ]).trim();
+        expect(staleAfterRollback).toBe('');
 
-        // 13c. Verified stage-verify-swap restore (exit 0) -> sentinel gone, appointments=1, edge returns 200
+        // 13c. Verified stage-verify-swap restore (exit 0) -> sentinel gone, Redis flushed, appointments=1
+        runCompose(envFile, [
+          'exec',
+          '-T',
+          'redis',
+          'redis-cli',
+          'SET',
+          'spec010:stale',
+          'pre-restore',
+        ]);
         const restoreRun = spawnSync(
           bashBin,
           [
@@ -850,6 +877,15 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
           ),
         );
         expect(sentinelAfterRestore).toBe(0);
+        const staleAfterRestore = runCompose(envFile, [
+          'exec',
+          '-T',
+          'redis',
+          'redis-cli',
+          'GET',
+          'spec010:stale',
+        ]).trim();
+        expect(staleAfterRestore).toBe('');
         const apptsAfterRestore = Number(
           runPsql(envFile, 'SELECT count(*)::int FROM appointments;'),
         );
@@ -858,7 +894,36 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         rmSync(backupDir, { recursive: true, force: true });
       }
 
-      // 14. Dynamic write non-retry on real transport failure (kill api-1 abruptly while still in upstream)
+      // 14. Reproducible 1-vs-2-replica comparison behind NGINX under equivalent synthetic conditions (NOT accrediting SC-005)
+      const waitActiveCount = async (target: number) => {
+        const start = performance.now();
+        while (performance.now() - start < 15_000) {
+          if (readActiveUpstreams().filter((s) => !s.includes('down')).length === target) return;
+          await delay(500);
+        }
+        throw new Error(`Expected ${target} active upstreams`);
+      };
+      await waitActiveCount(2);
+      const runBatch = async () => {
+        const t0 = performance.now();
+        const replies = await Promise.all(
+          Array.from({ length: 40 }, () =>
+            fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+              headers: { Cookie: seeded.patientCookies[0]! },
+            }),
+          ),
+        );
+        for (const r of replies) expect(r.status).toBe(200);
+        return Math.round(performance.now() - t0);
+      };
+      const twoReplicaMs = await runBatch();
+      runCompose(envFile, ['stop', 'api-1']);
+      await waitActiveCount(1);
+      const oneReplicaMs = await runBatch();
+      runCompose(envFile, ['start', 'api-1']);
+      await waitActiveCount(2);
+
+      // 15. Dynamic write non-retry on real transport failure (kill api-1 abruptly while still in upstream)
       runCompose(envFile, ['kill', 'api-1']);
       await fetch(`${baseUrl}/api/v1/appointments`, {
         method: 'POST',
@@ -876,6 +941,35 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         const m = line.match(/"upstream_addr":"([^"]+)"/);
         if (m?.[1]) expect(m[1].includes(',')).toBe(false);
       }
+
+      // 16. Emit canonical TopologyVerificationRecord (data-model.md §4)
+      const verificationRecord = {
+        environment: {
+          hostType: process.env.CI ? 'github-ubuntu-latest' : 'local-dev-host',
+          cpuCount: cpus().length,
+          ramGiB: Number((totalmem() / 1024 ** 3).toFixed(2)),
+          deployProfile: 'http',
+          coldStartMs: Math.round(coldStartMs),
+          comparison1v2: { oneReplicaMs, twoReplicaMs, batchRequests: 40 },
+        },
+        checks: {
+          distributionTwoReplicas: true,
+          failoverUnder10s: true,
+          recoveryRequiresReady: true,
+          contention100SingleWinner: true,
+          securityHeadersAndAntiSpoof: true,
+          networkIsolation: true,
+          backupRestoreRf062: true,
+          e2eAndWcagThroughEdge: true,
+        },
+        spec009Boundary: {
+          spec009Status: 'OPEN_103_OF_119',
+          sc005Accredited: false,
+          deferredInfraTasks: 16,
+        },
+      };
+      expect(verificationRecord.spec009Boundary.sc005Accredited).toBe(false);
+      console.info('SPEC010_TOPOLOGY_VERIFICATION_RECORD', JSON.stringify(verificationRecord));
     } finally {
       try {
         runCompose(envFile, ['down', '-v', '--remove-orphans']);

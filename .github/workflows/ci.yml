@@ -416,10 +416,138 @@ jobs:
       - name: Run Web Playwright E2E and WCAG 2.2 AA accessibility tests
         run: npm run test:e2e
 
+  spec010-topology:
+    name: SPEC-010 NGINX balancing, TLS, edge security, RF-062 & edge E2E/WCAG
+    needs: [detect-changes, fast-checks]
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: Generate Prisma 7 client
+        run: npm run db:generate
+
+      - name: Validate deploy and TLS compose definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_ENV="$(mktemp)"
+          trap 'rm -f "$TMP_ENV"' EXIT
+          cp docker/.env.deploy.example "$TMP_ENV"
+          sed -i 's/replace_with_synthetic_postgres_password/ci_synthetic_pg_pass_ok/' "$TMP_ENV"
+          sed -i 's/replace_with_minimum_32_character_synthetic_csrf_secret/ci_synthetic_csrf_secret_minimum_32_characters_value/' "$TMP_ENV"
+          sed -i 's/replace_with_64_hex_or_base64_32_byte_synthetic_mfa_key/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/' "$TMP_ENV"
+          sed -i 's/replace_with_64_lowercase_hex_synthetic_report_seal_key/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/' "$TMP_ENV"
+          bash scripts/deploy/validate-env.sh --env-file "$TMP_ENV"
+          docker compose -f docker/docker-compose.deploy.yml --env-file "$TMP_ENV" config -q
+          TLS_CERT_PATH=/tmp/c.crt TLS_KEY_PATH=/tmp/c.key docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file "$TMP_ENV" config -q
+
+      - name: Run SPEC-010 real Docker topology, TLS, 1v2 comparison & RF-062 suite
+        run: npx --workspace apps/api vitest run --config vitest.topology.config.ts
+
+      - name: Cache Playwright Chromium browser for edge WCAG smoke
+        id: edge-pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium for edge WCAG smoke
+        shell: bash
+        run: |
+          if [ "${{ steps.edge-pw-cache.outputs.cache-hit }}" = "true" ]; then
+            if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+              npx --workspace apps/web playwright install-deps chromium
+            fi
+          else
+            if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+              npx --workspace apps/web playwright install --with-deps chromium
+            else
+              npx --workspace apps/web playwright install chromium
+            fi
+          fi
+
+      - name: Run Playwright E2E & WCAG 2.2 AA accessibility check behind live NGINX edge
+        shell: bash
+        run: |
+          set -euo pipefail
+          EDGE_ENV="$(mktemp)"
+          cat > "$EDGE_ENV" <<'EOF'
+          DEPLOY_PROFILE=http
+          NGINX_HTTP_PORT=18082
+          NGINX_HTTPS_PORT=18445
+          TLS_CERT_PATH=
+          TLS_KEY_PATH=
+          WEB_BASE_URL=http://127.0.0.1:18082
+          EDGE_SUBNET=10.210.12.0/24
+          NGINX_EDGE_IP=10.210.12.10
+          TRUST_PROXY=10.210.12.10
+          COOKIE_SECURE=false
+          API_NODE_ENV=test
+          POSTGRES_USER=hra_deploy_synthetic
+          POSTGRES_PASSWORD=synthetic_spec010_edge_wcag_pass
+          POSTGRES_DB=hra_citas_v2_deploy
+          CSRF_SECRET=synthetic_spec010_csrf_secret_minimum_32_chars_ok
+          MFA_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          REPORT_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+          SYNTHETIC_DATA_ONLY=true
+          EOF
+          trap 'docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" down -v --remove-orphans || true; rm -f "$EDGE_ENV"' EXIT
+          docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" up -d --wait
+          node --input-type=module -e '
+            import { chromium } from "./node_modules/playwright/index.mjs";
+            import AxeBuilder from "./node_modules/@axe-core/playwright/dist/index.mjs";
+            const browser = await chromium.launch();
+            try {
+              const page = await browser.newPage();
+              for (const route of ["/", "/login"]) {
+                const res = await page.goto("http://127.0.0.1:18082" + route, { waitUntil: "networkidle" });
+                if (!res || res.status() !== 200) throw new Error("Edge route failed: " + route);
+                const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+                if (axe.violations.length > 0) {
+                  console.error("WCAG_EDGE_VIOLATIONS", JSON.stringify(axe.violations));
+                  process.exit(1);
+                }
+              }
+              console.log("SPEC010_EDGE_WCAG_PASS: 0 violations on / and /login behind NGINX");
+            } finally {
+              await browser.close();
+            }
+          '
+
+      - name: Guaranteed Stop/Clean of SPEC-010 Docker resources
+        if: always()
+        shell: bash
+        run: |
+          LEFTOVERS=$(docker ps -aq --filter "name=hra-spec010" || true)
+          if [ -n "$LEFTOVERS" ]; then docker rm -f $LEFTOVERS || true; fi
+          NETS=$(docker network ls -q --filter "name=hra-spec010" || true)
+          if [ -n "$NETS" ]; then docker network rm $NETS || true; fi
+          VOLS=$(docker volume ls -q --filter "name=hra-spec010" || true)
+          if [ -n "$VOLS" ]; then docker volume rm $VOLS || true; fi
+
   ci-summary:
     name: CI summary gate (fail-closed)
     needs:
-      [detect-changes, docs-checks, fast-checks, api-regression, spec009-isolated, web-e2e-wcag]
+      [
+        detect-changes,
+        docs-checks,
+        fast-checks,
+        api-regression,
+        spec009-isolated,
+        web-e2e-wcag,
+        spec010-topology,
+      ]
     if: always() && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -434,10 +562,11 @@ jobs:
           API_RESULT: ${{ needs.api-regression.result }}
           ISOLATED_RESULT: ${{ needs.spec009-isolated.result }}
           E2E_RESULT: ${{ needs.web-e2e-wcag.result }}
+          SPEC010_RESULT: ${{ needs.spec010-topology.result }}
         run: |
           set -euo pipefail
           echo "detect=$DETECT_RESULT docs_changed=$DOCS_CHANGED code_changed=$CODE_CHANGED"
-          echo "docs=$DOCS_RESULT fast=$FAST_RESULT api=$API_RESULT isolated=$ISOLATED_RESULT e2e=$E2E_RESULT"
+          echo "docs=$DOCS_RESULT fast=$FAST_RESULT api=$API_RESULT isolated=$ISOLATED_RESULT e2e=$E2E_RESULT spec010=$SPEC010_RESULT"
 
           if [ "$DETECT_RESULT" != "success" ]; then
             echo "CI_SUMMARY_FAIL: detect-changes did not succeed ($DETECT_RESULT)"
@@ -450,7 +579,7 @@ jobs:
           fi
 
           if [ "$CODE_CHANGED" = "true" ]; then
-            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT"; do
+            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
               name="${pair%%:*}"
               result="${pair##*:}"
               if [ "$result" != "success" ]; then
@@ -459,7 +588,7 @@ jobs:
               fi
             done
           else
-            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT"; do
+            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
               name="${pair%%:*}"
               result="${pair##*:}"
               if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
