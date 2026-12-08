@@ -71,9 +71,7 @@ jobs:
     name: Workspace lint, typecheck, build, test & compose
     needs: detect-changes
     if: needs.detect-changes.outputs.code_changed == 'true'
-    runs-on: >-
-      ${{ (github.event_name == 'push' && github.ref == 'refs/heads/009-cache-and-scaling')
-        && 'spec009-t060-wsl2' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16-alpine
@@ -108,6 +106,7 @@ jobs:
       SMTP_PORT: 11025
       MAILPIT_UI_PORT: 18025
       SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
+      SPEC009_K6_BIN: /usr/local/bin/k6
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -143,6 +142,49 @@ jobs:
 
       - name: Build workspaces
         run: npm run build
+
+      - name: Install reproducible k6 v2.4.0 (official release + SHA-256 verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          K6_TARBALL="/tmp/k6-v2.4.0-linux-amd64.tar.gz"
+          curl -fsSL "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz" -o "$K6_TARBALL"
+          echo "5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87  $K6_TARBALL" | sha256sum -c -
+          tar -xzf "$K6_TARBALL" -C /tmp k6-v2.4.0-linux-amd64/k6
+          sudo install -m 0755 /tmp/k6-v2.4.0-linux-amd64/k6 /usr/local/bin/k6
+          echo "ae93e9a5782805b8c816cd2997dbf9af448df56bd7733a4ea7d2d4e6632e9410  /usr/local/bin/k6" | sha256sum -c -
+          /usr/local/bin/k6 version | grep -Fq "v2.4.0"
+          rm -rf "$K6_TARBALL" /tmp/k6-v2.4.0-linux-amd64
+
+      - name: Qualify Linux CI clock stability (DA-01 fail-closed)
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { evaluateClockBrackets, CLOCK_WATCH_DEFAULTS } from "./apps/api/tests/load/spec009-clock-watch.js";
+            const originNs = process.hrtime.bigint();
+            const brackets = [];
+            const take = (boundary) => {
+              for (let a = 0; a <= CLOCK_WATCH_DEFAULTS.maxPreemptedRetries; a++) {
+                const b = Number(process.hrtime.bigint() - originNs) / 1e6;
+                const u = Date.now();
+                const e = Number(process.hrtime.bigint() - originNs) / 1e6;
+                const s = { monoBeforeMs: b, utcMs: u, monoAfterMs: e, boundary };
+                if (e - b <= CLOCK_WATCH_DEFAULTS.maxReadWidthMs) { brackets.push(s); return; }
+                if (a === CLOCK_WATCH_DEFAULTS.maxPreemptedRetries) s.retriesExhausted = true;
+                brackets.push(s);
+              }
+            };
+            take("start");
+            const intervalMs = 250;
+            while (Number(process.hrtime.bigint() - originNs) / 1e6 < 10_000) {
+              await new Promise((r) => setTimeout(r, intervalMs));
+              if (Number(process.hrtime.bigint() - originNs) / 1e6 < 10_000) take("periodic");
+            }
+            take("end");
+            const ev = evaluateClockBrackets(brackets, { intervalMs });
+            console.log("CI_LINUX_CLOCK_QUALIFICATION=" + JSON.stringify(ev));
+            if (!ev.accredited) process.exit(1);
+          '
 
       - name: Run API unit and PostgreSQL persistence tests
         run: npm test
