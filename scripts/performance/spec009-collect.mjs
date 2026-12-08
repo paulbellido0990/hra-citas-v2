@@ -141,6 +141,22 @@ export function collectProfileManifest(path, ancestors = new Set()) {
   events = lines(ledgerPath);
   const summaryPath = join(dir, 'k6-summary.json');
   const k6 = existsSync(summaryPath) ? read(summaryPath) : null;
+  const clockWatchPath = join(dir, 'clock-watch.json');
+  const runtimeClockWatch = existsSync(clockWatchPath) ? read(clockWatchPath) : null;
+  const effectiveClock = runtimeClockWatch
+    ? {
+        accredited: manifest.clock?.accredited === true && runtimeClockWatch.accredited === true,
+        jumped: manifest.clock?.jumped === true || runtimeClockWatch.jumped === true,
+        regressed: manifest.clock?.regressed === true || runtimeClockWatch.regressed === true,
+        uncertain: manifest.clock?.uncertain === true || runtimeClockWatch.uncertain === true,
+        maxDriftMs: Math.max(
+          Number(manifest.clock?.maxDriftMs ?? 0),
+          Number(runtimeClockWatch.maxDriftMs ?? 0),
+        ),
+      }
+    : manifest.clock;
+  const collectorMetricsPath = join(dir, 'collector-metrics.json');
+  const collectorMetrics = existsSync(collectorMetricsPath) ? read(collectorMetricsPath) : null;
   const evaluated = evaluateProfileLedger(events, {
     profile,
     purpose,
@@ -153,13 +169,29 @@ export function collectProfileManifest(path, ancestors = new Set()) {
     droppedIterations: Number(
       k6?.metrics?.dropped_iterations?.count ?? manifest.droppedIterations ?? 0,
     ),
-    clock: manifest.clock,
+    clock: effectiveClock,
     expectedRunId: manifest.runId,
   });
   const result = { ...evaluated };
   delete result.attempts;
+  if (
+    collectorMetrics &&
+    (collectorMetrics.collectorFailed === true ||
+      Number(collectorMetrics.collectorErrors ?? 0) > 0 ||
+      Number(collectorMetrics.droppedCollectorEvents ?? 0) > 0)
+  ) {
+    result.executionOutcome = 'INVALID';
+    result.profileOutcome = 'INVALID';
+    result.capacityAccredited = false;
+    result.invalidationReasons = [
+      ...(result.invalidationReasons ?? []),
+      'COLLECTOR_FAILURE_OR_LOSS',
+    ];
+  }
   return {
     ...result,
+    ...(runtimeClockWatch ? { runtimeClockWatch } : {}),
+    ...(collectorMetrics ? { collectorMetrics } : {}),
     identitySource: configuration
       ? 'frozen-profile-configuration'
       : 'legacy-frozen-manifest-and-run-record',

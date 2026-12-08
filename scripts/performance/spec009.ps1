@@ -147,7 +147,7 @@ switch ($Mode) {
                 & $runnerFull -Manifest $Manifest -CompareProfile $run.comparison.profile -RunDir1 $run.comparison.runDir1 -RunDir2 $run.comparison.runDir2
             } else {
                 $saved = @{}
-                foreach ($name in @('SPEC009_MANIFEST_FILE', 'SPEC009_RUNNER_FILE', 'SPEC009_BOUNDED_ITERATIONS')) {
+                foreach ($name in @('SPEC009_MANIFEST_FILE', 'SPEC009_RUNNER_FILE', 'SPEC009_BOUNDED_ITERATIONS', 'SPEC009_SUPERVISOR_INCARNATION')) {
                     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
                 }
                 try {
@@ -155,8 +155,19 @@ switch ($Mode) {
                     $env:SPEC009_RUNNER_FILE = $runnerFull
                     $env:SPEC009_BOUNDED_ITERATIONS = [string]$BoundedIterations
                     $nodeBin = Get-Spec009NodeBinary
-                    $out = & $nodeBin (Join-Path $PSScriptRoot 'spec009-runner.mjs')
-                    $code = $LASTEXITCODE
+                    $nodeFull = if (Test-Path -LiteralPath $nodeBin) { [IO.Path]::GetFullPath($nodeBin) } else { (Get-Command $nodeBin -ErrorAction Stop).Source }
+                    $nodeDigest = Get-Spec009FileDigest -Path $nodeFull
+                    $supIncarnation = 'runner-supervisor-' + $Profile + '-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                    $env:SPEC009_SUPERVISOR_INCARNATION = $supIncarnation
+                    Write-Spec009Event -Manifest $run -Context $context -Type 'PROCESS_INTENT' -Data @{
+                        incarnation      = $supIncarnation
+                        kind             = 'runner-supervisor'
+                        executable       = $nodeFull
+                        executableDigest = $nodeDigest
+                    } | Out-Null
+                    $res = Invoke-Spec009NodeChild -ScriptPath (Join-Path $PSScriptRoot 'spec009-runner.mjs') -NodeBinary $nodeFull
+                    $code = $res.ExitCode
+                    $out = $res.Stdout.Trim()
                     Write-Spec009Event -Manifest $run -Context $context -Type 'RUN_FINISHED' -Data @{ profile=$Profile; runner=$runnerRel; exitCode=$code } | Out-Null
                     if ($code -ne 0) { throw ("SPEC009_RUNNER_EXIT:" + $code) }
                     $out

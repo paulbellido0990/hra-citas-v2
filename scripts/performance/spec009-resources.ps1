@@ -196,6 +196,41 @@ function Get-Spec009UnclosedProcessCount {
     return $unclosed
 }
 
+function Stop-Spec009ChildProcesses {
+    param([Parameter(Mandatory)][int]$ParentPid)
+    $children = @()
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Unix) {
+        foreach ($entry in @(Get-ChildItem -LiteralPath '/proc' -Directory -ErrorAction SilentlyContinue)) {
+            if ($entry.Name -notmatch '^\d+$') { continue }
+            $cid = [int]$entry.Name
+            if ($cid -eq $ParentPid) { continue }
+            try {
+                $stat = [IO.File]::ReadAllText("/proc/$cid/stat")
+                $rparen = $stat.LastIndexOf(') ')
+                if ($rparen -gt 0) {
+                    $fields = $stat.Substring($rparen + 2).Split(' ')
+                    if ($fields.Length -ge 2 -and [int]$fields[1] -eq $ParentPid) { $children += $cid }
+                }
+            } catch { }
+        }
+    } else {
+        try {
+            $procs = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $ParentPid) -ErrorAction SilentlyContinue)
+            foreach ($p in $procs) { $children += [int]$p.ProcessId }
+        } catch { }
+    }
+    foreach ($cid in $children) {
+        Stop-Spec009ChildProcesses -ParentPid $cid
+        try {
+            $cproc = Get-Process -Id $cid -ErrorAction SilentlyContinue
+            if ($cproc -and -not $cproc.HasExited) {
+                $cproc.Kill()
+                $null = $cproc.WaitForExit(3000)
+            }
+        } catch { }
+    }
+}
+
 function Stop-Spec009Processes {
     param($Manifest, $Context)
     Assert-Spec009FrozenManifest -Manifest $Manifest -Context $Context
@@ -210,6 +245,7 @@ function Stop-Spec009Processes {
             $stage='identity'
             Assert-Spec009ProcessIdentity -Child $child -Identity $identity
             $stage='signal'
+            Stop-Spec009ChildProcesses -ParentPid ([int]$identity.pid)
             if (-not $child.HasExited) { $child.Kill() }
             $stage='wait'
             Assert-Spec009Condition ($child.WaitForExit(5000)) 'PROCESS_CLOSE_UNPROVEN'

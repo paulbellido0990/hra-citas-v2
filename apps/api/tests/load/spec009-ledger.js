@@ -82,12 +82,15 @@ export function validateClockCalibration(clock) {
   if (!clock || clock.accredited !== true) reasons.push('CLOCK_NOT_ACCREDITED');
   if (clock?.jumped === true) reasons.push('CLOCK_JUMP_DETECTED');
   if (clock?.regressed === true) reasons.push('CLOCK_REGRESSION_DETECTED');
+  if (clock?.uncertain === true) reasons.push('CLOCK_UNCERTAIN');
   if (
     typeof clock?.maxDriftMs !== 'number' ||
     !Number.isFinite(clock.maxDriftMs) ||
     clock.maxDriftMs < 0
   ) {
     reasons.push('CLOCK_DRIFT_UNPROVEN');
+  } else if (clock.maxDriftMs > 250) {
+    reasons.push('CLOCK_DRIFT_EXCEEDED');
   }
   return { valid: reasons.length === 0, reasons };
 }
