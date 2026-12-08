@@ -21,8 +21,8 @@ description: 'Actionable, dependency-ordered implementation tasks for SPEC-010 (
 
 **Purpose**: Preparar los directorios de artefactos de despliegue (`docker/api`, `docker/nginx`, `scripts/deploy`) y la plantilla de entorno externalizada sin secretos.
 
-- [ ] T001 Create deployment directory layout (`docker/api/`, `docker/nginx/templates/`, `scripts/deploy/`) and externalized non-secret template in `docker/.env.deploy.example` citing `data-model.md` canonical fields `EnvironmentConfigProfile.DEPLOY_PROFILE`, `EnvironmentConfigProfile.NGINX_HTTP_PORT`, `EnvironmentConfigProfile.NGINX_HTTPS_PORT`, `EnvironmentConfigProfile.TLS_CERT_PATH`, `EnvironmentConfigProfile.TLS_KEY_PATH`, `EnvironmentConfigProfile.WEB_BASE_URL`, `EnvironmentConfigProfile.TRUST_PROXY`, `EnvironmentConfigProfile.COOKIE_SECURE`, `EnvironmentConfigProfile.POSTGRES_USER`, `EnvironmentConfigProfile.POSTGRES_PASSWORD`, `EnvironmentConfigProfile.POSTGRES_DB`, `EnvironmentConfigProfile.CSRF_SECRET`, `EnvironmentConfigProfile.MFA_ENCRYPTION_KEY`, `EnvironmentConfigProfile.REPORT_SEAL_KEY`, and `EnvironmentConfigProfile.SYNTHETIC_DATA_ONLY`. (Traza: FR-011)
-- [ ] T002 [P] RED — Add unit tests verifying non-secret template hygiene and Vitest project separation (zero unit test duplication between `unit` and `api` projects, `spec009-isolated` preserving `fileParallelism: false` and `maxWorkers: 1` per `F-006`) in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`. (Depends on T001; Traza: FR-011, FR-016)
+- [x] T001 Create deployment directory layout (`docker/api/`, `docker/nginx/templates/`, `scripts/deploy/`) and externalized non-secret template in `docker/.env.deploy.example` citing `data-model.md` canonical fields `EnvironmentConfigProfile.DEPLOY_PROFILE`, `EnvironmentConfigProfile.NGINX_HTTP_PORT`, `EnvironmentConfigProfile.NGINX_HTTPS_PORT`, `EnvironmentConfigProfile.TLS_CERT_PATH`, `EnvironmentConfigProfile.TLS_KEY_PATH`, `EnvironmentConfigProfile.WEB_BASE_URL`, `EnvironmentConfigProfile.TRUST_PROXY`, `EnvironmentConfigProfile.COOKIE_SECURE`, `EnvironmentConfigProfile.POSTGRES_USER`, `EnvironmentConfigProfile.POSTGRES_PASSWORD`, `EnvironmentConfigProfile.POSTGRES_DB`, `EnvironmentConfigProfile.CSRF_SECRET`, `EnvironmentConfigProfile.MFA_ENCRYPTION_KEY`, `EnvironmentConfigProfile.REPORT_SEAL_KEY`, and `EnvironmentConfigProfile.SYNTHETIC_DATA_ONLY`. (Traza: FR-011)
+- [x] T002 [P] RED — Add unit tests verifying non-secret template hygiene and Vitest project separation (zero unit test duplication between `unit` and `api` projects, `spec009-isolated` preserving `fileParallelism: false` and `maxWorkers: 1` per `F-006`) in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`. (Depends on T001; Traza: FR-011, FR-016)
 
 ---
 
@@ -32,10 +32,10 @@ description: 'Actionable, dependency-ordered implementation tasks for SPEC-010 (
 
 **⚠️ CRITICAL**: Completar esta fase antes de iniciar las historias de usuario para acelerar todo el ciclo de verificación de `SPEC-010`.
 
-- [ ] T003 RED — Extend `apps/api/tests/unit/spec010-deploy-config.unit.test.ts` with assertions for `.github/workflows/ci.yml` enforcing: `concurrency.cancel-in-progress` on non-`main`, parallel jobs (`fast-checks`, `api-regression` sharded `1/2`–`2/2`, `spec009-isolated`, `web-e2e-wcag`, `ci-summary`), zero unit test duplication (`--project unit` only in `fast-checks`, `--project api` only in `api-regression`), `k6 v2.4.0` cache + mandatory `sha256sum`, Playwright Chromium cache, `db:migrate` + `db:seed:synthetic` idempotency, and full compatibility with `apps/api/tests/unit/spec009-ci-scope.unit.test.ts`. (Depends on T002; Traza: FR-016, SC-008)
-- [ ] T004 GREEN — Split `apps/api/vitest.config.ts` into three non-overlapping projects (`unit`: `tests/unit/**/*.test.ts`, `api`: `tests/{contract,integration}/**/*.test.ts` excluding `isolated`, `spec009-isolated`: 17 `isolated` files with `fileParallelism: false` and `maxWorkers: 1`) while keeping `npm test` executing all three projects locally. (Depends on T002, T003; Traza: FR-016, SC-008)
-- [ ] T005 GREEN — Refactor `.github/workflows/ci.yml` into parallel `ubuntu-latest` jobs (`detect-changes`, `docs-checks`, `fast-checks`, `api-regression` shards `1/2`–`2/2`, `spec009-isolated` with cached `k6 v2.4.0` + `sha256sum` + `DA-01`, `web-e2e-wcag` with cached Playwright Chromium, `ci-summary`, and preserved `intensive-campaign-manual`) per `contracts/edge-and-deploy.md §5`. (Depends on T003, T004; Traza: FR-016, SC-008)
-- [ ] T006 CHECK — Verify `apps/api/tests/unit/spec009-ci-scope.unit.test.ts`, `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`, and local `vitest run --project unit` pass, and record baseline vs post-optimization *wall time* and *billable minutes* measurement template (without declaring `18–22 min` or `$0` accredited until measured in real CI) in `specs/010-nginx-balancing-deploy/tasks.md`. (Depends on T004, T005; Traza: FR-016, SC-008)
+- [x] T003 RED — Extend `apps/api/tests/unit/spec010-deploy-config.unit.test.ts` with assertions for `.github/workflows/ci.yml` enforcing: `concurrency.cancel-in-progress` on non-`main`, parallel jobs (`fast-checks`, `api-regression` sharded `1/2`–`2/2`, `spec009-isolated`, `web-e2e-wcag`, `ci-summary`), zero unit test duplication (`--project unit` only in `fast-checks`, `--project api` only in `api-regression`), `k6 v2.4.0` cache + mandatory `sha256sum`, Playwright Chromium cache, `db:migrate` + `db:seed:synthetic` idempotency, and full compatibility with `apps/api/tests/unit/spec009-ci-scope.unit.test.ts`. (Depends on T002; Traza: FR-016, SC-008)
+- [x] T004 GREEN — Split `apps/api/vitest.config.ts` into three non-overlapping projects (`unit`: `tests/unit/**/*.test.ts`, `api`: `tests/{contract,integration}/**/*.test.ts` excluding `isolated`, `spec009-isolated`: 17 `isolated` files with `fileParallelism: false` and `maxWorkers: 1`) while keeping `npm test` executing all three projects locally. (Depends on T002, T003; Traza: FR-016, SC-008)
+- [x] T005 GREEN — Refactor `.github/workflows/ci.yml` into parallel `ubuntu-latest` jobs (`detect-changes`, `docs-checks`, `fast-checks`, `api-regression` shards `1/2`–`2/2`, `spec009-isolated` with cached `k6 v2.4.0` + `sha256sum` + `DA-01`, `web-e2e-wcag` with cached Playwright Chromium, `ci-summary`, and preserved `intensive-campaign-manual`) per `contracts/edge-and-deploy.md §5`. (Depends on T003, T004; Traza: FR-016, SC-008)
+- [x] T006 CHECK — Verify `apps/api/tests/unit/spec009-ci-scope.unit.test.ts`, `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`, and local `vitest run --project unit` pass, and record baseline vs post-optimization *wall time* and *billable minutes* measurement template (without declaring `18–22 min` or `$0` accredited until measured in real CI) in `specs/010-nginx-balancing-deploy/tasks.md`. (Depends on T004, T005; Traza: FR-016, SC-008)
 
 **Checkpoint Foundation**: CI/CD optimizada en paralelo, cero duplicación de unit tests y `F-006`/`spec009-ci-scope` preservados.
 
@@ -136,11 +136,11 @@ description: 'Actionable, dependency-ordered implementation tasks for SPEC-010 (
 ### Tests for User Story 5 (RED)
 
 - [ ] T029 [P] [US5] RED — Add CI workflow assertion requiring the `spec010-topology` job with `if: always()` `docker compose down -v` cleanup and `ci-summary` aggregation in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`. (Depends on T005, T028; Traza: FR-014, FR-016, SC-007, SC-008)
-- [ ] T030 [P] [US5] RED — Add Playwright E2E/WCAG 2.2 AA edge smoke check and structured verification record assertions against the NGINX edge URL in `apps/api/tests/topology/spec010-topology.test.ts`. (Depends on T028; Traza: FR-013, FR-014, FR-015, SC-007)
+- [ ] T030 [P] [US5] RED — Add Playwright E2E/WCAG 2.2 AA edge smoke check, reproducible 1-vs-2-replica comparison profile behind NGINX under equivalent synthetic conditions (recording hardware/environment without accrediting 2000-user `SPEC-009/SC-005`), and structured verification record assertions against the NGINX edge URL in `apps/api/tests/topology/spec010-topology.test.ts`. (Depends on T028; Traza: FR-013, FR-014, FR-015, SC-007)
 
 ### Implementation for User Story 5 (GREEN)
 
-- [ ] T031 [US5] GREEN — Add `spec010-topology` job in `.github/workflows/ci.yml` (running `validate-env.sh`, `docker-compose.deploy.yml` build/up, `apps/api/tests/topology/spec010-topology.test.ts`, edge E2E/WCAG check, emitting `data-model.md` canonical fields `TopologyVerificationRecord.environment`, `TopologyVerificationRecord.checks`, and `TopologyVerificationRecord.spec009Boundary` with `OPEN_103_OF_119` / `sc005Accredited: false` / `deferredInfraTasks: 16`, and `if: always()` `down -v`) and wire it into `ci-summary`. (Depends on T029, T030; Traza: FR-014, FR-015, FR-016, SC-007, SC-008)
+- [ ] T031 [US5] GREEN — Add `spec010-topology` job in `.github/workflows/ci.yml` (running `validate-env.sh`, `docker-compose.deploy.yml` build/up, `apps/api/tests/topology/spec010-topology.test.ts` including reproducible 1-vs-2-replica comparison behind NGINX, edge E2E/WCAG check, emitting `data-model.md` canonical fields `TopologyVerificationRecord.environment`, `TopologyVerificationRecord.checks`, and `TopologyVerificationRecord.spec009Boundary` with `OPEN_103_OF_119` / `sc005Accredited: false` / `deferredInfraTasks: 16`, and `if: always()` `down -v`) and wire it into `ci-summary`. (Depends on T029, T030; Traza: FR-014, FR-015, FR-016, SC-007, SC-008)
 - [ ] T032 [US5] CHECK — Execute real integral CI run on `010-nginx-balancing-deploy`, verify 100% coverage (`unit` + `api` shards `1/2` & `2/2` + `spec009-isolated` `I4`/`k6`/`DA-01` + `47` E2E/WCAG + `spec010-topology` + `RF-062`), and record measured *wall time*, measured *billable minutes* per job, and cost/quota verification (before declaring `SC-008` accredited). (Depends on T031; Traza: FR-015, FR-016, SC-007, SC-008)
 
 **Checkpoint US5**: CI/CD optimizada medida en ejecución real con cobertura completa y topología `SPEC-010` validada en verde.
@@ -181,3 +181,20 @@ flowchart LR
 2. **Phase 3 (`T007–T012`, MVP)**: Topología NGINX + 2 réplicas aisladas + distribución sin afinidad + 100 contendientes.
 3. **Phase 4–6 (`T013–T028`)**: Readiness real `/ready` + preservación de contratos → Seguridad de borde/TLS → `validate-env` + `RF-062` *stage-verify-swap* + rollback.
 4. **Phase 7–8 (`T029–T034`)**: Integrar `spec010-topology` en CI, medir *wall time* y *minutos facturables* reales y cerrar auditoría final.
+
+---
+
+### Evidencia Phase 1 + Phase 2 (`T001–T006`, `6/34` tareas completadas)
+
+- **Inventario por identidad de archivos de prueba (`apps/api/tests/**/*.test.ts`)**:
+  - **Base anterior (`d1363b9`)**: `166` archivos (`27` unit + `29` contract + `93` integration regulares + `17` `spec009-isolated`).
+  - **Actual (`T001–T006`)**: `167` archivos (`+1` `tests/unit/spec010-deploy-config.unit.test.ts`) repartidos exactamente como `unit=28`, `api=122` (`29` contract + `93` integration), `spec009-isolated=17` (`sum=167`, `unique=167`, `disk=167`; **0 duplicaciones**, **0 omisiones**).
+- **Validación local previa al push**: `vitest run --project unit` **28/28 archivos, 265/265 tests PASS** (`29.15s`, incluyendo `spec009-ci-scope.unit.test.ts` `3/3` y `spec010-deploy-config.unit.test.ts` `3/3`), `npm run lint` PASS, `npm run typecheck` PASS.
+- **Tabla de medición CI/CD (repositorio `private`; `SC-008` NO acreditado hasta medición real)**:
+
+| Métrica | Línea base (`#48114089386`, monolítico) | Pipeline optimizado (`T005`, paralelo) | Estado |
+| :--- | :--- | :--- | :--- |
+| Wall-clock time integral | `~58 min` (`npm test` ~`52 min`) | *Pendiente de medición real en CI* | NO ACREDITADO |
+| Wall-clock `fast-checks` | N/A (acoplado en `workspace-checks`) | *Pendiente de medición real en CI* | NO ACREDITADO |
+| Suma minutos facturables (`ubuntu-latest`) | `~58 min` (1 job) | *Pendiente de medición real en CI* | NO ACREDITADO |
+| Impacto en cuota / gasto | Runners estándar `ubuntu-latest` (`$0` extra) | *Verificar consumo real vs cuota gratuita* | NO ACREDITADO |
