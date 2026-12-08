@@ -49,15 +49,15 @@ description: 'Actionable, dependency-ordered implementation tasks for SPEC-010 (
 
 ### Tests for User Story 1 (RED)
 
-- [ ] T007 [P] [US1] RED — Add static deployment & NGINX routing/balancing assertions (`least_conn`, `keepalive 32`, no `ip_hash`, `/api/v1/*` vs SPA `try_files`, `edge_net` + `data_net` `internal: true`, zero host ports on internal services) in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`. (Depends on T006; Traza: FR-001, FR-002, FR-003, FR-009)
-- [ ] T008 [P] [US1] RED — Create topology integration test scaffold (outside `tests/integration/` so `--project api` never executes Docker topology tests) for unified edge access, stateless two-replica session/RBAC/MFA distribution, SPA vs API `404` separation, and 100-contender booking integrity (`1 × 201 + 99 × 409`) in `apps/api/tests/topology/spec010-topology.test.ts`. (Depends on T006; Traza: FR-001, FR-002, FR-003, FR-013, FR-014, SC-001, SC-003)
+- [x] T007 [P] [US1] RED — Add static deployment & NGINX routing/balancing assertions (`least_conn`, `keepalive 32`, no `ip_hash`, `/api/v1/*` vs SPA `try_files`, `edge_net` + `data_net` `internal: true`, zero host ports on internal services) in `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`. (Depends on T006; Traza: FR-001, FR-002, FR-003, FR-009)
+- [x] T008 [P] [US1] RED — Create topology integration test scaffold (outside `tests/integration/` so `--project api` never executes Docker topology tests) for unified edge access, stateless two-replica session/RBAC/MFA distribution, SPA vs API `404` separation, and 100-contender booking integrity (`1 × 201 + 99 × 409`) in `apps/api/tests/topology/spec010-topology.test.ts`. (Depends on T006; Traza: FR-001, FR-002, FR-003, FR-013, FR-014, SC-001, SC-003)
 
 ### Implementation for User Story 1 (GREEN)
 
-- [ ] T009 [P] [US1] GREEN — Create multi-stage Node 24 LTS image for stateless API replicas (non-root user, Prisma client generated, no devDependencies or embedded `.env`) in `docker/api/Dockerfile`. (Depends on T007; Traza: FR-002, FR-010, FR-011)
-- [ ] T010 [P] [US1] GREEN — Create base NGINX configuration (`server_tokens off`, structured JSON access logs, `upstream hra_api_upstream` with `least_conn` and `keepalive 32`) in `docker/nginx/nginx.conf`, HTTP routing template (`/api/v1/*`, `/edge-health`, `/assets/*`, SPA `try_files`, blocking `/health` and `/ready`) in `docker/nginx/templates/http.conf.template`, and multi-stage image compiling `apps/web` with `VITE_API_BASE_URL=/api/v1` in `docker/nginx/Dockerfile`. (Depends on T007; Traza: FR-001, FR-002, FR-003, FR-007)
-- [ ] T011 [US1] GREEN — Create isolated deployment topology in `docker/docker-compose.deploy.yml` citing `data-model.md` canonical fields `DeploymentTopology.nginx`, `DeploymentTopology.api-1`, `DeploymentTopology.api-2`, `DeploymentTopology.migrate`, `DeploymentTopology.postgres`, and `DeploymentTopology.redis` (with `edge_net` `172.28.10.0/24`, static `nginx` IP `172.28.10.10`, `data_net` `internal: true`, `max_connections=80`, pinned Redis digest, and `TRUST_PROXY=172.28.10.10`). (Depends on T009, T010; Traza: FR-001, FR-002, FR-009, FR-010, FR-013)
-- [ ] T012 [US1] CHECK — Validate `docker compose -f docker/docker-compose.deploy.yml config -q` and run US1 tests in `apps/api/tests/topology/spec010-topology.test.ts` proving two-replica stateless distribution, SPA vs API `404`, and `1 × 201 + 99 × 409` concurrency integrity through NGINX, with `down -v` cleanup. (Depends on T008, T011; Traza: SC-001, SC-003)
+- [x] T009 [P] [US1] GREEN — Create multi-stage Node 24 LTS image for stateless API replicas (non-root user, Prisma client generated, no devDependencies or embedded `.env`) in `docker/api/Dockerfile`. (Depends on T007; Traza: FR-002, FR-010, FR-011)
+- [x] T010 [P] [US1] GREEN — Create base NGINX configuration (`server_tokens off`, structured JSON access logs, `upstream hra_api_upstream` with `least_conn` and `keepalive 32`) in `docker/nginx/nginx.conf`, HTTP routing template (`/api/v1/*`, `/edge-health`, `/assets/*`, SPA `try_files`, blocking `/health` and `/ready`) in `docker/nginx/templates/http.conf.template`, and multi-stage image compiling `apps/web` with `VITE_API_BASE_URL=/api/v1` in `docker/nginx/Dockerfile`. (Depends on T007; Traza: FR-001, FR-002, FR-003, FR-007)
+- [x] T011 [US1] GREEN — Create isolated deployment topology in `docker/docker-compose.deploy.yml` citing `data-model.md` canonical fields `DeploymentTopology.nginx`, `DeploymentTopology.api-1`, `DeploymentTopology.api-2`, `DeploymentTopology.migrate`, `DeploymentTopology.postgres`, and `DeploymentTopology.redis` (with `edge_net` `172.28.10.0/24`, static `nginx` IP `172.28.10.10`, `data_net` `internal: true`, `max_connections=80`, pinned Redis digest, and `TRUST_PROXY=172.28.10.10`). (Depends on T009, T010; Traza: FR-001, FR-002, FR-009, FR-010, FR-013)
+- [x] T012 [US1] CHECK — Validate `docker compose -f docker/docker-compose.deploy.yml config -q` and run US1 tests in `apps/api/tests/topology/spec010-topology.test.ts` proving two-replica stateless distribution, SPA vs API `404`, and `1 × 201 + 99 × 409` concurrency integrity through NGINX, with `down -v` cleanup. (Depends on T008, T011; Traza: SC-001, SC-003)
 
 **Checkpoint US1 (MVP)**: Punto de entrada NGINX operativo, balanceando entre 2 réplicas aisladas sin afinidad y preservando integridad transaccional.
 
@@ -192,9 +192,15 @@ flowchart LR
 - **Validación local previa al push**: `vitest run --project unit` **28/28 archivos, 265/265 tests PASS** (`29.15s`, incluyendo `spec009-ci-scope.unit.test.ts` `3/3` y `spec010-deploy-config.unit.test.ts` `3/3`), `npm run lint` PASS, `npm run typecheck` PASS.
 - **Tabla de medición CI/CD (repositorio `private`; `SC-008` NO acreditado hasta medición real)**:
 
-| Métrica | Línea base (`#48114089386`, monolítico) | Primera corrida optimizada (`#48135264150`, `68aa0c3`) | Estado |
+| Métrica | Línea base (`#48114089386`, monolítico) | Pipeline optimizado validado (`#48143036694`, `8e89ead`) | Estado |
 | :--- | :--- | :--- | :--- |
-| Wall-clock time integral | `59m 07s` (`npm test` ~`52 min`) | `29m 07s` (`-50.8%`; 1 fallo en `report-global-admission.test.ts:185`) | PENDIENTE DE CI EN VERDE |
-| Wall-clock `fast-checks` | N/A (acoplado en `workspace-checks`) | Medido en `#48135264150` (PASS) | PENDIENTE DE CONSOLIDACIÓN |
-| Cobertura y hallazgos registrados | `977/977` API, `47/47` E2E | `979/980` API (`T038` **7/7 PASS**), `46` E2E PASS + `1` flaky recuperado en `spec008-real-api-fixture.spec.ts` (timeout `30000ms`; **no** ocultado con más retries) | REGISTRADO |
-| Suma minutos facturables / cuota | `59m 07s` (1 job `ubuntu-latest`) | *Consolidar suma real por job y cuota tras CI en verde* | NO ACREDITADO |
+| Wall-clock time integral | `59m 07s` (`npm test` ~`52 min`) | **`23m 03s`** (**`-61.01%`**; `SUCCESS`, `CI Summary PASS`) | MEDIDO EN VERDE |
+| Cobertura verificada | `977/977` API, `47/47` E2E | **`980/980` API** (`167/167` archivos), `I4` `4/4`, runners `10/10`, `47/47` E2E (`1` flaky recurrente en `spec008-real-api-fixture.spec.ts` por timeout `30000ms`, recuperado en retry; **no** ocultado ni aumentados retries) | VERIFICADO |
+| Suma minutos facturables / costo efectivo | `59m 07s` (1 job `ubuntu-latest`) | *Pendiente verificación de costo efectivo / cuota en repositorio `private`* | NO ACREDITADO |
+
+### Evidencia Phase 3 — US1 MVP (`T007–T012`, `12/34` tareas completadas)
+
+- **Artefactos creados**: `docker/api/Dockerfile`, `docker/nginx/Dockerfile`, `docker/nginx/nginx.conf`, `docker/nginx/templates/http.conf.template`, `docker/docker-compose.deploy.yml`, `apps/api/vitest.topology.config.ts`, `apps/api/tests/topology/spec010-topology.test.ts` y extensión de `apps/api/tests/unit/spec010-deploy-config.unit.test.ts`.
+- **Validación focalizada real (`T012`)**:
+  - `spec010-deploy-config.unit.test.ts`: **6/6 PASS** (`120ms`).
+  - `vitest run --config vitest.topology.config.ts`: **1/1 PASS** (`39.86s`): aislamiento de puertos (`api-1`, `api-2`, `postgres`, `redis` sin puertos publicados), `/edge-health` `200`, `/health` y `/ready` bloqueados (`404`), SPA `/` y `/login` `200 text/html` vs API `404 application/json`, sesiones/RBAC/MFA/CSRF sin afinidad distribuidas entre `api-1` y `api-2`, **100 contendientes → `1 × HTTP 201 + 99 × HTTP 409`** (`1` cita en PostgreSQL), y Stop/Clean `down -v` con servicios personales locales intactos.

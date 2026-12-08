@@ -175,3 +175,70 @@ describe('T001–T006 SPEC-010 externalized env template, Vitest project split a
     expect(ci).toContain('needs.docs-checks.result');
   });
 });
+
+describe('T007–T011 SPEC-010 Docker multi-stage images, NGINX routing/balancing, and isolated topology', () => {
+  const apiDockerfilePath = resolve(repoRoot, 'docker/api/Dockerfile');
+  const nginxDockerfilePath = resolve(repoRoot, 'docker/nginx/Dockerfile');
+  const nginxConfPath = resolve(repoRoot, 'docker/nginx/nginx.conf');
+  const httpTemplatePath = resolve(repoRoot, 'docker/nginx/templates/http.conf.template');
+  const deployComposePath = resolve(repoRoot, 'docker/docker-compose.deploy.yml');
+
+  it('defines multi-stage Dockerfiles for stateless API (Node 24 LTS, non-root) and NGINX + Web (/api/v1)', () => {
+    const apiDocker = readFileSync(apiDockerfilePath, 'utf8');
+    expect(apiDocker).toMatch(/FROM node:24/i);
+    expect(apiDocker).toContain('AS builder');
+    expect(apiDocker).toContain('prisma generate');
+    expect(apiDocker).toContain('USER node');
+    expect(apiDocker).toContain('dist/index.js');
+    expect(apiDocker).not.toContain('.env');
+
+    const nginxDocker = readFileSync(nginxDockerfilePath, 'utf8');
+    expect(nginxDocker).toMatch(/FROM node:24/i);
+    expect(nginxDocker).toContain('VITE_API_BASE_URL=/api/v1');
+    expect(nginxDocker).toMatch(/FROM nginx:1\.27-alpine/i);
+    expect(nginxDocker).toContain('/usr/share/nginx/html');
+  });
+
+  it('configures NGINX with least_conn, keepalive, no ip_hash, SPA vs API 404 separation, and blocked internal probes', () => {
+    const nginxConf = readFileSync(nginxConfPath, 'utf8');
+    expect(nginxConf).toContain('server_tokens off;');
+    expect(nginxConf).toContain('upstream hra_api_upstream');
+    expect(nginxConf).toContain('least_conn;');
+    expect(nginxConf).toContain('keepalive 32;');
+    expect(nginxConf).not.toContain('ip_hash');
+    expect(nginxConf).toContain('upstream_addr');
+
+    const httpTpl = readFileSync(httpTemplatePath, 'utf8');
+    expect(httpTpl).toContain('location /api/v1/');
+    expect(httpTpl).toContain('proxy_pass http://hra_api_upstream;');
+    expect(httpTpl).toContain('location = /edge-health');
+    expect(httpTpl).toContain('location = /health');
+    expect(httpTpl).toContain('location = /ready');
+    expect(httpTpl).toContain('return 404;');
+    expect(httpTpl).toContain('try_files $uri $uri/ /index.html;');
+  });
+
+  it('isolates api-1, api-2, migrate, postgres (max_connections=80), and pinned Redis behind NGINX in docker-compose.deploy.yml', () => {
+    const compose = readFileSync(deployComposePath, 'utf8');
+    expect(compose).toContain('nginx:');
+    expect(compose).toContain('api-1:');
+    expect(compose).toContain('api-2:');
+    expect(compose).toContain('migrate:');
+    expect(compose).toContain('postgres:');
+    expect(compose).toContain('redis:');
+
+    expect(compose).toContain('max_connections=80');
+    expect(compose).toContain(`image: ${PINNED_REDIS_IMAGE}`);
+    expect(compose).toContain('edge_net:');
+    expect(compose).toContain('172.28.10.0/24');
+    expect(compose).toContain('172.28.10.10');
+    expect(compose).toContain('data_net:');
+    expect(compose).toContain('internal: true');
+    expect(compose).toContain('TRUST_PROXY: ${TRUST_PROXY:-172.28.10.10}');
+    expect(compose).toContain('/ready');
+
+    // Only nginx may declare host port publishing; internal services must never publish ports
+    const portDeclarations = compose.match(/^\s+ports:\s*$/gm) ?? [];
+    expect(portDeclarations.length).toBe(1);
+  });
+});
