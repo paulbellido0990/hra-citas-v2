@@ -1,4 +1,4 @@
-/* global process, console, Buffer */
+/* global process, console, Buffer, URL */
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFileSync, appendFileSync, existsSync, readdirSync } from 'node:fs';
@@ -9,14 +9,28 @@ const { Client } = require('pg');
 const manifest = JSON.parse(readFileSync(process.env.SPEC009_MANIFEST_FILE, 'utf8'));
 const url = new URL(process.env.SPEC009_RECONCILE_DB_URL);
 const expectedDb = '/hra_test_spec009_' + manifest.runId.replaceAll('-', '').toLowerCase();
-if (!['postgres:', 'postgresql:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.pathname !== expectedDb) {
+if (
+  !['postgres:', 'postgresql:'].includes(url.protocol) ||
+  !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+  url.pathname !== expectedDb
+) {
   throw new Error('SPEC009_RECONCILE_EXCLUSIVE_DB_REQUIRED');
 }
 
 const EXPECTED_CSV_HEADERS = [
-  'entorno', 'familia', 'corte_utc', 'zona', 'desde', 'hasta',
-  'universo', 'base_fecha', 'filtros_efectivos', 'indicador',
-  'definicion', 'valor', 'unidad',
+  'entorno',
+  'familia',
+  'corte_utc',
+  'zona',
+  'desde',
+  'hasta',
+  'universo',
+  'base_fecha',
+  'filtros_efectivos',
+  'indicador',
+  'definicion',
+  'valor',
+  'unidad',
 ];
 
 function parseCsv(raw) {
@@ -30,24 +44,41 @@ function parseCsv(raw) {
     const ch = text[i];
     if (inQuotes) {
       if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else { inQuotes = false; }
-      } else { field += ch; }
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
     } else if (ch === '"') {
       if (field.length > 0) malformed++;
       inQuotes = true;
     } else if (ch === ',') {
-      row.push(field); field = '';
+      row.push(field);
+      field = '';
     } else if (ch === '\r') {
       if (text[i + 1] === '\n') i++;
-      row.push(field); rows.push(row); row = []; field = '';
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
     } else if (ch === '\n') {
-      row.push(field); rows.push(row); row = []; field = '';
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
     } else {
       field += ch;
     }
   }
   if (inQuotes) malformed++;
-  if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
   return { rows, malformed };
 }
 
@@ -59,7 +90,8 @@ const client = new Client({
 });
 await client.connect();
 try {
-  const counts = (await client.query(`
+  const counts = (
+    await client.query(`
     SELECT
       (SELECT count(*)::int FROM appointments) AS appointments,
       (SELECT count(*)::int FROM appointment_occupancies) AS occupancies,
@@ -69,8 +101,10 @@ try {
       (SELECT count(*)::int FROM referrals) AS referrals,
       (SELECT count(*)::int FROM administrative_notifications) AS notifications,
       (SELECT count(*)::int FROM security_audit_logs) AS audit_logs
-  `)).rows[0];
-  const chk = (await client.query(`
+  `)
+  ).rows[0];
+  const chk = (
+    await client.query(`
     SELECT
       (SELECT count(*)::int FROM (SELECT slot_id FROM appointment_occupancies GROUP BY slot_id HAVING count(*) > 1) d) AS dup_occ,
       (SELECT count(*)::int FROM (SELECT actor_account_id, operation, key_digest FROM appointment_receipts GROUP BY actor_account_id, operation, key_digest HAVING count(*) > 1) d) AS dup_rec,
@@ -83,7 +117,8 @@ try {
       (SELECT count(*)::int FROM appointments a WHERE a.state = 'CONFIRMED' AND NOT EXISTS (SELECT 1 FROM appointment_events ae WHERE ae.appointment_id = a.id AND ae.kind = 'CONFIRMED')) AS confirmed_no_event,
       (SELECT count(*)::int FROM appointment_receipts r JOIN appointments a ON a.id::text = r.result_projection->>'appointmentId' WHERE r.operation = 'APPOINTMENT_CONFIRM_OWN' AND NOT EXISTS (SELECT 1 FROM account_hospital_links l WHERE l.account_id = r.actor_account_id AND l.hospital_record_id = a.patient_id)) AS cross_actor_receipt,
       (SELECT count(*)::int FROM appointment_receipts r WHERE r.result_status = 201 AND (r.result_projection->>'appointmentId') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_audit_logs s WHERE s.action = 'APPOINTMENT_CONFIRMED' AND s.outcome = 'SUCCESS' AND s.target_id = r.result_projection->>'appointmentId')) AS missing_audit_receipt
-  `)).rows[0];
+  `)
+  ).rows[0];
 
   const receipts = await client.query('SELECT key_digest FROM appointment_receipts');
   const known = new Set(receipts.rows.map((r) => r.key_digest));
@@ -97,7 +132,9 @@ try {
       WHERE a.action = 'SPECIALTY_UPDATED' AND a.outcome = 'SUCCESS'
       AND a.target_id = s.id::text AND a.actor_account_id = r.actor_account_id)
   `);
-  const knownCatalog = new Set(catalogReceipts.rows.map((r) => createHash('sha256').update(r.idempotency_key).digest('hex')));
+  const knownCatalog = new Set(
+    catalogReceipts.rows.map((r) => createHash('sha256').update(r.idempotency_key).digest('hex')),
+  );
   const activeTxRow = await client.query(`
     SELECT count(*)::int AS active_tx
     FROM pg_stat_activity
@@ -107,7 +144,9 @@ try {
   `);
   const activeTransactions = activeTxRow.rows[0]?.active_tx ?? 0;
 
-  const lines = readFileSync(process.env.SPEC009_LEDGER_FILE, 'utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const lines = readFileSync(process.env.SPEC009_LEDGER_FILE, 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0);
   const events = lines.map((l) => JSON.parse(l));
 
   // Build unique mutation attempt map (EMIT + optional FIN + existing RECONCILE)
@@ -189,7 +228,9 @@ try {
   let csvUnauthorizedLeaks = 0;
   const csvDir = join(manifest.runDirectory, 'csv-exports');
   if (existsSync(csvDir)) {
-    for (const file of readdirSync(csvDir).filter((f) => f.endsWith('.json')).sort()) {
+    for (const file of readdirSync(csvDir)
+      .filter((f) => f.endsWith('.json'))
+      .sort()) {
       const item = JSON.parse(readFileSync(join(csvDir, file), 'utf8'));
       csvExportsChecked++;
       const rawBuf = item.csvBodyBase64
@@ -208,7 +249,11 @@ try {
       }
       const { rows, malformed } = parseCsv(rawText);
       csvMalformedRows += malformed;
-      if (rows.length < 2 || rows[0].length !== EXPECTED_CSV_HEADERS.length || rows[0].some((c, i) => c !== EXPECTED_CSV_HEADERS[i])) {
+      if (
+        rows.length < 2 ||
+        rows[0].length !== EXPECTED_CSV_HEADERS.length ||
+        rows[0].some((c, i) => c !== EXPECTED_CSV_HEADERS[i])
+      ) {
         csvMalformedRows++;
         continue;
       }
@@ -216,10 +261,14 @@ try {
       const vals = new Map();
       for (let r = 1; r < rows.length; r++) {
         const cols = rows[r];
-        if (cols.length !== EXPECTED_CSV_HEADERS.length) { csvMalformedRows++; continue; }
+        if (cols.length !== EXPECTED_CSV_HEADERS.length) {
+          csvMalformedRows++;
+          continue;
+        }
         if (cols[1] !== item.family) csvUnauthorizedLeaks++;
         const dk = `${cols[1]}|${cols[6]}|${cols[7]}|${cols[8]}|${cols[9]}`;
-        if (seen.has(dk)) csvDuplicateRows++; else seen.add(dk);
+        if (seen.has(dk)) csvDuplicateRows++;
+        else seen.add(dk);
         const num = Number(cols[11]);
         if (Number.isFinite(num)) {
           const vk = `${cols[6]}|${cols[9]}`;
@@ -229,12 +278,14 @@ try {
       if (item.family === 'appointments') {
         const vt = vals.get('citas|total_visible');
         if (vt === undefined || vt < 0 || vt > counts.appointments) csvCountMismatches++;
-        else if (item.expectedVisibleTotal !== undefined && vt !== item.expectedVisibleTotal) csvCountMismatches++;
+        else if (item.expectedVisibleTotal !== undefined && vt !== item.expectedVisibleTotal)
+          csvCountMismatches++;
       } else {
         const te = Array.from(vals.entries()).find(([k]) => k.endsWith('|total'));
         const tv = te ? te[1] : undefined;
         if (tv === undefined || tv < 0 || tv > counts.referrals) csvCountMismatches++;
-        else if (item.expectedVisibleTotal !== undefined && tv !== item.expectedVisibleTotal) csvCountMismatches++;
+        else if (item.expectedVisibleTotal !== undefined && tv !== item.expectedVisibleTotal)
+          csvCountMismatches++;
       }
     }
   }
@@ -287,16 +338,19 @@ try {
     integrity.csvDuplicateRows +
     integrity.csvCountMismatches +
     integrity.csvUnauthorizedLeaks;
-  console.log(JSON.stringify({
-    runId: manifest.runId,
-    reconciledAtUtc: now,
-    integrityOutcome: violations > 0 ? 'VIOLATION' : unresolvedAttempts > 0 ? 'PENDING' : 'RESOLVED',
-    appended: appended.length,
-    violations,
-    unresolvedAttempts,
-    pendingAttempts,
-    integrity,
-  }));
+  console.log(
+    JSON.stringify({
+      runId: manifest.runId,
+      reconciledAtUtc: now,
+      integrityOutcome:
+        violations > 0 ? 'VIOLATION' : unresolvedAttempts > 0 ? 'PENDING' : 'RESOLVED',
+      appended: appended.length,
+      violations,
+      unresolvedAttempts,
+      pendingAttempts,
+      integrity,
+    }),
+  );
 } finally {
   await client.end();
 }

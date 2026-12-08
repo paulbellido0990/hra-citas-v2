@@ -399,7 +399,9 @@ export async function reconcileSpec009LedgerAgainstSql(
         AND a.target_id = s.id::text AND a.actor_account_id = r.actor_account_id)
     `);
     const knownCatalogReceipts = new Set(
-      catalogReceiptRows.rows.map((r) => createHash('sha256').update(r.idempotency_key).digest('hex')),
+      catalogReceiptRows.rows.map((r) =>
+        createHash('sha256').update(r.idempotency_key).digest('hex'),
+      ),
     );
 
     const activeTxRow = await client.query<{ active_tx: number }>(`
@@ -546,7 +548,11 @@ export async function reconcileSpec009LedgerAgainstSql(
     return {
       runId,
       reconciledAtUtc,
-      integrityOutcome: hasViolation ? 'VIOLATION' : unresolvedAttempts > 0 ? 'PENDING' : 'RESOLVED',
+      integrityOutcome: hasViolation
+        ? 'VIOLATION'
+        : unresolvedAttempts > 0
+          ? 'PENDING'
+          : 'RESOLVED',
       integrity,
       reconcileEvents,
       mergedAttempts: merged.attempts,

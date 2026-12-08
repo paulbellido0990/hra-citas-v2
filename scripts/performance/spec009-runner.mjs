@@ -121,8 +121,7 @@ function evaluateClockBrackets(brackets) {
     if (drift > maxDriftMs) maxDriftMs = drift;
     if (drift > MAX_ALLOWED_DRIFT_MS) jumped = true;
   }
-  const accredited =
-    !jumped && !regressed && !uncertain && maxDriftMs <= MAX_ALLOWED_DRIFT_MS;
+  const accredited = !jumped && !regressed && !uncertain && maxDriftMs <= MAX_ALLOWED_DRIFT_MS;
   return {
     accredited,
     jumped,
@@ -321,7 +320,7 @@ try {
     parseAndPersistMs = Number(process.hrtime.bigint() - parseStartNs) / 1e6;
     const runDurationMs = Number(process.hrtime.bigint() - runStartNs) / 1e6;
     const effectiveDemandOpsPerSec =
-      runDurationMs > 0 ? Number(((rawLinesCount / 2) / (runDurationMs / 1000)).toFixed(3)) : 0;
+      runDurationMs > 0 ? Number((rawLinesCount / 2 / (runDurationMs / 1000)).toFixed(3)) : 0;
     const metrics = {
       mode: collectorMode,
       runDurationMs: Number(runDurationMs.toFixed(3)),

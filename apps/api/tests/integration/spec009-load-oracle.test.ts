@@ -587,7 +587,15 @@ describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
             };
             const { stdout: recOut } = await execFileAsync(
               pwshBinary(),
-              ['-NoProfile', '-File', harnessScript, '-Mode', 'Reconcile', '-Manifest', manifestPath],
+              [
+                '-NoProfile',
+                '-File',
+                harnessScript,
+                '-Mode',
+                'Reconcile',
+                '-Manifest',
+                manifestPath,
+              ],
               { env, timeout: 30_000 },
             );
             const recSummary = JSON.parse(recOut.trim()) as {

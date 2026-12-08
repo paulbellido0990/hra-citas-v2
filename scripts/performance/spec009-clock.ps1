@@ -16,11 +16,11 @@ $brackets = New-Object System.Collections.Generic.List[object]
 
 if (-not [string]::IsNullOrWhiteSpace($InputBracketsBase64)) {
     $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($InputBracketsBase64))
-    $parsed = @($decoded | ConvertFrom-Json)
-    foreach ($item in $parsed) { $brackets.Add($item) }
+    $parsed = ConvertFrom-Json -InputObject $decoded
+    foreach ($item in @($parsed | ForEach-Object { $_ })) { $brackets.Add($item) }
 } elseif (-not [string]::IsNullOrWhiteSpace($InputBracketsJson)) {
-    $parsed = @($InputBracketsJson | ConvertFrom-Json)
-    foreach ($item in $parsed) { $brackets.Add($item) }
+    $parsed = ConvertFrom-Json -InputObject $InputBracketsJson
+    foreach ($item in @($parsed | ForEach-Object { $_ })) { $brackets.Add($item) }
 } else {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $cleanCollected = 0
