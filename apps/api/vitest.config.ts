@@ -22,6 +22,7 @@ const isolated = [
   'tests/integration/spec009-fixture-validity.test.ts',
   'tests/integration/spec009-runners-real.test.ts',
 ];
+
 export default defineConfig({
   envDir: false,
   test: {
@@ -31,11 +32,21 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          name: 'api',
-          include: ['tests/**/*.test.ts'],
-          exclude: [...configDefaults.exclude, ...isolated],
+          name: 'unit',
+          include: ['tests/unit/**/*.test.ts'],
+          exclude: [...configDefaults.exclude],
           maxWorkers: Math.min(2, availableParallelism()),
           sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'api',
+          include: ['tests/contract/**/*.test.ts', 'tests/integration/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, ...isolated],
+          maxWorkers: Math.min(2, availableParallelism()),
+          sequence: { groupOrder: 1 },
         },
       },
       {
@@ -45,7 +56,7 @@ export default defineConfig({
           include: isolated,
           fileParallelism: false,
           maxWorkers: 1,
-          sequence: { groupOrder: 1 },
+          sequence: { groupOrder: 2 },
         },
       },
     ],
