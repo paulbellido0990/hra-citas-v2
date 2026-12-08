@@ -888,3 +888,32 @@ La evidencia histórica fue recuperada mediante **lectura**, no mediante una eje
 - `scripts/performance/spec009-evidence.ps1`
 - `scripts/performance/spec009.ps1`
 - `specs/009-cache-and-scaling/tasks.md`
+
+### Cierre de bloqueos I4 — SPEC-009 (local, pre-CI integral; commits `aa3197d`..HEAD)
+
+Se resolvieron y acreditaron causalmente los cuatro bloqueos consolidados (`Windows/PS5`, `k6`, `Reloj/Colector` y `Reconcile`), manteniendo `T061–T095` sin marcar `[ ]` hasta autorización de push y CI integral. Sin campañas intensivas, sin `T096`, sin cambios en migraciones `0001–0022`, `performance.schema.json` ni custodia original Windows (`resources=20`).
+
+#### Matriz consolidada I4 (13 escenarios `quickstart.md §7`)
+
+| # | Requisito (`quickstart.md §7`) | Prueba / mecanismo | Evidencia real | Resultado |
+| --- | --- | --- | --- | --- |
+| 1 | Provisión parcial | Setup T007–T009 (`spec009-finalization.test.ts` + recovery de intents Docker) | Antecedente reutilizado (CI `47439653655` 14/14 PASS) | **ACREDITADO (R)** |
+| 2 | Segunda API no inicia | T032/T033 rollback 2 APIs (`0` procesos/listeners/backends) | Antecedente reutilizado (CI `47439653655` PASS) | **ACREDITADO (R)** |
+| 3 | Generador `k6` cae después de `EMIT` | `spec009-i4-closures.test.ts` (`I4 #3`): `k6 2.4.0` real + `PROCESS_CREATED` (`pid`, `linux:*`, `sha256`) + `SIGKILL` tras barrera HTTP | `EMIT` preservado sin `FIN`, `Collect` clasifica `censoredCount>=1`/`T>=1`, `Stop` cierra con `0` huérfanos (`4364ms` PASS) | **ACREDITADO** |
+| 4 | `FIN` posterior al corte | `spec009-i4-closures.test.ts` (`I4 #4`): barrera HTTP real retenida hasta cruzar `windowCutUtc` con `k6 2.4.0` | `cohortCount>=1`, `lateFinCount>=1`, `runtimeClockWatch.accredited=true` (`7629ms` PASS) | **ACREDITADO** |
+| 5 | `ACCEPT` fallido y cierre independiente | Caso focal `C` (`spec009-finalization.test.ts`) + `spec009-i4-closures.test.ts` (`Stop` sin `ACCEPT`) | `Stop`/`Clean` independientes del veredicto (`PASS`) | **ACREDITADO** |
+| 6 | PG cae / commit incierto con `EMIT` sin `FIN` | `spec009-load-oracle.test.ts` (PG16 real + 2 APIs + `spec009.ps1 -Mode Reconcile/Stop/Clean`): caída tras commit (`EMIT.idempotencyDigest` -> `CONFIRMED`, preserva `T`), caída antes de commit (`NOT_CONFIRMED`), tx abierta `pg_stat_activity` y ausencia de digest (`UNRESOLVED`/`PENDING`, nunca `NOT_CONFIRMED`) | `2/2 PASS` (`31601ms`): `custody.json` activada, `Stop` ok, `Clean` rechaza con `SPEC009_CUSTODY_ACTIVE` | **ACREDITADO** |
+| 7 | Checkout tardío | `resource-admission` / `I2` y cierre remoto | Antecedente reutilizado (CI `47439653655` 9/9 PASS) | **ACREDITADO (R)** |
+| 8 | `Stop` repetido | T009 idempotencia de `Stop` sin renovar plazos ni propiedad | Antecedente reutilizado (CI `47439653655` PASS) | **ACREDITADO (R)** |
+| 9 | `Clean` con manifiesto ajeno | `spec009-harness.unit.test.ts` + guardas de propiedad | `4/4 PASS` Windows/PS5 y `4/4 PASS` WSL2/PS7 | **ACREDITADO** |
+| 10 | `Clean` con evidencia pendiente (Windows/PS5 y WSL2/PS7) | `Invoke-Spec009NodeChild` (`ProcessStartInfo`) + `spec009-reconcile.mjs` + `spec009-clock.ps1` (unwrapping PS5); `spec009-harness.unit.test.ts` y `spec009-evidence.unit.test.ts` | Windows/PS5 `46/46 PASS` (`15.12s`); WSL2/PS7 `8/8 PASS` (`7.91s`); custodia activa antes de fallo nativo, `Stop` ok, `Clean` rechaza | **ACREDITADO** |
+| 11 | Auditoría saturada | Antecedentes U1/I2 (`guard-lifecycle` 16/16 PASS) | Antecedente reutilizado (CI `47439653655` 16/16 PASS) | **ACREDITADO (R)** |
+| 12 | Recolector fallido/saturado + overhead controlado | `spec009-i4-closures.test.ts` (`I4 #12`): `SPEC009_COLLECTOR_FAIL_AFTER=1` preserva `runner-console.ndjson`, marca `collectorFailed=true`/`droppedCollectorEvents>=1`, `Collect` invalida (`COLLECTOR_FAILURE_OR_LOSS`). Comparación controlada `baseline` vs `full` (`20222ms` PASS) | Baseline: `runDurationMs=2393.274ms`, `parseAndPersistMs=0.076ms`, `peakBufferedLines=4`, `effectiveDemandOpsPerSec=0.836`; Full: `runDurationMs=2439.709ms`, `parseAndPersistMs=0.241ms`, `peakBufferedLines=4`, `effectiveDemandOpsPerSec=0.820`, `0` errores/`0` pérdidas (sin umbrales inventados) | **ACREDITADO** |
+| 13 | Supervisor interrumpido y reanudado (incluyendo `k6` vivo) | `spec009-i4-closures.test.ts` (`I4 #13`): `SIGKILL` al supervisor `pwsh` con `k6` vivo; `Mode Stop` fresco valida identidad exacta y mata `runner-supervisor` + `k6` + hijos (`Stop-Spec009ChildProcesses`) | `PROCESS_CLOSED_PROVEN` + `STOPPED` + `0` procesos `k6` huérfanos (`3407ms` PASS) | **ACREDITADO** |
+
+#### Vigilancia continua de reloj durante `Run` (T077/T079)
+
+- `scripts/performance/spec009-runner.mjs` ejecuta muestreo bracketed (`hrtime.bigint` -> `Date.now` -> `hrtime.bigint`, `MaxReadWidthMs=20`, `MaxAllowedDriftMs=250`) durante `Run` y persiste `clock-watch.json` (`retrospectiveTimestampAdjustment=false`).
+- `scripts/performance/spec009-collect.mjs` y `apps/api/tests/load/spec009-ledger.js` combinan `manifest.clock` y `clock-watch.json`, rechazando saltos (`+300ms`), regresiones e incertidumbre (`>20ms`) sin modificar retrospectivamente ningún timestamp del ledger (`spec009-i4-closures.test.ts` `I4 #12`, PASS).
+- Verificaciones finales: `npm run lint` PASS (`0` errores), `tsc --noEmit` API/Web y `tsc -p apps/api/tsconfig.build.json` PASS, `0` contenedores/volúmenes SPEC-009, `ORPHAN_K6=0`, custodia original Windows intacta (`resources=20`), servicios personales intactos.
+
