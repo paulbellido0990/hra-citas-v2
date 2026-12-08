@@ -41,6 +41,13 @@ if [ -n "$PROJECT_NAME" ]; then
 fi
 COMPOSE_ARGS+=(-f "$COMPOSE_FILE" --env-file "$ENV_FILE")
 
+# Verify target database contains exclusively synthetic accounts
+NON_SYNTHETIC="$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -tA -c "SELECT count(*)::int FROM digital_accounts WHERE email NOT LIKE '%@synthetic.hra.local';" | tr -d '\r')"
+if [ "${NON_SYNTHETIC:-1}" != "0" ]; then
+  echo "BACKUP_BLOCKED: non-synthetic accounts detected (${NON_SYNTHETIC}); aborting RF-062 backup" >&2
+  exit 5
+fi
+
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_ID="hra-synthetic-${STAMP}-$$"
 DUMP_FILE="${BACKUP_ID}.dump"
@@ -48,18 +55,17 @@ DUMP_PATH="${OUTPUT_DIR}/${DUMP_FILE}"
 MANIFEST_PATH="${OUTPUT_DIR}/${BACKUP_ID}.manifest.json"
 CREATED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# Create consistent snapshot dump using PostgreSQL REPEATABLE READ transaction (pg_dump custom format)
-docker compose "${COMPOSE_ARGS[@]}" exec -T postgres \
-  pg_dump -U "$PG_USER" -d "$PG_DB" --format=custom --no-owner --no-privileges --lock-wait-timeout=15000 \
-  > "$DUMP_PATH"
-
-# Verify archive readability immediately via pg_restore --list inside postgres container
-docker compose "${COMPOSE_ARGS[@]}" exec -T postgres pg_restore --list < "$DUMP_PATH" >/dev/null
-
-# Collect consistent migration and critical table counts inside one REPEATABLE READ read-only transaction
-META_LINE="$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -tA <<'SQL'
+# Shared PostgreSQL REPEATABLE READ snapshot between pg_dump (--snapshot) and manifest metadata/counts
+# Uses single psql session: \g exports snapshot ID to file, \! runs pg_dump synchronously on that exact snapshot,
+# then the same open transaction reads _prisma_migrations and table counts before COMMIT.
+IN_CONTAINER_TMP="/tmp/${BACKUP_ID}"
+META_LINE="$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres sh -eu -c "
+  rm -rf '${IN_CONTAINER_TMP}' && mkdir -p '${IN_CONTAINER_TMP}'
+  psql -U '${PG_USER}' -d '${PG_DB}' -v ON_ERROR_STOP=1 -tA <<SQL
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
-SELECT
+SELECT pg_export_snapshot() \g ${IN_CONTAINER_TMP}/snap.id
+\\! pg_dump -U '${PG_USER}' -d '${PG_DB}' --snapshot=\"\$(tr -d ' \r\n' < ${IN_CONTAINER_TMP}/snap.id)\" --format=custom --no-owner --no-privileges --lock-wait-timeout=15000 -f '${IN_CONTAINER_TMP}/snapshot.dump'
+SELECT 'META:' ||
   (SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, migration_name DESC LIMIT 1)
   || '|' || (SELECT count(*)::int FROM _prisma_migrations WHERE finished_at IS NOT NULL)
   || '|' || (SELECT count(*)::int FROM digital_accounts)
@@ -69,8 +75,14 @@ SELECT
   || '|' || (SELECT count(*)::int FROM security_audit_logs);
 COMMIT;
 SQL
-)"
-META_LINE="$(echo "$META_LINE" | grep '|' | tail -n 1 | tr -d '\r')"
+  pg_restore --list '${IN_CONTAINER_TMP}/snapshot.dump' >/dev/null
+" | grep '^META:' | tail -n 1 | sed 's/^META://' | tr -d '\r')"
+
+docker compose "${COMPOSE_ARGS[@]}" exec -T postgres cat "${IN_CONTAINER_TMP}/snapshot.dump" > "$DUMP_PATH"
+docker compose "${COMPOSE_ARGS[@]}" exec -T postgres rm -rf "${IN_CONTAINER_TMP}" >/dev/null 2>&1 || true
+
+# Verify archive readability on host-side copy via pg_restore --list
+docker compose "${COMPOSE_ARGS[@]}" exec -T postgres pg_restore --list < "$DUMP_PATH" >/dev/null
 
 IFS='|' read -r LATEST_MIGRATION MIGRATION_COUNT CNT_ACCOUNTS CNT_APPOINTMENTS CNT_SCHEDULES CNT_REFERRALS CNT_AUDIT <<< "$META_LINE"
 
@@ -83,6 +95,7 @@ cat > "$MANIFEST_PATH" <<JSON
   "backupId": "${BACKUP_ID}",
   "createdAtUtc": "${CREATED_UTC}",
   "syntheticOnly": true,
+  "sharedSnapshot": true,
   "database": "${PG_DB}",
   "dumpFile": "${DUMP_FILE}",
   "dumpBytes": ${DUMP_BYTES},
