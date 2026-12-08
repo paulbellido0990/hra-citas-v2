@@ -35,6 +35,7 @@ server {
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Correlation-Id $hra_correlation_id;
     proxy_connect_timeout 2s;
     proxy_send_timeout 10s;
     proxy_read_timeout 15s;
@@ -42,6 +43,7 @@ server {
     proxy_next_upstream_tries 2;
     proxy_next_upstream_timeout 4s;
     proxy_intercept_errors off;
+    error_page 413 = @api_payload_too_large;
     error_page 502 504 = @api_unavailable;
     proxy_pass http://hra_api_upstream;
   }
@@ -55,29 +57,48 @@ server {
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Correlation-Id $hra_correlation_id;
     proxy_connect_timeout 2s;
     proxy_send_timeout 10s;
     proxy_read_timeout 15s;
     proxy_next_upstream off;
     proxy_intercept_errors off;
+    error_page 413 = @api_payload_too_large;
     error_page 502 504 = @api_unavailable;
     proxy_pass http://hra_api_upstream;
+  }
+
+  location @api_payload_too_large {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    add_header X-Correlation-Id $hra_correlation_id always;
+    return 413 '{"error":{"code":"PAYLOAD_TOO_LARGE","message":"La solicitud excede el tamano maximo permitido."}}';
   }
 
   location @api_unavailable {
     default_type application/json;
     add_header Cache-Control "no-store" always;
+    add_header X-Correlation-Id $hra_correlation_id always;
     return 503 '{"error":{"code":"SERVICE_UNAVAILABLE","message":"El servicio no esta disponible temporalmente. Intente nuevamente."}}';
   }
 
   location /assets/ {
     expires 1y;
     add_header Cache-Control "public, max-age=31536000, immutable" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
     try_files $uri =404;
   }
 
   location / {
     add_header Cache-Control "no-cache" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
     try_files $uri $uri/ /index.html;
   }
 }

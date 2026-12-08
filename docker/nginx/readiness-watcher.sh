@@ -61,7 +61,13 @@ reconcile() {
       active=0
     fi
 
-    printf '%s:%s:%s\n' "${ip:-none}" "$streak" "$active" > "$state_file"
+    cur_ip="${ip:-none}"
+    if [ "$cur_ip" != "$prev_ip" ] || [ "$streak" != "$prev_streak" ] || [ "$active" != "$prev_active" ]; then
+      printf '{"event":"READINESS_TRANSITION","host":"%s","ip":"%s","streak":%s,"active":%s}\n' \
+        "$host" "$cur_ip" "$streak" "$active" >&2
+    fi
+
+    printf '%s:%s:%s\n' "$cur_ip" "$streak" "$active" > "$state_file"
     if [ "$active" = "1" ] && [ -n "$ip" ]; then
       printf 'server %s:%s max_fails=2 fail_timeout=5s;\n' "$ip" "$PORT" >> "$TMP_FILE"
       active_count=$((active_count + 1))
@@ -75,8 +81,9 @@ reconcile() {
   if [ ! -f "$UPSTREAM_FILE" ] || ! cmp -s "$TMP_FILE" "$UPSTREAM_FILE"; then
     mv -f "$TMP_FILE" "$UPSTREAM_FILE"
     if [ "$bootstrap" = "0" ]; then
-      if nginx -t >/dev/null 2>&1; then
-        nginx -s reload >/dev/null 2>&1 || true
+      if ! nginx -t >/dev/null 2>&1 || ! nginx -s reload >/dev/null 2>&1; then
+        printf '{"event":"READINESS_RELOAD_FAILED","file":"%s"}\n' "$UPSTREAM_FILE" >&2
+        exit 1
       fi
     fi
   else
