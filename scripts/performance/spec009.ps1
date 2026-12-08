@@ -156,7 +156,7 @@ switch ($Mode) {
                     $env:SPEC009_BOUNDED_ITERATIONS = [string]$BoundedIterations
                     $nodeBin = Get-Spec009NodeBinary
                     $nodeFull = if (Test-Path -LiteralPath $nodeBin) { [IO.Path]::GetFullPath($nodeBin) } else { (Get-Command $nodeBin -ErrorAction Stop).Source }
-                    $nodeDigest = Get-Spec009FileDigest -Path $nodeFull
+                    $nodeDigest = (Get-FileHash -LiteralPath $nodeFull -Algorithm SHA256).Hash.ToLowerInvariant()
                     $supIncarnation = 'runner-supervisor-' + $Profile + '-' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
                     $env:SPEC009_SUPERVISOR_INCARNATION = $supIncarnation
                     Write-Spec009Event -Manifest $run -Context $context -Type 'PROCESS_INTENT' -Data @{

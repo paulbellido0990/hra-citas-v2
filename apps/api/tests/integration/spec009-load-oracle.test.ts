@@ -296,6 +296,7 @@ describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
               emittedAtUtc: '2026-12-04T12:00:08.000Z',
               legitimacy: { legitimate: true, source: 'LEGITIMATE' },
               correlationId: randomUUID(),
+              idempotencyDigest: '0'.repeat(64),
             };
             writeFileSync(
               join(runDir, 'ledger.ndjson'),
@@ -369,6 +370,261 @@ describe('T076/T078/T079 independent SQL reconciliation oracle (A2/I4)', () => {
             rmSync(runDir, { recursive: true, force: true });
           }
         } finally {
+          await apis.close();
+        }
+      },
+      { redis: true, twoApis: true },
+    );
+  }, 120_000);
+
+  it('I4 Reconcile uses EMIT idempotencyDigest without FIN (crash before/after commit) and enforces UNRESOLVED/PENDING + custody under durable uncertainty', async () => {
+    const { Client } = await import('pg');
+    const { evaluateRunLedger } = await import('../load/spec009-ledger.js');
+    await withSpec009GenerationDatabase(
+      async (f) => {
+        let actors!: Awaited<ReturnType<typeof seedSpec009Actors>>;
+        const apis = await startSpec009TwoApis(f, {
+          cacheMode: 'shared',
+          prepare: async () => {
+            actors = await seedSpec009Actors(f, 2);
+          },
+        });
+        const runDir = mkdtempSync(join(tmpdir(), 'spec009-i4-reconcile-'));
+        try {
+          const offer = await publishSpec009Offer(f, apis, actors);
+          const booked = await spec009Exchange(
+            apis.instances[0]!,
+            actors.patient.cookie,
+            '/appointments',
+            'POST',
+            { targetSlotId: offer.slots[0]!.id, modality: 'SIS', confirmed: true },
+          );
+          expect(booked.status).toBe(201);
+          const appointmentId = booked.body.appointmentId as string;
+          const receiptRow = (
+            await f.client.query<{ key_digest: string }>(
+              `SELECT key_digest FROM appointment_receipts
+               WHERE result_projection->>'appointmentId' = $1 LIMIT 1`,
+              [appointmentId],
+            )
+          ).rows[0]!;
+
+          // 1) Crash AFTER real SQL commit (EMIT with real idempotencyDigest, NO FIN)
+          // 2) Crash BEFORE real SQL commit (EMIT with uncommitted idempotencyDigest, NO FIN)
+          const beforeAfterEvents: LedgerEvent[] = [
+            {
+              type: 'EMIT',
+              attemptId: { runId: f.runId, actorOpaque: 'crash-after-commit', ordinal: 1 },
+              operationId: 'confirmOwnAppointment',
+              category: 'M',
+              instanceId: apis.instances[0]!.instanceId,
+              emittedAtUtc: '2026-12-04T12:00:05.000Z',
+              legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+              idempotencyDigest: receiptRow.key_digest,
+            },
+            {
+              type: 'EMIT',
+              attemptId: { runId: f.runId, actorOpaque: 'crash-before-commit', ordinal: 1 },
+              operationId: 'confirmOwnAppointment',
+              category: 'M',
+              instanceId: apis.instances[0]!.instanceId,
+              emittedAtUtc: '2026-12-04T12:00:06.000Z',
+              legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+              idempotencyDigest: 'f'.repeat(64),
+            },
+          ];
+
+          const report = await reconcileSpec009LedgerAgainstSql(
+            f.connection,
+            f.runId,
+            beforeAfterEvents,
+          );
+          expect(report.integrityOutcome).toBe('RESOLVED');
+          const afterAttempt = report.mergedAttempts.find(
+            (a) => a.actorOpaque === 'crash-after-commit',
+          )!;
+          const beforeAttempt = report.mergedAttempts.find(
+            (a) => a.actorOpaque === 'crash-before-commit',
+          )!;
+          expect(afterAttempt.durableOutcome).toBe('CONFIRMED');
+          expect(afterAttempt.censored).toBe(true);
+          expect(afterAttempt.acceptanceClass).toBe('T');
+          expect(beforeAttempt.durableOutcome).toBe('NOT_CONFIRMED');
+          expect(beforeAttempt.censored).toBe(true);
+          expect(beforeAttempt.acceptanceClass).toBe('T');
+
+          // Confirm evaluateRunLedger preserves T even after favorable RECONCILE
+          const evalAfter = evaluateRunLedger([...beforeAfterEvents, ...report.reconcileEvents], {
+            windowStartUtc: '2026-12-04T12:00:00.000Z',
+            windowCutUtc: '2026-12-04T12:01:00.000Z',
+            clock: { accredited: true, maxDriftMs: 0, jumped: false, regressed: false },
+            expectedRunId: f.runId,
+          });
+          expect(evalAfter.censoredCount).toBe(2);
+          expect(evalAfter.counts.T).toBe(2);
+
+          // 3) Durable uncertainty: active in-flight SQL transaction + missing FIN
+          // Must NEVER declare NOT_CONFIRMED -> UNRESOLVED + PENDING + custody active!
+          const inflightClient = new Client({ connectionString: f.connection });
+          await inflightClient.connect();
+          try {
+            await inflightClient.query('BEGIN');
+            await inflightClient.query('SELECT 1');
+
+            const uncertainEvents: LedgerEvent[] = [
+              {
+                type: 'EMIT',
+                attemptId: { runId: f.runId, actorOpaque: 'inflight-tx-actor', ordinal: 1 },
+                operationId: 'confirmOwnAppointment',
+                category: 'M',
+                instanceId: apis.instances[0]!.instanceId,
+                emittedAtUtc: '2026-12-04T12:00:07.000Z',
+                legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+                idempotencyDigest: 'e'.repeat(64),
+              },
+              {
+                type: 'EMIT',
+                attemptId: { runId: f.runId, actorOpaque: 'missing-digest-actor', ordinal: 1 },
+                operationId: 'confirmOwnAppointment',
+                category: 'M',
+                instanceId: apis.instances[0]!.instanceId,
+                emittedAtUtc: '2026-12-04T12:00:08.000Z',
+                legitimacy: { legitimate: true, source: 'LEGITIMATE' },
+              },
+            ];
+
+            const pendingReport = await reconcileSpec009LedgerAgainstSql(
+              f.connection,
+              f.runId,
+              uncertainEvents,
+            );
+            expect(pendingReport.integrityOutcome).toBe('PENDING');
+            expect(pendingReport.integrity.activeTransactions).toBeGreaterThanOrEqual(1);
+            expect(pendingReport.integrity.unresolvedAttempts).toBe(2);
+            for (const rec of pendingReport.reconcileEvents) {
+              expect(rec.durableOutcome).toBe('UNRESOLVED');
+            }
+
+            // Exercise real spec009.ps1 -Mode Reconcile -> custody active -> Stop ok -> Clean refused
+            const owner = 'spec009-i4-uncertainty';
+            const secretFile = join(runDir, 'credentials.json');
+            writeFileSync(secretFile, '{}', 'utf8');
+            const manifestObj = {
+              manifestVersion: 1,
+              runId: f.runId,
+              owner,
+              codeSha: 'a'.repeat(40),
+              configurationSha: 'a'.repeat(64),
+              origin: `http://${apis.instances[0]!.host}:${apis.instances[0]!.port}`,
+              runDirectory: runDir,
+              secretFile,
+              environment: { NODE_ENV: 'test', source: 'explicit', loadDotEnv: false },
+              topology: { instances: 2 },
+              phases: { warmupSeconds: 1, effectiveSeconds: 10, drainMs: 1000 },
+              windows: {
+                startUtc: '2026-12-04T12:00:00.000Z',
+                cutUtc: '2026-12-04T12:01:00.000Z',
+              },
+              clock: { accredited: true, maxDriftMs: 0, jumped: false, regressed: false },
+              closure: {
+                retentionDays: 7,
+                stopIndependentOfAccept: true,
+                preservePendingEvidence: true,
+              },
+              versions: {
+                node: '24.23.0',
+                postgres: '16.8',
+                redis: '8.12.0',
+                redisClient: '6.4.0',
+                k6: '2.4.0',
+              },
+              resources: {
+                postgres: {
+                  runId: f.runId,
+                  owner,
+                  exclusive: true,
+                  incarnation: randomUUID(),
+                  host: '127.0.0.1',
+                  port: Number(new URL(f.connection).port),
+                  database: `hra_test_spec009_${f.runId.replaceAll('-', '')}`,
+                  container: `spec009-${f.runId}-pg`,
+                },
+                redis: {
+                  runId: f.runId,
+                  owner,
+                  exclusive: true,
+                  incarnation: randomUUID(),
+                  host: '127.0.0.1',
+                  port: 54729,
+                  database: 0,
+                  namespace: `hra:spec009:${f.runId}:v1`,
+                  container: `spec009-${f.runId}-redis`,
+                },
+                apis: apis.instances.map((inst) => ({
+                  runId: f.runId,
+                  owner,
+                  exclusive: true,
+                  incarnation: inst.instanceId,
+                  host: inst.host,
+                  port: inst.port,
+                })),
+              },
+            };
+            const manifestPath = join(runDir, 'manifest.json');
+            writeFileSync(manifestPath, JSON.stringify(manifestObj), 'utf8');
+            writeFileSync(
+              join(runDir, 'ledger.ndjson'),
+              uncertainEvents.map((e) => JSON.stringify(e)).join('\n') + '\n',
+              'utf8',
+            );
+
+            const env = {
+              ...process.env,
+              NODE_ENV: 'test',
+              SPEC009_RUN_ID: f.runId,
+              SPEC009_OWNER: owner,
+              SPEC009_RECONCILE_DB_URL: f.connection,
+            };
+            const { stdout: recOut } = await execFileAsync(
+              pwshBinary(),
+              ['-NoProfile', '-File', harnessScript, '-Mode', 'Reconcile', '-Manifest', manifestPath],
+              { env, timeout: 30_000 },
+            );
+            const recSummary = JSON.parse(recOut.trim()) as {
+              integrityOutcome: string;
+              unresolvedAttempts: number;
+            };
+            expect(recSummary.integrityOutcome).toBe('PENDING');
+            expect(recSummary.unresolvedAttempts).toBe(2);
+            expect(existsSync(join(runDir, 'custody.json'))).toBe(true);
+
+            // Stop MUST succeed even while custody is active
+            await execFileAsync(
+              pwshBinary(),
+              ['-NoProfile', '-File', harnessScript, '-Mode', 'Stop', '-Manifest', manifestPath],
+              { env, timeout: 30_000 },
+            );
+
+            // Clean MUST refuse while custody is active
+            let cleanErr = '';
+            try {
+              await execFileAsync(
+                pwshBinary(),
+                ['-NoProfile', '-File', harnessScript, '-Mode', 'Clean', '-Manifest', manifestPath],
+                { env, timeout: 30_000 },
+              );
+            } catch (err) {
+              const e = err as { stderr?: string; stdout?: string; message?: string };
+              cleanErr = `${e.stderr ?? ''}${e.stdout ?? ''}${e.message ?? ''}`;
+            }
+            expect(cleanErr).toContain('SPEC009_CUSTODY_ACTIVE');
+            expect(existsSync(join(runDir, 'ledger.ndjson'))).toBe(true);
+          } finally {
+            await inflightClient.query('ROLLBACK').catch(() => {});
+            await inflightClient.end();
+          }
+        } finally {
+          rmSync(runDir, { recursive: true, force: true });
           await apis.close();
         }
       },
