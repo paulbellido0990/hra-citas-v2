@@ -1,0 +1,382 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import uuid
+
+import httpx
+import pytest
+
+from app.config import DniAdapterSettings, load_settings
+from app.internal_auth import (
+    INTERNAL_CANONICAL_VERSION,
+    MAX_REPLAY_ENTRIES,
+    STARTUP_QUARANTINE_SECONDS,
+    InternalAuthGuard,
+)
+from app.main import create_app
+
+VALID_SECRET = "9f8e7d6c5b4a39281716151413121110a1b2c3d4e5f60718293a4b5c6d7e8f90"  # noqa: S105
+
+
+class FakeClock:
+    def __init__(self, wall: float = 1_800_000_000.0, mono: float = 1000.0) -> None:
+        self.wall = wall
+        self.mono = mono
+
+    def wall_time(self) -> float:
+        return self.wall
+
+    def monotonic_time(self) -> float:
+        return self.mono
+
+    def advance(self, seconds: float) -> None:
+        self.wall += seconds
+        self.mono += seconds
+
+
+def sign_request(
+    *,
+    secret: str,
+    method: str,
+    path: str,
+    ts: int,
+    nonce: str,
+    correlation_id: str,
+    raw_body: bytes,
+) -> dict[str, str]:
+    body_hash = hashlib.sha256(raw_body).hexdigest()
+    canonical = "\n".join(
+        [
+            INTERNAL_CANONICAL_VERSION,
+            method.upper(),
+            path,
+            str(ts),
+            nonce,
+            correlation_id,
+            body_hash,
+        ]
+    )
+    signature = hmac.new(
+        secret.encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return {
+        "Content-Type": "application/json",
+        "X-Hra-Internal-Ts": str(ts),
+        "X-Hra-Internal-Nonce": nonce,
+        "X-Correlation-Id": correlation_id,
+        "X-Hra-Internal-Signature": signature,
+    }
+
+
+def make_settings(**overrides: object) -> DniAdapterSettings:
+    base = {
+        "mode": "stub",
+        "internal_secret": VALID_SECRET,
+        "max_body_bytes": 1024,
+        "replay_max_entries": MAX_REPLAY_ENTRIES,
+        "startup_quarantine_seconds": STARTUP_QUARANTINE_SECONDS,
+    }
+    base.update(overrides)
+    return DniAdapterSettings(**base)  # type: ignore[arg-type]
+
+
+def test_config_rejects_sandbox_and_live_in_all_deliverable_environments() -> None:
+    for forbidden_mode in ("sandbox", "live", "SANDBOX", "LIVE", "production"):
+        with pytest.raises(ValueError, match="stub"):
+            load_settings(
+                {
+                    "DNI_ADAPTER_MODE": forbidden_mode,
+                    "DNI_ADAPTER_INTERNAL_SECRET": VALID_SECRET,
+                    "NODE_ENV": "production",
+                    "SYNTHETIC_DATA_ONLY": "false",
+                }
+            )
+
+
+def test_config_rejects_short_or_placeholder_secret() -> None:
+    with pytest.raises(ValueError):
+        load_settings({"DNI_ADAPTER_MODE": "stub", "DNI_ADAPTER_INTERNAL_SECRET": "too-short"})
+
+    with pytest.raises(ValueError):
+        load_settings(
+            {
+                "DNI_ADAPTER_MODE": "stub",
+                "DNI_ADAPTER_INTERNAL_SECRET": "replace_with_32_char_secret_placeholder_value",
+            }
+        )
+
+
+def test_config_has_no_env_bypass_for_startup_quarantine() -> None:
+    settings = load_settings(
+        {
+            "DNI_ADAPTER_MODE": "stub",
+            "DNI_ADAPTER_INTERNAL_SECRET": VALID_SECRET,
+            "DNI_ADAPTER_SKIP_QUARANTINE": "true",
+            "DNI_ADAPTER_STARTUP_QUARANTINE_SECONDS": "0",
+        }
+    )
+    assert settings.startup_quarantine_seconds == 65.0
+    assert settings.mode == "stub"
+
+
+@pytest.mark.asyncio
+async def test_health_succeeds_during_startup_quarantine_without_secrets() -> None:
+    clock = FakeClock()
+    app = create_app(
+        settings=make_settings(),
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://dni-adapter.internal"
+    ) as client:
+        resp = await client.get("/internal/v1/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}
+    assert VALID_SECRET not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_startup_quarantine_blocks_for_65s_then_allows_and_guards_clock_anomaly() -> None:
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+
+    body = json.dumps({"dni": "91000001"}).encode("utf-8")
+    nonce_1 = str(uuid.uuid4())
+    headers_1 = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=nonce_1,
+        correlation_id="corr-quarantine-001",
+        raw_body=body,
+    )
+
+    # At t=0s: blocked by startup quarantine
+    result = await guard.verify("POST", "/internal/v1/dni/lookup", headers_1, body)
+    assert result.ok is False
+    assert result.status_code == 503
+    assert result.code == "INTERNAL_STARTUP_QUARANTINE"
+    assert result.retry_after is not None and result.retry_after >= 65
+
+    # At t=64.5s: still blocked
+    clock.advance(64.5)
+    headers_2 = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-quarantine-002",
+        raw_body=body,
+    )
+    result_2 = await guard.verify("POST", "/internal/v1/dni/lookup", headers_2, body)
+    assert result_2.ok is False
+    assert result_2.status_code == 503
+    assert result_2.code == "INTERNAL_STARTUP_QUARANTINE"
+    assert result_2.retry_after == 1
+
+    # At t=65.0s: allowed
+    clock.advance(0.5)
+    headers_3 = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-quarantine-003",
+        raw_body=body,
+    )
+    result_3 = await guard.verify("POST", "/internal/v1/dni/lookup", headers_3, body)
+    assert result_3.ok is True
+
+    # Negative monotonic jump (clock anomaly): fail-closed 503
+    clock.mono -= 10.0
+    headers_4 = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-quarantine-004",
+        raw_body=body,
+    )
+    result_4 = await guard.verify("POST", "/internal/v1/dni/lookup", headers_4, body)
+    assert result_4.ok is False
+    assert result_4.status_code == 503
+    assert result_4.code == "INTERNAL_CLOCK_ANOMALY"
+
+
+@pytest.mark.asyncio
+async def test_hmac_timestamp_window_and_tampering_rejected() -> None:
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    clock.advance(70.0)
+    body = b'{"dni":"91000001"}'
+
+    # Skew +31s rejected
+    headers_future = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall) + 31,
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-skew-future",
+        raw_body=body,
+    )
+    res_future = await guard.verify("POST", "/internal/v1/dni/lookup", headers_future, body)
+    assert res_future.ok is False and res_future.status_code == 401
+
+    # Skew -31s rejected
+    headers_past = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall) - 31,
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-skew-past",
+        raw_body=body,
+    )
+    res_past = await guard.verify("POST", "/internal/v1/dni/lookup", headers_past, body)
+    assert res_past.ok is False and res_past.status_code == 401
+
+    # Body tampered after signing rejected
+    headers_ok = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-tampered-body",
+        raw_body=body,
+    )
+    res_tampered = await guard.verify(
+        "POST", "/internal/v1/dni/lookup", headers_ok, b'{"dni":"91000002"}'
+    )
+    assert res_tampered.ok is False and res_tampered.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_concurrent_nonce_replay_allows_exactly_one_and_ttl_expires_after_65s() -> None:
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    clock.advance(70.0)
+    body = b'{"dni":"91000001"}'
+    shared_nonce = str(uuid.uuid4())
+    headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=shared_nonce,
+        correlation_id="corr-replay-race",
+        raw_body=body,
+    )
+
+    results = await asyncio.gather(
+        *[guard.verify("POST", "/internal/v1/dni/lookup", headers, body) for _ in range(10)]
+    )
+    allowed = [r for r in results if r.ok]
+    replayed = [r for r in results if not r.ok and r.code == "INTERNAL_REPLAY_DETECTED"]
+    assert len(allowed) == 1
+    assert len(replayed) == 9
+
+
+@pytest.mark.asyncio
+async def test_replay_guard_capacity_limit_fails_closed_503() -> None:
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+        max_entries=3,
+    )
+    clock.advance(70.0)
+    body = b'{"dni":"91000001"}'
+
+    for idx in range(3):
+        headers = sign_request(
+            secret=VALID_SECRET,
+            method="POST",
+            path="/internal/v1/dni/lookup",
+            ts=int(clock.wall),
+            nonce=str(uuid.uuid4()),
+            correlation_id=f"corr-cap-{idx:03d}",
+            raw_body=body,
+        )
+        res = await guard.verify("POST", "/internal/v1/dni/lookup", headers, body)
+        assert res.ok is True
+
+    headers_overflow = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-cap-overflow",
+        raw_body=body,
+    )
+    res_overflow = await guard.verify("POST", "/internal/v1/dni/lookup", headers_overflow, body)
+    assert res_overflow.ok is False
+    assert res_overflow.status_code == 503
+    assert res_overflow.code == "INTERNAL_REPLAY_GUARD_FULL"
+
+    # After 65s TTL, expired entries are evicted and requests succeed again
+    clock.advance(66.0)
+    headers_after = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-cap-recovered",
+        raw_body=body,
+    )
+    res_after = await guard.verify("POST", "/internal/v1/dni/lookup", headers_after, body)
+    assert res_after.ok is True
+
+
+@pytest.mark.asyncio
+async def test_body_size_limit_rejects_payload_over_1024_bytes() -> None:
+    clock = FakeClock()
+    clock.advance(70.0)
+    app = create_app(
+        settings=make_settings(),
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    oversized_body = b'{"dni":"91000001","pad":"' + (b"x" * 1025) + b'"}'
+    headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-oversize-001",
+        raw_body=oversized_body,
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://dni-adapter.internal"
+    ) as client:
+        resp = await client.post("/internal/v1/dni/lookup", content=oversized_body, headers=headers)
+    assert resp.status_code == 413

@@ -188,6 +188,41 @@ const envSchema = z
     ABUSE_RECOVERY_CONFIRM_THRESHOLD: z.coerce.number().int().positive().default(5),
     ABUSE_RECOVERY_WINDOW_MINUTES: z.coerce.number().int().positive().default(15),
     ABUSE_RECOVERY_BLOCK_MINUTES: z.coerce.number().int().positive().default(15),
+
+    // SPEC-011: Adaptador de consulta autorizada de DNI (modo stub estricto en entrega)
+    DNI_ADAPTER_MODE: z
+      .preprocess(
+        (value) => (typeof value === 'string' ? value.trim().toLowerCase() : value),
+        z.literal('stub', {
+          message:
+            "DNI_ADAPTER_MODE solo admite 'stub' en la versión entregable de SPEC-011; 'sandbox' y 'live' están prohibidos en todos los entornos ejecutables.",
+        }),
+      )
+      .default('stub'),
+    DNI_ADAPTER_BASE_URL: z.string().url().default('http://127.0.0.1:8000'),
+    DNI_ADAPTER_INTERNAL_SECRET: z
+      .string()
+      .min(32, 'DNI_ADAPTER_INTERNAL_SECRET debe tener al menos 32 caracteres.')
+      .refine(
+        (value) => !PLACEHOLDER_PATTERN.test(value),
+        'DNI_ADAPTER_INTERNAL_SECRET no puede usar marcadores de ejemplo.',
+      )
+      .optional(),
+    DNI_PROVENANCE_SEAL_KEY: z
+      .string()
+      .regex(
+        /^[a-f0-9]{64}$/,
+        'DNI_PROVENANCE_SEAL_KEY requiere 64 caracteres hexadecimales en minúscula.',
+      )
+      .refine(
+        (value) => !PLACEHOLDER_PATTERN.test(value),
+        'DNI_PROVENANCE_SEAL_KEY no puede usar marcadores de ejemplo.',
+      )
+      .optional(),
+    DNI_ADAPTER_DAILY_QUOTA: z.coerce.number().int().min(1).max(10000).default(100),
+    DNI_ADAPTER_ABUSE_THRESHOLD: exactContractInt(11, 'DNI_ADAPTER_ABUSE_THRESHOLD'),
+    DNI_ADAPTER_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(8),
+    DNI_ADAPTER_TIMEOUT_MS: z.coerce.number().int().min(500).max(3500).default(3500),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === 'production' && !data.COOKIE_SECURE) {
@@ -195,6 +230,38 @@ const envSchema = z
         code: 'custom',
         path: ['COOKIE_SECURE'],
         message: 'COOKIE_SECURE=false está prohibido cuando NODE_ENV=production',
+      });
+    }
+    if (
+      data.DNI_ADAPTER_INTERNAL_SECRET !== undefined &&
+      data.DNI_ADAPTER_INTERNAL_SECRET === data.CSRF_SECRET
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DNI_ADAPTER_INTERNAL_SECRET'],
+        message: 'DNI_ADAPTER_INTERNAL_SECRET debe ser distinto de CSRF_SECRET.',
+      });
+    }
+    if (
+      data.DNI_PROVENANCE_SEAL_KEY !== undefined &&
+      data.REPORT_SEAL_KEY !== undefined &&
+      data.DNI_PROVENANCE_SEAL_KEY === data.REPORT_SEAL_KEY
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DNI_PROVENANCE_SEAL_KEY'],
+        message: 'DNI_PROVENANCE_SEAL_KEY debe ser distinto de REPORT_SEAL_KEY.',
+      });
+    }
+    if (
+      data.DNI_PROVENANCE_SEAL_KEY !== undefined &&
+      data.DNI_ADAPTER_INTERNAL_SECRET !== undefined &&
+      data.DNI_PROVENANCE_SEAL_KEY === data.DNI_ADAPTER_INTERNAL_SECRET
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DNI_PROVENANCE_SEAL_KEY'],
+        message: 'DNI_PROVENANCE_SEAL_KEY debe ser distinto de DNI_ADAPTER_INTERNAL_SECRET.',
       });
     }
   });

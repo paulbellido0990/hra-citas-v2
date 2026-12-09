@@ -11,6 +11,7 @@ import { getEnv } from '../../src/config/env.js';
 import {
   HOSPITAL_CORRECT,
   HOSPITAL_CREATE_MANUAL,
+  HOSPITAL_DNI_ADAPTER_LOOKUP,
   HOSPITAL_LOOKUP,
   HRA_PERMISSIONS,
   NOTIFICATION_CONSENT_MANAGE_OWN,
@@ -69,6 +70,7 @@ export const HRA_ROLE_PERMISSIONS: Readonly<
     HOSPITAL_CREATE_MANUAL,
     HOSPITAL_LOOKUP,
     HOSPITAL_CORRECT,
+    HOSPITAL_DNI_ADAPTER_LOOKUP,
     { resource: 'hra_establishment', action: 'read' },
     { resource: 'hra_catalog', action: 'read_active' },
   ],

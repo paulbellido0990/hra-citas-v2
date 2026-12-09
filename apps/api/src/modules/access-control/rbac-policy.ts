@@ -33,6 +33,7 @@ export const HRA_PERMISSIONS = [
   { resource: 'hospital_record', action: 'create_manual' },
   { resource: 'hospital_record', action: 'lookup' },
   { resource: 'hospital_record', action: 'correct' },
+  { resource: 'hospital_record', action: 'dni_adapter_lookup' },
   { resource: 'administrative_notification', action: 'read_work' },
   { resource: 'administrative_notification', action: 'recover' },
 ] as const;
@@ -46,6 +47,10 @@ export const HOSPITAL_CREATE_MANUAL = {
 } as const;
 export const HOSPITAL_LOOKUP = { resource: 'hospital_record', action: 'lookup' } as const;
 export const HOSPITAL_CORRECT = { resource: 'hospital_record', action: 'correct' } as const;
+export const HOSPITAL_DNI_ADAPTER_LOOKUP = {
+  resource: 'hospital_record',
+  action: 'dni_adapter_lookup',
+} as const;
 export const NOTIFICATION_CONSENT_READ_OWN = {
   resource: 'notification_consent',
   action: 'read_own',

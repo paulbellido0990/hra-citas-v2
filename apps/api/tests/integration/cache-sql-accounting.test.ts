@@ -75,6 +75,7 @@ function syntheticAbusePolicies(): Record<AbusePolicyName, AbusePolicyConfig> {
     recovery_confirm: base('recovery', 'digital_account'),
     referral: base('referrals', 'referral'),
     hospital_record_lookup: base('patient_portal', 'hospital_record'),
+    dni_adapter_lookup: { ...base('patient_portal', 'dni_adapter_lookup'), threshold: 11 },
     notifications: base('notifications', 'administrative_notification'),
   };
 }
