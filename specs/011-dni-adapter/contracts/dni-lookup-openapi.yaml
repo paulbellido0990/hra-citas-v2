@@ -1,0 +1,247 @@
+openapi: 3.1.0
+info:
+  title: HRA Citas V2 — SPEC-011 Authorized DNI Lookup API (Express Public Edge)
+  version: 0.1.0
+  description: >
+    Contrato público orquestado exclusivamente por Express para consulta puntual autorizada
+    de DNI sintético por ADMISION_HRA con MFA, permiso explícito, concesión individual,
+    finalidad administrativa controlada y constancia puntual sintética.
+    No expone FastAPI ni credenciales del proveedor y exige Cache-Control: no-store.
+servers:
+  - url: /api/v1
+paths:
+  /admin/hospital-records/dni-lookup:
+    post:
+      operationId: lookupSyntheticDniAuthorized
+      summary: Consulta puntual autorizada de DNI sintético mediante adaptador interno
+      description: >
+        Requiere sesión vigente, MFA verificado, rol ADMISION_HRA, permiso
+        hospital_record:dni_adapter_lookup, concesión individual hospital_record_scopes
+        ('dni_adapter_lookup') y token CSRF válido. Nunca ejecuta reintentos externos automáticos
+        ni mantiene transacciones SQL abiertas durante la llamada al adaptador interno.
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-Correlation-Id
+          in: header
+          required: false
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._-]{8,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DniLookupRequest'
+      responses:
+        '200':
+          description: Resultado puntual normalizado (coincidencia o sin coincidencia controlada)
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum: ['no-store']
+            X-Correlation-Id:
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DniLookupResponse'
+        '400':
+          description: Validación de entrada fallida (DNI inválido/no sintético, falta finalidad/constancia o intento masivo/comodín). No consume cuota global.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Sesión ausente, expirada o revocada (en pre-autorización o reautorización final). Sin fuga de datos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Rol/MFA/permiso/concesión insuficiente, CSRF inválido o constancia inválida/revocada. No consume cuota global.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Bloqueo anti-abuso por actor (10/15m -> 15m), cuota global diaria agotada (100/día UTC) o cuota reportada por proveedor.
+          headers:
+            Retry-After:
+              required: false
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: Respuesta inválida/incompleta del servicio auxiliar o error de autenticación/configuración del proveedor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Servicio auxiliar indisponible, saturación de concurrencia (RESOURCE_BUSY), fallo de control de cuota o fallo cerrado de auditoría obligatoria.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '504':
+          description: Tiempo de espera excedido en comunicación con servicio auxiliar/proveedor (sin reintento automático).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    DniLookupRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - syntheticDni
+        - purposeCode
+        - consentAttestation
+      properties:
+        syntheticDni:
+          type: string
+          pattern: '^\d{8}$'
+          description: DNI sintético único de exactamente 8 dígitos (prohibidos lotes, rangos o prefijos).
+        purposeCode:
+          type: string
+          enum:
+            - ADMISSION_NEW_RECORD
+            - ADMISSION_RECORD_CORRECTION
+            - ADMISSION_IDENTITY_ASSISTANCE
+        consentAttestation:
+          type: object
+          additionalProperties: false
+          required:
+            - attested
+            - attestationId
+            - basisType
+            - targetScope
+          properties:
+            attested:
+              type: boolean
+              const: true
+            attestationId:
+              type: string
+              format: uuid
+            basisType:
+              type: string
+              enum:
+                - SYNTHETIC_EXPLICIT_CONSENT
+            targetScope:
+              type: string
+              enum:
+                - SINGLE_DNI_LOOKUP
+    DniLookupResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - operationalMode
+        - dataSource
+        - observedAt
+        - manualFallbackAllowed
+        - institutionalNotice
+      properties:
+        status:
+          type: string
+          enum:
+            - MATCHED
+            - NOT_FOUND
+        operationalMode:
+          type: string
+          enum:
+            - stub
+            - sandbox
+            - live
+        dataSource:
+          type: string
+          enum:
+            - DNI_ADAPTER_STUB
+            - DNI_ADAPTER_SANDBOX
+            - DNI_ADAPTER_API_PERU
+        observedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: Presente cuando status=MATCHED; exactamente observedAt + 5 minutos.
+        freshnessWindowSeconds:
+          type: integer
+          const: 300
+        manualFallbackAllowed:
+          type: boolean
+          const: true
+        institutionalNotice:
+          type: string
+          description: Aviso inequívoco de modo operativo y no equivalencia con RENIEC, autenticación del titular ni SIS.
+        normalizedIdentity:
+          type: object
+          additionalProperties: false
+          description: Presente únicamente cuando status=MATCHED; no reproduce el DNI ingresado.
+          required:
+            - fullName
+          properties:
+            fullName:
+              type: string
+              minLength: 2
+              maxLength: 160
+            givenNames:
+              type: string
+              maxLength: 80
+            paternalSurname:
+              type: string
+              maxLength: 60
+            maternalSurname:
+              type: string
+              maxLength: 60
+        provenanceReceipt:
+          type: string
+          description: Token opaco HMAC-SHA256 sin PII (validez 5 min, un solo uso) para adjuntar opcionalmente en RF-009/RF-013.
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              enum:
+                - VALIDATION_ERROR
+                - UNAUTHORIZED
+                - FORBIDDEN
+                - DNI_ABUSE_BLOCKED
+                - DNI_GLOBAL_QUOTA_EXCEEDED
+                - DNI_PROVIDER_QUOTA_EXCEEDED
+                - DNI_ADAPTER_TIMEOUT
+                - DNI_ADAPTER_UNAVAILABLE
+                - DNI_ADAPTER_INVALID_RESPONSE
+                - DNI_QUOTA_CONTROL_UNAVAILABLE
+                - DNI_AUDIT_UNAVAILABLE
+                - RESOURCE_BUSY
+            message:
+              type: string
+            manualFallbackAllowed:
+              type: boolean
+            retryAfterSeconds:
+              type: integer
