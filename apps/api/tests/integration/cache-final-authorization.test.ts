@@ -164,6 +164,12 @@ for (const kind of ['session', 'role', 'mfa', 'grant'] as const) {
               expect(denied.body).not.toHaveProperty('items');
             }
           }
+          // Warm API-1's authenticated pool and real Redis GET path before arming the barrier
+          // so cold pool checkout cannot starve the foreground Redis budget on loaded CI runners.
+          expect(
+            (await spec009Exchange(apis.instances[1]!, actor.cookie, '/catalogs/specialties'))
+              .status,
+          ).toBe(200);
           const gate = apis.arm('get', 1);
           const pending = spec009Exchange(
             apis.instances[1]!,
@@ -171,7 +177,9 @@ for (const kind of ['session', 'role', 'mfa', 'grant'] as const) {
             '/catalogs/specialties',
           );
           try {
-            await gate.wait();
+            const arrived = await gate.wait(pending);
+            expect(arrived.phase).toBe('get');
+            expect(arrived.hit).toBe(true);
             if (kind === 'session')
               await f.client.query(
                 "UPDATE sessions SET status='REVOKED',revoked_at=clock_timestamp(),revoked_reason='ROLE_CHANGED' WHERE id=$1",

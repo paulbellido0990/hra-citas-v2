@@ -18,8 +18,26 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Cancel only on pull_request (where BASE_REF is always origin/main, covering full branch diff)
+  # so a doc-only push can never cancel an in-progress code validation run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
+
+env:
+  NODE_ENV: test
+  TRUST_PROXY: 'false'
+  COOKIE_SECURE: 'false'
+  CSRF_SECRET: ci_synthetic_csrf_secret_minimum_32_characters_value
+  MFA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  SMTP_HOST: 127.0.0.1
+  SMTP_PORT: 11025
+  MAILPIT_UI_PORT: 18025
+  SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
+  SPEC009_K6_BIN: /usr/local/bin/k6
 
 jobs:
   detect-changes:
@@ -79,9 +97,126 @@ jobs:
           test -f AGENTS.md
           echo "Docs hygiene check passed (no build or code test suites forced on doc-only changes)."
 
-  workspace-checks:
-    name: Workspace lint, typecheck, build, test & compose
+  fast-checks:
+    name: Fast checks (lint, typecheck, build, compose & unit)
     needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      # Explicit synthetic non-connecting URL required by apps/api/prisma.config.ts under NODE_ENV=test.
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: Generate Prisma 7 client
+        run: npm run db:generate
+
+      - name: Lint and format check
+        run: npm run lint
+
+      - name: Typecheck workspaces
+        run: npm run typecheck
+
+      - name: Build workspaces
+        run: npm run build
+
+      - name: Validate Docker Compose configuration
+        run: docker compose -f docker/docker-compose.yml config -q
+
+      - name: Run API unit tests (no duplication in api-regression)
+        run: npm test --workspace apps/api -- --project unit
+
+  api-regression:
+    name: API contract & integration regression (shard ${{ matrix.shard }}/2)
+    needs: [detect-changes, fast-checks]
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: hra_ci
+          POSTGRES_PASSWORD: hra_ci_synthetic_password
+          POSTGRES_DB: hra_citas_v2_ci
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd="pg_isready -U hra_ci -d hra_citas_v2_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      mailpit:
+        image: axllent/mailpit:v1.24
+        ports:
+          - 11025:1025
+          - 18025:8025
+        env:
+          MP_MAX_MESSAGES: 500
+          MP_SMTP_AUTH_ACCEPT_ANY: 1
+          MP_SMTP_AUTH_ALLOW_INSECURE: 1
+      redis:
+        image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Upgrade tests read 0020/0021 schemas by immutable full commit SHA.
+          fetch-depth: 0
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: Generate Prisma 7 client
+        run: npm run db:generate
+
+      - name: Apply Prisma migrations on clean CI PostgreSQL
+        run: npm run db:migrate
+
+      - name: Verify synthetic seed idempotency
+        run: |
+          npm run db:seed:synthetic
+          if [ "${{ matrix.shard }}" = "1" ]; then
+            npm run db:seed:synthetic
+          fi
+
+      - name: Build API workspace for dist-based contract & integration tests
+        run: npm run build --workspace apps/api
+
+      - name: Run API contract & integration shard ${{ matrix.shard }}/2
+        run: npm test --workspace apps/api -- --project api --shard=${{ matrix.shard }}/2
+
+  spec009-isolated:
+    name: SPEC-009 isolated campaigns, I4 closures & real k6 runners (F-006)
+    needs: [detect-changes, fast-checks]
     if: needs.detect-changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
     services:
@@ -117,22 +252,11 @@ jobs:
           --health-timeout=5s
           --health-retries=10
     env:
-      NODE_ENV: test
       DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
-      TRUST_PROXY: 'false'
-      COOKIE_SECURE: 'false'
-      CSRF_SECRET: ci_synthetic_csrf_secret_minimum_32_characters_value
-      MFA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-      SMTP_HOST: 127.0.0.1
-      SMTP_PORT: 11025
-      MAILPIT_UI_PORT: 18025
-      SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
-      SPEC009_K6_BIN: /usr/local/bin/k6
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          # Upgrade tests read 0020/0021 schemas by immutable full commit SHA.
           fetch-depth: 0
 
       - name: Setup Node.js 24 LTS
@@ -150,32 +274,34 @@ jobs:
       - name: Apply Prisma migrations on clean CI PostgreSQL
         run: npm run db:migrate
 
-      - name: Verify synthetic seed idempotency
-        run: |
-          npm run db:seed:synthetic
-          npm run db:seed:synthetic
+      - name: Seed synthetic baseline
+        run: npm run db:seed:synthetic
 
-      - name: Lint and format check
-        run: npm run lint
+      - name: Build API workspace for compiled two-API & runner fixtures
+        run: npm run build --workspace apps/api
 
-      - name: Typecheck workspaces
-        run: npm run typecheck
+      - name: Cache official k6 v2.4.0 tarball
+        id: k6-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hra-k6
+          key: k6-v2.4.0-linux-amd64-5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
 
-      - name: Build workspaces
-        run: npm run build
-
-      - name: Install reproducible k6 v2.4.0 (official release + SHA-256 verified)
+      - name: Install reproducible k6 v2.4.0 (official release + mandatory SHA-256 verification)
         shell: bash
         run: |
           set -euo pipefail
-          K6_TARBALL="/tmp/k6-v2.4.0-linux-amd64.tar.gz"
-          curl -fsSL "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz" -o "$K6_TARBALL"
+          mkdir -p "$HOME/.cache/hra-k6"
+          K6_TARBALL="$HOME/.cache/hra-k6/k6-v2.4.0-linux-amd64.tar.gz"
+          if [ ! -f "$K6_TARBALL" ]; then
+            curl -fsSL "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz" -o "$K6_TARBALL"
+          fi
           echo "5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87  $K6_TARBALL" | sha256sum -c -
           tar -xzf "$K6_TARBALL" -C /tmp k6-v2.4.0-linux-amd64/k6
           sudo install -m 0755 /tmp/k6-v2.4.0-linux-amd64/k6 /usr/local/bin/k6
           sha256sum /usr/local/bin/k6
           /usr/local/bin/k6 version | grep -Fq "v2.4.0"
-          rm -rf "$K6_TARBALL" /tmp/k6-v2.4.0-linux-amd64
+          rm -rf /tmp/k6-v2.4.0-linux-amd64
 
       - name: Qualify Linux CI clock stability (DA-01 fail-closed)
         shell: bash
@@ -207,22 +333,302 @@ jobs:
             if (!ev.accredited) process.exit(1);
           '
 
-      - name: Run API unit and PostgreSQL persistence tests
-        run: npm test
+      - name: Run SPEC-009 isolated test project (F-006 strict serial)
+        run: npm test --workspace apps/api -- --project spec009-isolated
 
-      - name: Install Playwright Chromium for E2E & WCAG 2.2 AA tests
+  web-e2e-wcag:
+    name: Web Playwright E2E & WCAG 2.2 AA
+    needs: [detect-changes, fast-checks]
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: hra_ci
+          POSTGRES_PASSWORD: hra_ci_synthetic_password
+          POSTGRES_DB: hra_citas_v2_ci
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd="pg_isready -U hra_ci -d hra_citas_v2_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      mailpit:
+        image: axllent/mailpit:v1.24
+        ports:
+          - 11025:1025
+          - 18025:8025
+        env:
+          MP_MAX_MESSAGES: 500
+          MP_SMTP_AUTH_ACCEPT_ANY: 1
+          MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    env:
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: Generate Prisma 7 client
+        run: npm run db:generate
+
+      - name: Apply Prisma migrations on clean CI PostgreSQL
+        run: npm run db:migrate
+
+      - name: Seed synthetic baseline
+        run: npm run db:seed:synthetic
+
+      - name: Build workspaces for E2E
+        run: npm run build
+
+      - name: Cache Playwright Chromium browser
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium or OS dependencies
+        shell: bash
         run: |
-          if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
-            npx --workspace apps/web playwright install --with-deps chromium
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" = "true" ]; then
+            if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+              npx --workspace apps/web playwright install-deps chromium
+            fi
           else
-            npx --workspace apps/web playwright install chromium
+            if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+              npx --workspace apps/web playwright install --with-deps chromium
+            else
+              npx --workspace apps/web playwright install chromium
+            fi
           fi
 
       - name: Run Web Playwright E2E and WCAG 2.2 AA accessibility tests
         run: npm run test:e2e
 
-      - name: Validate Docker Compose configuration
-        run: docker compose -f docker/docker-compose.yml config -q
+  spec010-topology:
+    name: SPEC-010 NGINX balancing, TLS, edge security, RF-062 & edge E2E/WCAG
+    needs: [detect-changes, fast-checks]
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    env:
+      # Explicit synthetic non-connecting URL required by apps/api/prisma.config.ts under NODE_ENV=test.
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies reproducibly
+        run: npm ci
+
+      - name: Generate Prisma 7 client
+        run: npm run db:generate
+
+      - name: Validate deploy and TLS compose definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_ENV="$(mktemp)"
+          trap 'rm -f "$TMP_ENV"' EXIT
+          cp docker/.env.deploy.example "$TMP_ENV"
+          sed -i 's/replace_with_synthetic_postgres_password/ci_synthetic_pg_pass_ok/' "$TMP_ENV"
+          sed -i 's/replace_with_minimum_32_character_synthetic_csrf_secret/ci_synthetic_csrf_secret_minimum_32_characters_value/' "$TMP_ENV"
+          sed -i 's/replace_with_64_hex_or_base64_32_byte_synthetic_mfa_key/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/' "$TMP_ENV"
+          sed -i 's/replace_with_64_lowercase_hex_synthetic_report_seal_key/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/' "$TMP_ENV"
+          bash scripts/deploy/validate-env.sh --env-file "$TMP_ENV"
+          COMPOSE_CLEAN_ENV=(
+            env
+            -u API_NODE_ENV -u WEB_BASE_URL -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB
+            -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY
+            -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
+            -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
+          )
+          "${COMPOSE_CLEAN_ENV[@]}" docker compose -f docker/docker-compose.deploy.yml --env-file "$TMP_ENV" config -q
+          "${COMPOSE_CLEAN_ENV[@]}" TLS_CERT_PATH=/tmp/c.crt TLS_KEY_PATH=/tmp/c.key docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file "$TMP_ENV" config -q
+
+      - name: Run SPEC-010 real Docker topology, TLS, 1v2 comparison & RF-062 suite
+        env:
+          SPEC010_DIAGNOSTICS_DIR: ${{ github.workspace }}/spec010-diagnostics
+        run: npx --workspace apps/api vitest run --config vitest.topology.config.ts
+
+      - name: Cache Playwright Chromium browser for edge WCAG smoke
+        id: edge-pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium for edge WCAG smoke
+        shell: bash
+        run: |
+          if [ "${{ steps.edge-pw-cache.outputs.cache-hit }}" = "true" ]; then
+            if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+              npx --workspace apps/web playwright install-deps chromium
+            fi
+          else
+            if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
+              npx --workspace apps/web playwright install --with-deps chromium
+            else
+              npx --workspace apps/web playwright install chromium
+            fi
+          fi
+
+      - name: Run Playwright E2E & WCAG 2.2 AA accessibility check behind live NGINX edge
+        shell: bash
+        run: |
+          set -euo pipefail
+          EDGE_ENV="$(mktemp)"
+          cat > "$EDGE_ENV" <<'EOF'
+          DEPLOY_PROFILE=http
+          NGINX_HTTP_PORT=18082
+          NGINX_HTTPS_PORT=18445
+          TLS_CERT_PATH=
+          TLS_KEY_PATH=
+          WEB_BASE_URL=http://127.0.0.1:18082
+          EDGE_SUBNET=10.210.12.0/24
+          NGINX_EDGE_IP=10.210.12.10
+          TRUST_PROXY=10.210.12.10
+          COOKIE_SECURE=false
+          API_NODE_ENV=test
+          POSTGRES_USER=hra_deploy_synthetic
+          POSTGRES_PASSWORD=synthetic_spec010_edge_wcag_pass
+          POSTGRES_DB=hra_citas_v2_deploy
+          CSRF_SECRET=synthetic_spec010_csrf_secret_minimum_32_chars_ok
+          MFA_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          REPORT_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+          SYNTHETIC_DATA_ONLY=true
+          EOF
+          COMPOSE_CLEAN_ENV=(
+            env
+            -u API_NODE_ENV -u WEB_BASE_URL -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB
+            -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY
+            -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
+            -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
+          )
+          trap '"${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" down -v --remove-orphans || true; rm -f "$EDGE_ENV"' EXIT
+          "${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" up -d --wait
+          node --input-type=module -e '
+            import { chromium } from "playwright";
+            import AxeBuilder from "@axe-core/playwright";
+            const browser = await chromium.launch();
+            try {
+              const context = await browser.newContext();
+              const page = await context.newPage();
+              for (const route of ["/", "/login"]) {
+                const res = await page.goto("http://127.0.0.1:18082" + route, { waitUntil: "networkidle" });
+                if (!res || res.status() !== 200) throw new Error("Edge route failed: " + route);
+                const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+                if (axe.violations.length > 0) {
+                  console.error("WCAG_EDGE_VIOLATIONS", JSON.stringify(axe.violations));
+                  process.exit(1);
+                }
+              }
+              await context.close();
+              console.log("SPEC010_EDGE_WCAG_PASS: 0 violations on / and /login behind NGINX");
+            } finally {
+              await browser.close();
+            }
+          '
+
+      - name: Upload sanitized SPEC-010 failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spec010-topology-diagnostics-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/spec010-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Guaranteed Stop/Clean of SPEC-010 Docker resources
+        if: always()
+        shell: bash
+        run: |
+          LEFTOVERS=$(docker ps -aq --filter "name=hra-spec010" || true)
+          if [ -n "$LEFTOVERS" ]; then docker rm -f $LEFTOVERS || true; fi
+          NETS=$(docker network ls -q --filter "name=hra-spec010" || true)
+          if [ -n "$NETS" ]; then docker network rm $NETS || true; fi
+          VOLS=$(docker volume ls -q --filter "name=hra-spec010" || true)
+          if [ -n "$VOLS" ]; then docker volume rm $VOLS || true; fi
+
+  ci-summary:
+    name: CI summary gate (fail-closed)
+    needs:
+      [
+        detect-changes,
+        docs-checks,
+        fast-checks,
+        api-regression,
+        spec009-isolated,
+        web-e2e-wcag,
+        spec010-topology,
+      ]
+    if: always() && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce fail-closed aggregation across all applicable jobs
+        shell: bash
+        env:
+          DETECT_RESULT: ${{ needs.detect-changes.result }}
+          DOCS_CHANGED: ${{ needs.detect-changes.outputs.docs_changed }}
+          CODE_CHANGED: ${{ needs.detect-changes.outputs.code_changed }}
+          DOCS_RESULT: ${{ needs.docs-checks.result }}
+          FAST_RESULT: ${{ needs.fast-checks.result }}
+          API_RESULT: ${{ needs.api-regression.result }}
+          ISOLATED_RESULT: ${{ needs.spec009-isolated.result }}
+          E2E_RESULT: ${{ needs.web-e2e-wcag.result }}
+          SPEC010_RESULT: ${{ needs.spec010-topology.result }}
+        run: |
+          set -euo pipefail
+          echo "detect=$DETECT_RESULT docs_changed=$DOCS_CHANGED code_changed=$CODE_CHANGED"
+          echo "docs=$DOCS_RESULT fast=$FAST_RESULT api=$API_RESULT isolated=$ISOLATED_RESULT e2e=$E2E_RESULT spec010=$SPEC010_RESULT"
+
+          if [ "$DETECT_RESULT" != "success" ]; then
+            echo "CI_SUMMARY_FAIL: detect-changes did not succeed ($DETECT_RESULT)"
+            exit 1
+          fi
+
+          if [ "$DOCS_CHANGED" = "true" ] && [ "$DOCS_RESULT" != "success" ]; then
+            echo "CI_SUMMARY_FAIL: docs-checks did not succeed ($DOCS_RESULT)"
+            exit 1
+          fi
+
+          if [ "$CODE_CHANGED" = "true" ]; then
+            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
+              name="${pair%%:*}"
+              result="${pair##*:}"
+              if [ "$result" != "success" ]; then
+                echo "CI_SUMMARY_FAIL: required code job $name ended with '$result' (expected 'success')"
+                exit 1
+              fi
+            done
+          else
+            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
+              name="${pair%%:*}"
+              result="${pair##*:}"
+              if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+                echo "CI_SUMMARY_FAIL: unexpected non-skipped failure/cancel in $name ($result)"
+                exit 1
+              fi
+            done
+          fi
+
+          echo "CI_SUMMARY_PASS: all applicable checks succeeded without omitted coverage."
 
   intensive-campaign-manual:
     name: SPEC-009 manual intensive campaign gate (dedicated host only)

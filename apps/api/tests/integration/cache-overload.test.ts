@@ -14,72 +14,97 @@ import {
   prepareSpec009Write,
 } from '../support/spec009-two-api-fixture.js';
 
-// Submit the real HTTP burst in two writes. Per-fetch socket/URL setup on a
-// two-CPU CI runner otherwise spreads arrival beyond the unchanged 100ms queue
-// deadline, so the producer cannot deterministically exercise all 128 places.
-function httpBurst(host: string, port: number, cookies: string[]) {
+// Submit the real 400-request HTTP burst across 8 pre-connected sockets (50
+// pipelined requests each, ~9.5 KB/socket — well under the 64 KB loopback MTU
+// and Node socket highWaterMark) flushed simultaneously once all sockets are
+// connected. A single 76 KB write splits at 64 KB (~343 reqs = 256 active + 87
+// waiting), letting queued waiters expire past the 100ms HTTP_WAIT_MS deadline
+// before the second chunk is read.
+function httpBurst(host: string, port: number, cookies: string[], lanes = 8) {
+  const chunkSize = Math.ceil(cookies.length / lanes);
+  const chunks: string[][] = [];
+  for (let i = 0; i < cookies.length; i += chunkSize) {
+    chunks.push(cookies.slice(i, i + chunkSize));
+  }
+
   return new Promise<Awaited<ReturnType<typeof spec009Exchange>>[]>((resolve, reject) => {
-    let buffer = Buffer.alloc(0);
-    const replies: Awaited<ReturnType<typeof spec009Exchange>>[] = [];
-    const socket = createConnection({ host, port });
-    const timer = setTimeout(() => {
-      socket.destroy();
-      reject(Error('TEST_HTTP_BURST_DEADLINE'));
-    }, 8000);
-    socket.on('connect', () =>
-      socket.write(
-        cookies
-          .map(
-            (cookie) =>
-              `GET /api/v1/catalogs/specialties HTTP/1.1\r\nHost: ${host}:${port}\r\nCookie: ${cookie}\r\nX-Correlation-ID: ${randomUUID()}\r\nConnection: keep-alive\r\n\r\n`,
-          )
-          .join(''),
-      ),
-    );
-    socket.on('data', (data) => {
-      buffer = Buffer.concat([buffer, data]);
-      try {
-        while (replies.length < cookies.length) {
-          const end = buffer.indexOf('\r\n\r\n');
-          if (end < 0) break;
-          const lines = buffer.subarray(0, end).toString('utf8').split('\r\n');
-          const status = Number(/^HTTP\/1\.1 (\d{3}) /.exec(lines.shift()!)?.[1]);
-          const headers = new Headers(
-            lines.map((line) => {
-              const colon = line.indexOf(':');
-              return [line.slice(0, colon), line.slice(colon + 1).trim()] as [string, string];
-            }),
-          );
-          if (!Number.isInteger(status) || !headers.has('content-length'))
-            throw Error('TEST_HTTP_BURST_INVALID_RESPONSE');
-          const length = Number(headers.get('content-length'));
-          if (buffer.length < end + 4 + length) break;
-          replies.push({
-            status,
-            headers,
-            body: JSON.parse(buffer.subarray(end + 4, end + 4 + length).toString('utf8')),
-          });
-          buffer = buffer.subarray(end + 4 + length);
-        }
-        if (replies.length === cookies.length) {
-          clearTimeout(timer);
-          socket.destroy();
-          resolve(replies);
-        }
-      } catch (error) {
-        clearTimeout(timer);
-        socket.destroy();
-        reject(error);
-      }
-    });
-    socket.on('error', (error) => {
+    const laneSockets = chunks.map((laneCookies) => ({
+      cookies: laneCookies,
+      payload: laneCookies
+        .map(
+          (cookie) =>
+            `GET /api/v1/catalogs/specialties HTTP/1.1\r\nHost: ${host}:${port}\r\nCookie: ${cookie}\r\nX-Correlation-ID: ${randomUUID()}\r\nConnection: keep-alive\r\n\r\n`,
+        )
+        .join(''),
+      socket: createConnection({ host, port }),
+      buffer: Buffer.alloc(0),
+      replies: [] as Awaited<ReturnType<typeof spec009Exchange>>[],
+    }));
+
+    let settled = false;
+    let connected = 0;
+    let completedLanes = 0;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      for (const lane of laneSockets) lane.socket.destroy();
       reject(error);
-    });
-    socket.on('close', () => {
-      clearTimeout(timer);
-      if (replies.length !== cookies.length) reject(Error('TEST_HTTP_BURST_INCOMPLETE'));
-    });
+    };
+    const timer = setTimeout(() => fail(Error('TEST_HTTP_BURST_DEADLINE')), 8000);
+
+    for (const lane of laneSockets) {
+      lane.socket.on('connect', () => {
+        connected++;
+        if (connected === laneSockets.length) {
+          for (const ready of laneSockets) ready.socket.write(ready.payload);
+        }
+      });
+      lane.socket.on('data', (data) => {
+        lane.buffer = Buffer.concat([lane.buffer, data]);
+        try {
+          while (lane.replies.length < lane.cookies.length) {
+            const end = lane.buffer.indexOf('\r\n\r\n');
+            if (end < 0) break;
+            const lines = lane.buffer.subarray(0, end).toString('utf8').split('\r\n');
+            const status = Number(/^HTTP\/1\.1 (\d{3}) /.exec(lines.shift()!)?.[1]);
+            const headers = new Headers(
+              lines.map((line) => {
+                const colon = line.indexOf(':');
+                return [line.slice(0, colon), line.slice(colon + 1).trim()] as [string, string];
+              }),
+            );
+            if (!Number.isInteger(status) || !headers.has('content-length'))
+              throw Error('TEST_HTTP_BURST_INVALID_RESPONSE');
+            const length = Number(headers.get('content-length'));
+            if (lane.buffer.length < end + 4 + length) break;
+            lane.replies.push({
+              status,
+              headers,
+              body: JSON.parse(lane.buffer.subarray(end + 4, end + 4 + length).toString('utf8')),
+            });
+            lane.buffer = lane.buffer.subarray(end + 4 + length);
+          }
+          if (lane.replies.length === lane.cookies.length) {
+            lane.socket.destroy();
+            completedLanes++;
+            if (completedLanes === laneSockets.length && !settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(laneSockets.flatMap((entry) => entry.replies));
+            }
+          }
+        } catch (error) {
+          fail(error instanceof Error ? error : Error(String(error)));
+        }
+      });
+      lane.socket.on('error', (error) => fail(error));
+      lane.socket.on('close', () => {
+        if (!settled && lane.replies.length !== lane.cookies.length) {
+          fail(Error('TEST_HTTP_BURST_INCOMPLETE'));
+        }
+      });
+    }
   });
 }
 
@@ -119,8 +144,7 @@ it('T051 bounds HTTP 256+128 and SQL saturation on two APIs without classifying 
         ).then((replies) =>
           replies.flat().map((value) => ({ status: 'fulfilled' as const, value })),
         );
-        await delay(300);
-        const until = performance.now() + 1250;
+        const until = performance.now() + 1500;
         let pressure;
         do {
           pressure = await Promise.all([apis.inspectCache(0), apis.inspectCache(1)]);
@@ -130,7 +154,7 @@ it('T051 bounds HTTP 256+128 and SQL saturation on two APIs without classifying 
             )
           )
             break;
-          await delay(5);
+          await delay(10);
         } while (performance.now() < until);
         for (const row of pressure!) {
           expect(row.pressure.httpActive).toBe(256);

@@ -1,0 +1,5 @@
+services:
+  nginx:
+    volumes:
+      - ${TLS_CERT_PATH:?TLS_CERT_PATH is required for TLS profile}:/etc/nginx/certs/tls.crt:ro
+      - ${TLS_KEY_PATH:?TLS_KEY_PATH is required for TLS profile}:/etc/nginx/certs/tls.key:ro

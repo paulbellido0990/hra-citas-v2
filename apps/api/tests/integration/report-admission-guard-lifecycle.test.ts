@@ -14,6 +14,26 @@ async function until(check: () => boolean, message: string) {
     await yieldTurn();
   }
 }
+async function assertNoRemainingPoolBackends(
+  client: Pick<PoolClient, 'query'>,
+  db: ReturnType<typeof createDatabaseContext>,
+) {
+  expect(db.pool.totalCount).toBe(0);
+  expect(db.independent!.snapshot().active).toBe(0);
+  const appName = 'spec009-pool:' + db.resources!.options.instanceId;
+  const deadline = performance.now() + 1000;
+  let remaining = 1;
+  while (performance.now() <= deadline) {
+    const reply = await client.query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',
+      [appName],
+    );
+    remaining = reply.rows[0]?.n ?? 1;
+    if (remaining === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  expect(remaining).toBe(0);
+}
 async function setup(f: Parameters<Parameters<typeof withSpec009GenerationDatabase>[0]>[0]) {
   await f.migrate(false);
   await f.client.query(
@@ -731,11 +751,7 @@ it.each(['repair', 'shutdown'] as const)(
         await db.disconnect();
         // Safety teardown of this causal fixture only: no report work was opened.
         // Physical absence is proved before releasing any remaining exact owner.
-        const remaining = await f.client.query(
-          'SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',
-          ['spec009-pool:' + db.resources!.options.instanceId],
-        );
-        expect(remaining.rows[0].n).toBe(0);
+        await assertNoRemainingPoolBackends(f.client, db);
         for (const entry of entries)
           await f.client.query('SELECT spec009_release_report_guard($1,$2::smallint,$3,$4,$5)', [
             entry.establishmentId,
@@ -840,11 +856,7 @@ it.each(['repair', 'shutdown'] as const)(
         await db.resources!.reconcilePending();
         await guard.close();
         await db.disconnect();
-        const remaining = await f.client.query(
-          'SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',
-          ['spec009-pool:' + db.resources!.options.instanceId],
-        );
-        expect(remaining.rows[0].n).toBe(0);
+        await assertNoRemainingPoolBackends(f.client, db);
         if (entry)
           await f.client.query('SELECT spec009_release_report_guard($1,$2::smallint,$3,$4,$5)', [
             entry.establishmentId,
