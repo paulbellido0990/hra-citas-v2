@@ -202,12 +202,12 @@ export async function startSpec009TwoApis(
       if(!existsSync(cfg.registration)||readFileSync(cfg.registration,'utf8')!==instanceId||runId!==cfg.shared.SPEC009_RUN_ID) process.exit(2);
       Object.assign(process.env,cfg.shared,{SPEC009_INSTANCE_ID:instanceId,API_PORT:String(cfg.port)});
       const env=parseEnv(process.env);
-      async function barrier(phase) {
+      async function barrier(phase, meta) {
         const arm=cfg.control+'.arm';
         if(!existsSync(arm)) return;
         const plan=JSON.parse(readFileSync(arm,'utf8'));if(plan.phase!==phase)return;
         renameSync(arm,cfg.control+'.active');
-        writeFileSync(cfg.control+'.arrived.tmp',JSON.stringify({phase,pid:process.pid,instanceId}));renameSync(cfg.control+'.arrived.tmp',cfg.control+'.arrived');
+        writeFileSync(cfg.control+'.arrived.tmp',JSON.stringify({phase,pid:process.pid,instanceId,...(meta||{})}));renameSync(cfg.control+'.arrived.tmp',cfg.control+'.arrived');
         const end=performance.now()+750;
         while(!existsSync(cfg.control+'.release')&&performance.now()<end)await delay(1);
         if(!existsSync(cfg.control+'.release'))throw Error('TEST_BARRIER_NOT_RELEASED');
@@ -237,7 +237,7 @@ export async function startSpec009TwoApis(
       RedisRuntime.prototype.command=async function(args,budget){
         const plan=args[0]==='EVAL'&&args[5]==='publish'?await barrier('publish'):undefined;
         const result=await command.call(this,args,budget);
-        if(args[0]==='GET'){await barrier('get');await cohort('get')}
+        if(args[0]==='GET'){await barrier('get',{hit:typeof result==='string'&&result.length>0,key:String(args[1]||'')});await cohort('get')}
         if(plan?.fault==='ack-lost')throw Error('TEST_ACK_LOST_AFTER_REAL_PUBLISH');
         return result;
       };
@@ -590,15 +590,43 @@ export async function startSpec009TwoApis(
       if (existsSync(control + '.arrived')) unlinkSync(control + '.arrived');
       write(control + '.arm', { phase, fault });
       return {
-        wait: async () => {
-          const end = performance.now() + 1500;
-          while (!existsSync(control + '.arrived') && performance.now() < end) await delay(5);
+        wait: async (pendingRequest?: Promise<{ status: number; body?: unknown }>) => {
+          let settled: { status: number } | undefined;
+          let rejected: unknown;
+          if (pendingRequest) {
+            void pendingRequest.then(
+              (reply) => {
+                settled = { status: reply.status };
+              },
+              (err) => {
+                rejected = err;
+              },
+            );
+          }
+          const end = performance.now() + 3000;
+          while (!existsSync(control + '.arrived') && performance.now() < end) {
+            if (settled) {
+              throw new Error(
+                `CACHE_${phase.toUpperCase()}_BARRIER_ABSENT_REQUEST_SETTLED: status=${settled.status}`,
+              );
+            }
+            if (rejected) {
+              throw new Error(
+                `CACHE_${phase.toUpperCase()}_BARRIER_ABSENT_REQUEST_REJECTED: ${
+                  rejected instanceof Error ? rejected.message : String(rejected)
+                }`,
+              );
+            }
+            await delay(5);
+          }
           if (!existsSync(control + '.arrived'))
             throw new Error('CACHE_' + phase.toUpperCase() + '_BARRIER_ABSENT');
           return JSON.parse(readFileSync(control + '.arrived', 'utf8')) as {
             phase: string;
             pid: number;
             instanceId: string;
+            hit?: boolean;
+            key?: string;
           };
         },
         arrived: () => existsSync(control + '.arrived'),
