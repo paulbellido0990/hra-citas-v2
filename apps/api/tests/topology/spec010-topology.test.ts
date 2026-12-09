@@ -139,18 +139,38 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
 
       // 1. Network isolation: zero host ports published for api-1, api-2, postgres, redis
       for (const internalService of ['api-1', 'api-2', 'postgres', 'redis']) {
-        let published = '';
-        try {
-          const port =
-            internalService === 'postgres' ? '5432' : internalService === 'redis' ? '6379' : '4000';
-          published = runCompose(envFile, ['port', internalService, port]).trim();
-        } catch {
-          published = '';
-        }
+        const containerId = runCompose(envFile, ['ps', '-q', internalService]).trim();
+        expect(containerId, `${internalService} container must exist`).toBeTruthy();
+        const inspectRaw = execFileSync(
+          'docker',
+          [
+            'inspect',
+            '-f',
+            '{{json .HostConfig.PortBindings}}||{{json .NetworkSettings.Ports}}',
+            containerId,
+          ],
+          { cwd: repoRoot, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] },
+        ).trim();
+        const [bindingsJson, portsJson] = inspectRaw.split('||');
+        const portBindings = (JSON.parse(bindingsJson ?? 'null') ?? {}) as Record<string, unknown>;
+        const networkPorts = (JSON.parse(portsJson ?? 'null') ?? {}) as Record<
+          string,
+          Array<{ HostIp?: string; HostPort?: string }> | null
+        >;
+        const activeBindings = Object.entries(portBindings).filter(
+          ([, v]) => Array.isArray(v) && v.length > 0,
+        );
+        const publishedNetPorts = Object.entries(networkPorts).filter(
+          ([, v]) => Array.isArray(v) && v.length > 0,
+        );
         expect(
-          published === '' || published === ':0',
-          `${internalService} must not publish host ports (got "${published}")`,
-        ).toBe(true);
+          activeBindings,
+          `${internalService} HostConfig.PortBindings must be empty`,
+        ).toEqual([]);
+        expect(
+          publishedNetPorts,
+          `${internalService} NetworkSettings.Ports must have zero published host bindings`,
+        ).toEqual([]);
       }
       const nginxPublished = runCompose(envFile, ['port', 'nginx', '8080']).trim();
       expect(nginxPublished).toContain(`:${edgePort}`);
@@ -1017,7 +1037,11 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
       );
 
     try {
-      // Generate ephemeral synthetic self-signed TLS cert/key outside repo
+      // Generate ephemeral synthetic self-signed TLS cert/key outside repo with host owner and 0600 key mode
+      const chownSuffix =
+        typeof process.getuid === 'function' && typeof process.getgid === 'function'
+          ? ` && chown ${process.getuid()}:${process.getgid()} /certs/tls.key /certs/tls.crt`
+          : '';
       execFileSync(
         'docker',
         [
@@ -1029,7 +1053,7 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
           `${certDir}:/certs`,
           'nginx:1.27-alpine',
           '-c',
-          'apk add --no-cache openssl >/dev/null 2>&1 && openssl req -x509 -newkey rsa:2048 -nodes -keyout /certs/tls.key -out /certs/tls.crt -days 1 -subj "/CN=127.0.0.1" >/dev/null 2>&1',
+          `apk add --no-cache openssl >/dev/null 2>&1 && openssl req -x509 -newkey rsa:2048 -nodes -keyout /certs/tls.key -out /certs/tls.crt -days 1 -subj "/CN=127.0.0.1" >/dev/null 2>&1 && chmod 0600 /certs/tls.key && chmod 0644 /certs/tls.crt${chownSuffix}`,
         ],
         { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000 },
       );

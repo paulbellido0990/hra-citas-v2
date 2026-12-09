@@ -512,7 +512,8 @@ jobs:
             import AxeBuilder from "@axe-core/playwright";
             const browser = await chromium.launch();
             try {
-              const page = await browser.newPage();
+              const context = await browser.newContext();
+              const page = await context.newPage();
               for (const route of ["/", "/login"]) {
                 const res = await page.goto("http://127.0.0.1:18082" + route, { waitUntil: "networkidle" });
                 if (!res || res.status() !== 200) throw new Error("Edge route failed: " + route);
@@ -522,6 +523,7 @@ jobs:
                   process.exit(1);
                 }
               }
+              await context.close();
               console.log("SPEC010_EDGE_WCAG_PASS: 0 violations on / and /login behind NGINX");
             } finally {
               await browser.close();
