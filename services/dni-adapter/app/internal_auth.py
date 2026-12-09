@@ -69,19 +69,22 @@ def compute_internal_signature(
 class InternalAuthGuard:
     """Atomic single-process HMAC + anti-replay + 65s quarantine + wall-clock drift guard.
 
-    Anti-replay retention invariant (AUD-011-07-R1):
-    A previously accepted nonce with timestamp `ts_int` is NEVER evicted while its signature
-    remains temporally acceptable (`abs(now_wall - ts_int) <= TIMESTAMP_TOLERANCE_SECONDS`)
-    or could become acceptable again within the allowed wall-vs-monotonic drift budget
-    (`±max_wall_drift_seconds`). Eviction requires BOTH `now_mono > exp_mono` (strict) AND
-    `now_wall > ts_int + TIMESTAMP_TOLERANCE_SECONDS` (strict).
+    Anti-replay retention invariant (AUD-011-07-R1 / AUD-011-07-R2):
+    - Every accepted nonce is retained in memory until BOTH `now_mono > exp_mono` (strict,
+      accounting for `±max_wall_drift_seconds`) AND `now_wall > ts_int + 30` (strict).
+    - Whenever any nonce is evicted, a non-regressive in-process watermark `_evicted_max_ts`
+      is raised monotonically (`max(_evicted_max_ts, ts_int)`, O(1) memory).
+    - After a deep wall-clock rollback, the guard NEVER recovers into a wall-clock zone
+      where `now_wall <= _evicted_max_ts + 30` (fails closed `503 INTERNAL_CLOCK_ANOMALY`)
+      and never accepts `ts_int <= _evicted_max_ts`. Thus no previously accepted signature
+      can ever be replayed within the same process.
 
-    Post-restart assumption:
-    In-memory nonces do not survive process restart. The 65s monotonic startup quarantine
-    exceeds the 60s (`±30s`) signature acceptance window by 5s, preventing cross-restart
-    replay assuming host wall-clock does not roll back or lag by >=5s across a restart.
-    Any runtime wall-clock rollback or excessive drift fails closed (`503 INTERNAL_CLOCK_ANOMALY`),
-    re-arms full 65s quarantine, and preserves nonces whose timestamps could still be replayed.
+    Post-restart boundary (explicit limitation):
+    In-memory nonces and `_evicted_max_ts` do not persist across process restarts because
+    FastAPI has no persistent store by architectural design. Cross-restart protection relies
+    on the 65s monotonic startup quarantine (`65s > 2 * 30s`), assuming host wall-clock does
+    not roll back or lag by `>= 5s` across a restart. Absolute cross-restart immunity under
+    arbitrary host clock rollback is NOT claimed without a persistent temporal authority.
     """
 
     def __init__(
@@ -109,6 +112,7 @@ class InternalAuthGuard:
         self._anchor_wall = self._wall_clock()
         self._last_wall = self._anchor_wall
         self._nonces: dict[str, tuple[float, int]] = {}
+        self._evicted_max_ts: int | None = None
         self._lock = asyncio.Lock()
 
     def _compute_nonce_exp_mono(self, *, now_mono: float, ts_int: int) -> float:
@@ -122,12 +126,14 @@ class InternalAuthGuard:
     def _evict_expired_nonces(self, *, now_mono: float, now_wall: float) -> None:
         """Evict nonces strictly past BOTH monotonic drift-safe TTL and wall window."""
         expired = [
-            nonce
+            (nonce, ts_int)
             for nonce, (exp_mono, ts_int) in self._nonces.items()
             if now_mono > exp_mono and now_wall > (ts_int + TIMESTAMP_TOLERANCE_SECONDS)
         ]
-        for nonce in expired:
+        for nonce, ts_int in expired:
             del self._nonces[nonce]
+            if self._evicted_max_ts is None or ts_int > self._evicted_max_ts:
+                self._evicted_max_ts = ts_int
 
     async def verify(
         self,
@@ -211,6 +217,25 @@ class InternalAuthGuard:
                     correlation_id=correlation_id,
                 )
 
+            # 3b. Non-regressive watermark check (AUD-011-07-R2): fail closed if wall clock
+            # has regressed into a range that could re-admit previously evicted timestamps.
+            if (
+                self._evicted_max_ts is not None
+                and now_wall <= self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS
+            ):
+                safe_wall = self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS + 1
+                return InternalAuthResult(
+                    ok=False,
+                    status_code=503,
+                    code="INTERNAL_CLOCK_ANOMALY",
+                    message=(
+                        "Reloj por debajo de la marca de agua no regresiva; "
+                        "fallo cerrado hasta recuperar referencia temporal segura."
+                    ),
+                    retry_after=max(1, math.ceil(safe_wall - now_wall)),
+                    correlation_id=correlation_id,
+                )
+
             raw_ts = (_get_header_ci(headers, "X-Hra-Internal-Ts") or "").strip()
             raw_nonce = (_get_header_ci(headers, "X-Hra-Internal-Nonce") or "").strip()
             raw_sig = (_get_header_ci(headers, "X-Hra-Internal-Signature") or "").strip().lower()
@@ -247,7 +272,9 @@ class InternalAuthGuard:
                 )
 
             ts_int = int(raw_ts)
-            if abs(now_wall - ts_int) > TIMESTAMP_TOLERANCE_SECONDS:
+            if abs(now_wall - ts_int) > TIMESTAMP_TOLERANCE_SECONDS or (
+                self._evicted_max_ts is not None and ts_int <= self._evicted_max_ts
+            ):
                 return InternalAuthResult(
                     ok=False,
                     status_code=401,

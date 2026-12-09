@@ -346,6 +346,11 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
         invalidateStatus = 503;
         await page.locator('#create-dni').fill('91000099');
         await expect(page.getByLabel('Nombre completo sintético')).toHaveValue('');
+        // AUD-011-04-R2: Panel MATCHED card is ALSO invalidated so old result CANNOT be re-applied
+        await expect(matchedCard).toBeHidden();
+        await expect(
+          page.getByRole('button', { name: 'Usar resultado en formulario de alta' }),
+        ).toHaveCount(0);
         await expect(
           page
             .getByRole('alert')

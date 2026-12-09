@@ -23,8 +23,14 @@ export interface SelectedRecordForCorrection {
   fullName: string;
 }
 
+export interface CoordinatedInvalidationSignal {
+  epoch: number;
+  reason: string;
+}
+
 interface DniLookupPanelProps {
   selectedRecord: SelectedRecordForCorrection | null;
+  externalInvalidation?: CoordinatedInvalidationSignal | null;
   onApplyToCreate: (data: AppliedDniLookupData) => void;
   onApplyToCorrect: (data: AppliedDniLookupData & { recordId: string }) => void;
   onInvalidateApplied: () => void;
@@ -87,6 +93,7 @@ function mapDniLookupError(cause: unknown): string {
 
 export function DniLookupPanel({
   selectedRecord,
+  externalInvalidation = null,
   onApplyToCreate,
   onApplyToCorrect,
   onInvalidateApplied,
@@ -101,6 +108,16 @@ export function DniLookupPanel({
   // Strictly in-memory sequence counter to discard late/stale responses (OBS-011-15)
   const requestSeqRef = useRef(0);
   const prevSelectedRecordIdRef = useRef<string | null>(selectedRecord?.id ?? null);
+  const lastExternalInvalidationEpochRef = useRef<number>(externalInvalidation?.epoch ?? 0);
+
+  // AUD-011-04-R2: Coordinated invalidation initiated from create/correction forms
+  useEffect(() => {
+    if (!externalInvalidation) return;
+    if (externalInvalidation.epoch === lastExternalInvalidationEpochRef.current) return;
+    lastExternalInvalidationEpochRef.current = externalInvalidation.epoch;
+    void triggerRemoteInvalidation(externalInvalidation.reason);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalInvalidation?.epoch]);
 
   // AUD-011-04-R1: Prevent cross-record application when the selected hospital record changes
   useEffect(() => {

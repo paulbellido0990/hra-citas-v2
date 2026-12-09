@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
-import { DniLookupPanel, type AppliedDniLookupData } from './DniLookupPanel';
-import { dniLookupApi } from './dni-lookup.api';
+import {
+  DniLookupPanel,
+  type AppliedDniLookupData,
+  type CoordinatedInvalidationSignal,
+} from './DniLookupPanel';
 import { formatDataSourceLabel } from './portal-status-labels';
 import {
   patientPortalApi,
@@ -89,6 +92,8 @@ export function AdminPatientsPage() {
   const [appliedCorrectionProvenance, setAppliedCorrectionProvenance] = useState<
     (AppliedDniLookupData & { recordId: string }) | null
   >(null);
+  const [invalidationSignal, setInvalidationSignal] =
+    useState<CoordinatedInvalidationSignal | null>(null);
 
   // Exact lookup state
   const [lookupKind, setLookupKind] = useState<'SYNTHETIC_DNI' | 'HRA_HISTORY_CODE'>(
@@ -129,7 +134,7 @@ export function AdminPatientsPage() {
   );
 
   const handleInvalidateApplied = useCallback(() => {
-    // AUD-011-04: Clear unedited provider-derived values on invalidation/expiration,
+    // AUD-011-04 / AUD-011-04-R2: Clear unedited provider-derived values on invalidation/expiration,
     // while preserving legitimate independent manual edits.
     setAppliedProvenance((prev) => {
       if (prev) {
@@ -146,6 +151,14 @@ export function AdminPatientsPage() {
       return null;
     });
   }, [record]);
+
+  const requestCoordinatedInvalidation = useCallback(
+    (reason: string) => {
+      handleInvalidateApplied();
+      setInvalidationSignal((prev) => ({ epoch: (prev?.epoch ?? 0) + 1, reason }));
+    },
+    [handleInvalidateApplied],
+  );
 
   // Feedback
   const [busy, setBusy] = useState(false);
@@ -207,7 +220,9 @@ export function AdminPatientsPage() {
     try {
       if (appliedProvenance && Date.parse(appliedProvenance.expiresAt) <= Date.now()) {
         // AUD-011-04: Never silently convert expired provider data into MANUAL_HRA
-        handleInvalidateApplied();
+        requestCoordinatedInvalidation(
+          'El resultado del adaptador DNI expiró y fue limpiado del panel y formulario.',
+        );
         setErrorMessage(
           'El resultado del adaptador DNI expiró y fue limpiado; ingrese el nombre manualmente o realice una nueva consulta.',
         );
@@ -279,7 +294,9 @@ export function AdminPatientsPage() {
         appliedCorrectionProvenance &&
         Date.parse(appliedCorrectionProvenance.expiresAt) <= Date.now()
       ) {
-        handleInvalidateApplied();
+        requestCoordinatedInvalidation(
+          'El resultado del adaptador DNI para corrección expiró y fue limpiado del panel y formulario.',
+        );
         setErrorMessage(
           'El resultado del adaptador DNI para corrección expiró y fue limpiado; ingrese el nombre manualmente o realice una nueva consulta.',
         );
@@ -426,6 +443,7 @@ export function AdminPatientsPage() {
               }
             : null
         }
+        externalInvalidation={invalidationSignal}
         onApplyToCreate={handleApplyDniLookup}
         onApplyToCorrect={handleApplyToCorrect}
         onInvalidateApplied={handleInvalidateApplied}
@@ -459,16 +477,12 @@ export function AdminPatientsPage() {
               onChange={(e) => {
                 setDni(e.target.value);
                 if (appliedProvenance) {
-                  // AUD-011-04-R1: Clear unedited provider-derived name + receipt when DNI changes,
-                  // preserving legitimate independent manual edits, and surface remote 503 failure.
-                  const prevFullName = appliedProvenance.fullName;
-                  setAppliedProvenance(null);
-                  setFullName((current) => (current.trim() === prevFullName ? '' : current));
-                  void dniLookupApi.invalidate().catch(() => {
-                    setErrorMessage(
-                      'Los datos derivados del adaptador DNI fueron limpiados localmente al cambiar el DNI, pero no se pudo confirmar la invalidación en el servidor.',
-                    );
-                  });
+                  // AUD-011-04-R2: Coordinated invalidation across create form, DniLookupPanel,
+                  // and server (clears unedited name, hides MATCHED card, blocks re-apply,
+                  // preserves manual edits, and surfaces remote invalidate failures).
+                  requestCoordinatedInvalidation(
+                    'El resultado del adaptador DNI fue invalidado al modificar el DNI en el formulario de alta.',
+                  );
                 }
               }}
               className={inputClass}

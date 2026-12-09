@@ -546,6 +546,82 @@ async def test_wall_clock_rollback_preserves_nonces_when_wall_returns_to_old_ts(
 
 
 @pytest.mark.asyncio
+async def test_evicted_nonce_cannot_be_replayed_after_deep_wall_rollback_and_quarantine() -> None:
+    """AUD-011-07-R2: Eviction + deep wall rollback + 65s quarantine must NEVER re-accept old ts."""
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    clock.advance(70.0)
+    body = b'{"dni":"91000001"}'
+
+    # 1. Original request accepted
+    old_ts = int(clock.wall)
+    old_headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=old_ts,
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-r2-rollback-01",
+        raw_body=body,
+    )
+    assert (await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)).ok is True
+
+    # 2. Legitimate time advance + fresh request triggers legitimate eviction of old_headers nonce
+    clock.advance(100.0)
+    trigger_headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-r2-evict-02",
+        raw_body=body,
+    )
+    assert (
+        await guard.verify("POST", "/internal/v1/dni/lookup", trigger_headers, body)
+    ).ok is True
+
+    # 3. Deep wall rollback (165s back) so that after 65s quarantine wall returns to old_ts!
+    clock.mono += 5.0
+    clock.wall -= 165.0
+    anom = await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)
+    assert anom.ok is False
+    assert anom.status_code == 503
+    assert anom.code == "INTERNAL_CLOCK_ANOMALY"
+
+    # 4. Wait out full 65s quarantine: wall == old_ts again, old nonce was already evicted.
+    # Guard MUST remain fail-closed (503) and NEVER re-accept old_headers!
+    clock.advance(65.0)
+    replayed_old = await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)
+    assert replayed_old.ok is False
+    assert replayed_old.status_code == 503
+    assert replayed_old.code == "INTERNAL_CLOCK_ANOMALY"
+
+    # 5. Once host wall clock recovers safely past evicted_max_ts + 30s and quarantine elapses,
+    # fresh requests succeed while old_headers remains rejected.
+    clock.advance(35.0)
+    # Trigger re-anchor / recovery check after wall is safely above watermark
+    # First request after safe jump triggers anomaly + 65s quarantine if drift > 15s,
+    # or succeeds directly if wall progressed smoothly past watermark + 30s.
+    assert (await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)).ok is False
+    fresh_recovered = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-r2-recover-03",
+        raw_body=body,
+    )
+    recovered = await guard.verify("POST", "/internal/v1/dni/lookup", fresh_recovered, body)
+    assert recovered.ok is True
+
+
+@pytest.mark.asyncio
 async def test_body_size_limit_rejects_payload_over_1024_bytes() -> None:
     clock = FakeClock()
     clock.advance(70.0)
