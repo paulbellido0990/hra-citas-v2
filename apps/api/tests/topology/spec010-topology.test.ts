@@ -163,10 +163,9 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         const publishedNetPorts = Object.entries(networkPorts).filter(
           ([, v]) => Array.isArray(v) && v.length > 0,
         );
-        expect(
-          activeBindings,
-          `${internalService} HostConfig.PortBindings must be empty`,
-        ).toEqual([]);
+        expect(activeBindings, `${internalService} HostConfig.PortBindings must be empty`).toEqual(
+          [],
+        );
         expect(
           publishedNetPorts,
           `${internalService} NetworkSettings.Ports must have zero published host bindings`,
