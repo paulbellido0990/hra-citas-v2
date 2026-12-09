@@ -1,91 +1,104 @@
 # Technical Research & Decisions: SPEC-011 (Adaptador de Consulta Autorizada de DNI)
 
-**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 | **Spec**: [spec.md](./spec.md)
+**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 (Remediación `OBS-011-05`–`OBS-011-12`) | **Spec**: [spec.md](./spec.md)
 
 ---
 
-## R-01: Verificación del Contrato del Proveedor API Perú (Fuente F03 de D4)
+## R-01: Contrato del Proveedor API Perú — Fuente Primaria `.pe` (`OBS-011-05`)
 
-- **Decision**: Diseñar el adaptador concreto `ApiPeruDniClient` dentro del servicio auxiliar interno FastAPI siguiendo el contrato REST JSON con autenticación `Authorization: Bearer <token>` documentado en la familia primaria de API Perú (`docs.apiperu.pe` / `docs.apiperu.dev`), con URL base configurable externamente (sin hardcodear credenciales ni invocar endpoints reales en desarrollo/pruebas/CI/demo), validación estricta de correspondencia del número de documento devuelto y manejo defensivo de `HTTP 404` y errores de proveedor.
+- **Decision**: Adoptar exclusivamente la fuente **F03 de D4** (`https://docs.apiperu.pe/`, operación `POST https://api.apiperu.pe/dni`, verificación documental realizada el `2026-12-09`) como contrato de referencia del adaptador concreto `ApiPeruDniClient` dentro de `services/dni-adapter/`, sin mezclar dominios, esquemas ni códigos de `docs.apiperu.dev` (`document_not_found`) al no haberse acreditado equivalencia formal entre ambos contratos.
 - **Rationale**:
-  - La documentación primaria consultada define el contrato REST JSON con cabeceras `Authorization: Bearer <token>`, `Accept: application/json`, `Content-Type: application/json`, carga JSON `{"dni": "<8 dígitos>"}` y respuesta estructurada `{"success": true, "data": {"numero": "...", "nombre_completo": "...", "nombres": "...", "apellido_paterno": "...", "apellido_materno": "...", ...}}`.
-  - **Hallazgo crítico sobre `HTTP 404`**: Aunque la documentación moderna tipifica `404` con `code: "document_not_found"` (`success: false`, `retryable: false`) para ausencia de coincidencia, el arquitecto advirtió que en variantes/endpoints del proveedor `HTTP 404` también puede reflejar un problema de autenticación, ruta o configuración inválida. Por ello, **el adaptador NO mapea `HTTP 404` indiscriminadamente a `NOT_FOUND`**:
-    - Solo clasifica como `NOT_FOUND` cuando `HTTP 404` (o `200` con `success: false`) trae un cuerpo JSON válido que declara explícitamente ausencia de documento (`success === false` y `code === "document_not_found"` o mensaje inequívoco de no encontrado, sin indicadores de token/ruta inválida).
-    - Cualquier `HTTP 404` con cuerpo HTML, vacío, no-JSON o con señales de ruta/autenticación inválida se clasifica fail-closed como `PROVIDER_AUTH_OR_CONFIG_ERROR` (`502/503` interno sanitizado), nunca como `NOT_FOUND`.
-  - **Validación de correspondencia y normalización mínima**: El adaptador verifica que `data.numero` (tras limpieza de espacios) coincida exactamente con el DNI solicitado (`8` dígitos); descarta cualquier campo excedente (`codigo_verificacion`, `direccion`, `ubigeo`, `fecha_nacimiento`, etc.) y retorna únicamente la proyección mínima normalizada (`fullName`, opcionalmente descompuesta en `givenNames`, `paternalSurname`, `maternalSurname` normalizados a espacios simples y mayúsculas limpias), sin exponer `rawPayload` ni devolver el DNI ingresado en la respuesta pública de Express.
+  - **Contrato `.pe` de referencia**:
+    - URL base configurable externamente (valor de referencia documental: `https://api.apiperu.pe`, ruta `POST /dni`).
+    - Autenticación: cabecera `Authorization: Bearer <APIPERU_TOKEN>` (solo en `services/dni-adapter`, prohibida en modo `stub`), `Accept: application/json`, `Content-Type: application/json`.
+    - Cuerpo de solicitud: `{"dni": "<8 dígitos>"}`.
+    - Respuesta esperada en `200 OK`: JSON estructurado con `data` conteniendo identificador de documento (`dni` o `numero`, según el esquema exacto verificado antes de habilitar modo externo), `nombres`, `apellido_paterno`, `apellido_materno` y/o `nombre_completo`.
+    - **Validación de correspondencia y normalización mínima**: El adaptador verifica que el documento devuelto en `data` coincida exactamente con el DNI solicitado (`8` dígitos), descarta todo campo excedente (dígito verificador, dirección, ubigeo, etc.) y normaliza únicamente `fullName` y componentes nominales permitidos.
+  - **Política estricta ante `HTTP 404` ambiguo**:
+    - En la documentación `.pe`, `HTTP 404` puede corresponder tanto a ausencia de coincidencia como a problemas de autenticación, token o ruta. Por ello, **todo `HTTP 404` ambiguo se mapea fail-closed a `PROVIDER_AUTH_OR_CONFIG_ERROR` (`502` interno sanitizado)**.
+    - Únicamente se clasifica como `NOT_FOUND` cuando exista evidencia estructurada inequívoca respaldada por el contrato `.pe` adoptado (sin clasificación por texto libre en `message` ni variantes `200 / success=false` no respaldadas por el contrato adoptado).
+    - El modo **`stub` local determinista** preserva un `NOT_FOUND` estructurado y determinista para pruebas, desarrollo, CI y demostración.
+  - Sin llamadas reales, sin credenciales reales y sin consumo de créditos; el adaptador concreto `ApiPeruDniClient` se valida exclusivamente con transporte HTTP controlado (`httpx.MockTransport`).
 - **Alternatives considered**:
-  - *Mapear todo `HTTP 404` a `NOT_FOUND`*: descartado por riesgo de enmascarar tokens inválidos o rutas mal configuradas como "DNI inexistente".
-  - *Invocar API Perú directamente desde Express sin FastAPI*: descartado por incumplir `RF-010` y la Constitución (FastAPI como servicio auxiliar interno aislado para integración externa).
-  - *Ejecutar llamadas reales o sandbox externo en pruebas/CI*: descartado por Q5 y Constitución I (`stub` local determinista obligatorio; pruebas del adaptador concreto mediante transporte HTTP simulado/controlado `httpx.MockTransport`).
+  - *Mezclar códigos de `docs.apiperu.dev` (`document_not_found`) como si fuesen idénticos a `docs.apiperu.pe`*: descartado (`OBS-011-05`) por riesgo de contrato inconsistente.
+  - *Clasificar `NOT_FOUND` mediante búsqueda de subcadenas en texto libre o `200/success=false`*: descartado por fragilidad y riesgo de enmascarar errores de autenticación/configuración.
 
 ---
 
-## R-02: Arquitectura Interna, Aislamiento de Red y Autenticación Servicio-a-Servicio
+## R-02: Aislamiento Efectivo de Red (`identity_net`) e Independencia de Arranque (`OBS-011-06`)
 
-- **Decision**: Desplegar FastAPI (`services/dni-adapter/`, Python 3.12 LTS, FastAPI + Pydantic v2 + `httpx` + `uvicorn`) como servicio auxiliar interno conectado **exclusivamente** a una red interna dedicada o `data_net` (`internal: true`) en Docker Compose —sin puertos publicados en el host, sin ruta en NGINX y sin credenciales ni librerías de acceso a PostgreSQL ni Redis— autenticado mediante firma HMAC-SHA256 servicio-a-servicio por solicitud (`X-Hra-Internal-Ts`, `X-Hra-Internal-Nonce`, `X-Hra-Internal-Signature`) usando `DNI_ADAPTER_INTERNAL_SECRET` (mínimo 32 bytes) y correlación `X-Correlation-Id`.
+- **Decision**: Crear una red interna dedicada **`identity_net` (`driver: bridge`, `internal: true`)** en `docker/docker-compose.deploy.yml` conectada **exclusivamente** a `dni-adapter`, `api-1` y `api-2`. `dni-adapter` **NO** pertenece a `edge_net` ni a `data_net`, **NO** publica puertos al host, **NO** tiene salida externa habilitada en entorno sintético (`internal: true`) y **NO** posee librerías ni credenciales de PostgreSQL o Redis.
 - **Rationale**:
-  - Firma HMAC por solicitud con timestamp (`±30 s` de ventana) + cuerpo SHA-256 + `X-Correlation-Id` protege contra replay y acceso no autorizado dentro de la red Docker, siendo superior a un token estático simple y manteniendo cero dependencias externas (solo `crypto.createHmac` en Node y `hmac.new` en Python).
-  - `services/dni-adapter/` no importa `psycopg`, `asyncpg`, `sqlalchemy` ni `redis`; su `Dockerfile` multi-stage corre como usuario no-root (`appuser`) con dependencias fijadas (`requirements.txt` con hashes o versiones exactas bloqueadas).
+  - Colocar `dni-adapter` en `data_net` le otorgaba alcanzabilidad TCP a `postgres:5432` y `redis:6379`. Con `identity_net` (`internal: true`), el aislamiento queda impuesto por el kernel/red de Docker, no solo por ausencia de credenciales.
+  - Preserva intactas las redes `edge_net` y `data_net` de `SPEC-010`: `api-1` y `api-2` mantienen membresía en `edge_net` + `data_net` y añaden `identity_net`; `nginx` solo ve `edge_net`; `postgres` y `redis` solo ven `data_net`.
+  - **Independencia de arranque y readiness**: `api-1` y `api-2` **NO** declaran `depends_on` sobre `dni-adapter` ni incluyen `dni-adapter` en `/ready`; el arranque, healthcheck y operación de Express, citas, portal y registro manual (`RF-009`/`RF-013`) son 100% independientes de si `dni-adapter` está arriba o detenido.
+  - **Pruebas causales de conectividad negativa**: la suite de topología ejecutará sondas reales desde dentro del contenedor `dni-adapter` demostrando imposibilidad de conexión TCP/DNS hacia `postgres:5432`, `redis:6379` y destinos externos (egress bloqueado).
 - **Alternatives considered**:
-  - *mTLS interno entre Express y FastAPI*: descartado por YAGNI (Constitución V) frente a red `internal: true` + HMAC-SHA256 con ventana de 30 s.
-  - *Exponer FastAPI detrás de NGINX en ruta interna*: descartado porque aumenta la superficie de ataque en `edge_net`; NGINX jamás debe enrutar tráfico a FastAPI.
+  - *Compartir `data_net` entre `dni-adapter`, `postgres` y `redis`*: descartado (`OBS-011-06`) porque permite conectividad L3/L4 hacia la base de datos y caché.
 
 ---
 
-## R-03: Autoridad de Cuota Global (`100`/día UTC) y Anti-Abuso por Actor (`10` / `15 min` / bloqueo `15 min`)
+## R-03: Autenticación Interna Express ↔ FastAPI y Anti-Replay Atómico (`OBS-011-07`)
 
-- **Decision**: Usar **PostgreSQL** como autoridad única, persistente y atómica tanto para el control anti-abuso por actor (`RateLimiterPostgres` en tabla `rate_limits` con política separada `'dni_adapter_lookup'`) como para la cuota global sintética diaria (`dni_adapter_daily_quota` con `INSERT ... ON CONFLICT (quota_date_utc) DO UPDATE ... WHERE consumed_count < $limit RETURNING consumed_count`).
+- **Decision**: Autenticar `POST /internal/v1/dni/lookup` mediante firma HMAC-SHA256 por solicitud (`X-Hra-Internal-Ts`, `X-Hra-Internal-Nonce`, `X-Correlation-Id`, `X-Hra-Internal-Signature`, comparación constante `hmac.compare_digest`, cuerpo acotado `<= 1 KiB`, ventana temporal `±30 s`) combinada con un **registro anti-replay atómico y acotado en memoria** dentro de `services/dni-adapter` ejecutado en **proceso único** (`uvicorn --workers 1`).
 - **Rationale**:
-  - En `SPEC-009`/`SPEC-010`, Redis opera con `--appendonly no` y política `allkeys-lru` como caché auxiliar no persistente; reiniciar o purgar Redis resetearía contadores de cuota global y violaría la Constitución II ("PostgreSQL como única fuente de verdad transaccional").
-  - `RateLimiterPostgres` ya existe y está probado en `apps/api/src/shared/security/abuse-protection.ts` (`hospital_record_lookup` usa `10`/`15 min`/`15 min`); registrar la política independiente `'dni_adapter_lookup'` garantiza coordinación entre `api-1` y `api-2`, cero interferencia con la política local de `SPEC-006` y continuidad total del registro/corrección manual.
-  - La tabla aditiva `dni_adapter_daily_quota` (`quota_date_utc DATE PRIMARY KEY`, `consumed_count INT`, `updated_at TIMESTAMPTZ`) ejecuta la reserva de cuota en una transacción SQL corta (< 5 ms) que **hace `COMMIT` ANTES de iniciar la llamada HTTP a FastAPI**:
-    - Garantiza contabilización previa atómica ante concurrencia entre `api-1` y `api-2` (incluso si FastAPI falla, devuelve miss o vence timeout; nunca se hace rollback de cuota tras despachar o intentar el envío).
-    - Corte diario exacto por `(clock_timestamp() AT TIME ZONE 'UTC')::date`.
-    - Sobrevive reinicios de Express, FastAPI y Redis.
-    - Si PostgreSQL no puede ejecutar la reserva de cuota, Express **falla cerrado** (`503 SERVICE_UNAVAILABLE` / `DNI_QUOTA_CONTROL_UNAVAILABLE`) antes de llamar a FastAPI.
+  - Sin control de unicidad de `X-Hra-Internal-Nonce`, un replay dentro de `±30 s` sería aceptado.
+  - Dado que `services/dni-adapter` no tiene acceso a PostgreSQL ni Redis (`OBS-011-06`), el registro en memoria opera bajo estas garantías y límites explícitos:
+    - **Proceso único**: `uvicorn --workers 1` garantiza memoria compartida única por instancia.
+    - **Atomicidad concurrente**: `asyncio.Lock` protege la verificación + inserción + purga de expirados en una sola sección crítica.
+    - **Reloj y TTL**: expiración calculada sobre `time.monotonic()` con TTL de `65 s` (superior a la ventana `±30 s` para impedir reutilización mientras el timestamp siga siendo válido).
+    - **Capacidad acotada y fallo cerrado**: capacidad máxima `4096` nonces activos; tras purgar expirados, si sigue llena, rechaza fail-closed con `503 INTERNAL_REPLAY_GUARD_FULL`.
+    - **Límite explícito ante reinicio (sin prometer protección absoluta no demostrada)**: al residir en memoria sin almacenamiento externo, un reinicio del contenedor `dni-adapter` limpia el conjunto de nonces y no impide teóricamente un replay de una petición capturada en los `<= 30 s` previos al reinicio. Esta limitación queda mitigada por la red aislada `identity_net` (`internal: true`) y documentada honestamente sin sobre-prometer inmunidad inter-reinicio.
+  - `/internal/v1/health` responde solo `{ "status": "ok" }` en `identity_net` sin datos sensibles; todos los endpoints de negocio internos exigen HMAC completo.
 - **Alternatives considered**:
-  - *Redis `INCR` para cuota global*: descartado porque Redis es volátil (`--appendonly no`) y una degradación/reinicio de Redis obligaría a perder cuenta de cuota o incumplir la atomicidad persistente.
-  - *Contadores en memoria de Express*: descartado porque se evaden entre `api-1` y `api-2` y se pierden al reiniciar.
+  - *HMAC + nonce sin registro de unicidad*: descartado (`OBS-011-07`) por permitir replay durante `±30 s`.
+  - *Conectar FastAPI a Redis para nonces*: descartado porque viola el aislamiento de red `identity_net` (`OBS-011-06`).
 
 ---
 
-## R-04: Evidencia de Procedencia Autenticada (`ProvenanceReceipt`) y Transitoriedad (`<= 5 min`)
-
-- **Decision**: Reutilizar el patrón HMAC-SHA256 con `timingSafeEqual` y separación de dominio probado en `apps/api/src/modules/reports/report-seal.ts`, pero con clave dedicada independiente `DNI_PROVENANCE_SEAL_KEY` (64 hex / 32 bytes) y etiqueta canónica `'HRA_DNI_PROVENANCE_V1'`, emitiendo un `provenanceReceipt` **sin PII** (contiene hashes HMAC-SHA256 con clave del DNI y del nombre normalizado, `jti`, `actorAccountId`, `sessionId`, `purposeCode`, `dataSource`, `observedAt`, `expiresAt = observedAt + 5 min`) y registrando su consumo de un solo uso en la tabla aditiva `dni_provenance_consumptions` (`jti` UUID, `actor_account_id`, `consumed_at`, `expires_at` — cero PII).
-- **Rationale**:
-  - Impide que el cliente falsifique `dataSource` (`DNI_ADAPTER_STUB` / `DNI_ADAPTER_API_PERU`) o `observedAt` al confirmar `RF-009` o `RF-013`.
-  - Al ligar `actorAccountId`, `sessionId`, `dniHash` y `nameHash`, impide uso cruzado entre actores, sesiones, pacientes o nombres alterados manualmente (si el operador edita el nombre antes de guardar, Express registra `MANUAL_HRA` en lugar de atribución externa, o rechaza recibos manipulados).
-  - La tabla `dni_provenance_consumptions` impide replay del mismo `jti` en múltiples altas/correcciones sin almacenar ningún DNI ni nombre intermedio.
-  - La invalidación en servidor es estricta (`now <= expiresAt`, sesión vigente, `jti` no consumido); en frontend, el resultado reside únicamente en estado en memoria del componente React (jamás `localStorage`/`sessionStorage`/URL) y se limpia automáticamente al vencer `5 min`, cambiar el DNI, cerrar sesión o perder autorización (sin prometer retirar datos ya vistos en pantalla por el operador).
-- **Alternatives considered**:
-  - *Reutilizar `REPORT_SEAL_KEY` o `CSRF_SECRET`*: descartado por principio de separación criptográfica de claves y dominios.
-  - *Guardar temporalmente el nombre/DNI en PostgreSQL o Redis*: descartado por Q2 (cero caché compartida de identidad y cero persistencia intermedia de DNI/nombres).
-
----
-
-## R-05: Resiliencia, Presupuestos de Latencia y Compatibilidad con `SPEC-009` / `SPEC-010`
-
-- **Decision**: Aplicar deadlines estrictos en cascada, concurrencia acotada dedicada para I/O externo y cero transacciones SQL abiertas durante la llamada HTTP a FastAPI:
-  - Timeout HTTP proveedor dentro de FastAPI (`httpx`): `connect=1500 ms`, `read=2500 ms`, total `<= 3000 ms`, `0` reintentos automáticos (`max_retries=0`).
-  - Timeout HTTP Express → FastAPI (`AbortSignal.timeout`): `3500 ms`, `0` reintentos automáticos.
-  - Presupuesto de concurrencia in-flight en Express por réplica (`DniAdapterConcurrencyGate`): máximo `8` llamadas externas simultáneas por réplica (cola `0`, rechazo inmediato `503 RESOURCE_BUSY` si se satura), completamente desacoplado del pool SQL y de las colas de citas/reportes.
-  - Secuencia de transacción SQL en Express (3 pasos cortos, **nunca** transacción abierta durante I/O):
-    1. **Paso 1 (Pre-autorización + Anti-abuso + Cuota global)**: transacción corta (verifica sesión/MFA/RBAC/`HospitalRecordScope` `'dni_adapter_lookup'` + `AbuseProtectionStore` `'dni_adapter_lookup'` + reserva atómica en `dni_adapter_daily_quota`) → `COMMIT` y liberación completa de conexión SQL.
-    2. **Paso 2 (Llamada HTTP interna Express → FastAPI)**: ejecutada **fuera de toda transacción SQL** con `AbortSignal` combinado (`3500 ms` + `req` abort).
-    3. **Paso 3 (Reautorización final + Auditoría obligatoria + Emisión de `ProvenanceReceipt`)**: nueva transacción corta que revalida sesión vigente, MFA, permiso RBAC, `HospitalRecordScope` y vigencia de constancia puntual, y persiste el evento minimizado en `security_audit_logs` (fail-closed: si falla reautorización o auditoría, descarta el resultado y no lo entrega).
-- **Rationale**: Compatible al 100% con el límite `max_connections=80` de `SPEC-009`/`SPEC-010`, el timeout `proxy_read_timeout 15s` de NGINX y el principio de no reintentar operaciones `POST` en NGINX (`@api_write` con `proxy_next_upstream off`).
-
----
-
-## R-06: Dependencias Python Reproducibles y Detección Proporcional en CI
+## R-04: Procedencia Autenticada, Constancia Puntual e Invalidación en Servidor (`OBS-011-08`, `OBS-011-09`)
 
 - **Decision**:
-  - Ubicar el servicio auxiliar en `services/dni-adapter/` con `Python 3.12-slim`, `pyproject.toml` y `requirements.lock` (versiones fijadas: `fastapi`, `uvicorn[standard]`, `httpx`, `pydantic`, `pytest`, `pytest-asyncio`, `ruff`).
-  - En `.github/workflows/ci.yml` (planificado para fase de implementación, sin modificarlo aún en Plan): extender `detect-changes` para detectar `services/` y añadir un job ligero `dni-adapter-checks` (Python 3.12 + caché `pip` + `ruff` + `pytest` sobre `stub` y `httpx.MockTransport`, ~30–45 s) sin duplicar suites Node ni tocar `spec009-isolated`.
-- **Referencias orientativas D4 Anexo I.7 (`COM-121`–`COM-126`)**:
-  - `COM-121`: Encapsulación del cliente HTTP externo en FastAPI sin fuga de credenciales.
-  - `COM-122`: Normalización mínima y validación de correspondencia de documento.
-  - `COM-123`: Autenticación interna servicio-a-servicio Express ↔ FastAPI.
-  - `COM-124`: Control de tasa/cuota y rechazo de consultas masivas (`RF-012`).
-  - `COM-125`: Continuidad operativa manual ante fallo/indisponibilidad/timeout.
-  - `COM-126`: Evidencia de procedencia/frescura (`RF-011`) y auditoría minimizada.
+  1. **Constancia puntual validada por Express (`dni_lookup_attestations`)**: En lugar de confiar en un booleano/UUID autodeclarado por el cliente, Express valida y persiste una constancia puntual en PostgreSQL (`dni_lookup_attestations`) ligada a `(attestation_id, actor_account_id, session_id_hash, establishment_id, purpose_code, dni_hash, issued_at, expires_at, status)` usando `clock_timestamp()` autoritativo, con unicidad de `attestation_id` (prohibida su reutilización: `409 ATTESTATION_REUSE_FORBIDDEN`), vigencia `<= 5 min` y revalidación en Fase 3 y al consumir procedencia. No representa consentimiento legal para tratamientos reales y es independiente de `RF-015` y `SPEC-004`/`SPEC-005`.
+  2. **`ProvenanceReceipt` HMAC con clasificación de dato sensible**: El recibo `v1.<payload>.<sig>` firmado con `DNI_PROVENANCE_SEAL_KEY` es **íntegro (autenticado), NO cifrado ni confidencial**; sus identificadores y huellas con clave (`dniHash`, `nameHash`, `sessionBindHash`) son **datos sensibles vinculables** y se tratan con `Cache-Control: no-store`, prohibición en logs/URLs/almacenamiento del navegador y separación de dominios criptográficos (`HRA_DNI_PROVENANCE_V1`, `HRA_DNI_HASH_V1`, `HRA_NAME_HASH_V1`, `HRA_SESSION_BIND_V1`). No se incluye ningún `sessionId` reutilizable en claro en el payload.
+  3. **Invalidación efectiva en servidor (Q2)**: Sin almacenar DNI ni nombres intermedios en claro, `dni_lookup_attestations` registra `status` (`ACTIVE | CONSUMED | INVALIDATED`). Al iniciar una nueva consulta para otro DNI en la misma sesión, o ante expiración (`clock_timestamp() > expires_at`), revocación de sesión/permiso o cierre de sesión, Express invalida los registros `ACTIVE` previos del `(actor_account_id, session_id_hash)` en servidor. La limpieza del estado en memoria React complementa la UX, pero **no** sustituye la invalidación en servidor ni promete retirar datos ya leídos visualmente por el usuario.
+  4. **Matriz finalidad → operación y edición manual inequívoca**:
+     - `ADMISSION_NEW_RECORD` → únicamente `RF-009` (`POST /api/v1/admin/hospital-records`).
+     - `ADMISSION_RECORD_CORRECTION` → únicamente `RF-013` (`PATCH /api/v1/admin/hospital-records/:id`).
+     - `ADMISSION_IDENTITY_ASSISTANCE` → solo consulta asistida; prohibido consumir el recibo en `RF-009` o `RF-013`.
+     - Al consumir el recibo, Express reautoriza **tanto** el permiso/concesión de consulta (`hospital_record:dni_adapter_lookup` + scope `'dni_adapter_lookup'`) **como** los permisos de alta/corrección.
+     - **Regla inequívoca ante nombre editado manualmente**: Si el operador modifica `fullName` manualmente respecto al resultado consultado, debe omitir `provenanceReceipt` y registrar con procedencia `MANUAL_HRA`; si envía un `provenanceReceipt` cuyo `nameHash` no coincide con el `fullName` enviado, Express **rechaza incondicionalmente** con `400 VALIDATION_ERROR` (`PROVENANCE_NAME_MISMATCH`).
+     - **Consumo único + replay idempotente**: El consumo de `receipt_jti` en `dni_provenance_consumptions` almacena `idempotency_key` dentro de la misma transacción ACID; el reintento idempotente de la **misma** operación autorizada (previa reautorización vigente) devuelve el resultado original, mientras cualquier otro uso/actor/DNI/llave es rechazado (`409 PROVENANCE_RECEIPT_ALREADY_CONSUMED`).
+
+---
+
+## R-05: Cuota Global Autoritativa y Semántica Exacta de Anti-Abuso (`OBS-011-10`)
+
+- **Decision**:
+  1. **Cuota global diaria autoritativa (`dni_adapter_daily_quota`)**: Una réplica con un límite diferente en su entorno **NO puede sobrescribir `daily_limit`** para ampliar el presupuesto diario. La reserva atómica usa `ON CONFLICT (quota_date_utc) DO UPDATE SET consumed_count = consumed_count + 1 WHERE consumed_count < daily_limit AND daily_limit = $1`; si existe la fila del día UTC pero `daily_limit <> $1`, Express **falla cerrado** con `503 DNI_QUOTA_CONFIG_MISMATCH` (un cambio de límite diario requiere una operación administrativa/configuración controlada explícita, nunca una sobrescritura silenciosa por una réplica).
+  2. **Reserva previa e incertidumbre**: La reserva hace `COMMIT` **antes** de despachar la llamada a FastAPI. Ante timeout de red o commit incierto, no hay reintento automático ni devolución de cuota. Sobrevive reinicios de Express, FastAPI y Redis.
+  3. **Semántica exacta de `AbuseProtectionStore` (`SPEC-006/R04` vs Q3/AC-005)**:
+     - Verificado directamente en `apps/api/src/shared/security/abuse-protection.ts:184`: `RateLimiterPostgres` fija `points = config.threshold - 1`, por lo que los intentos `1 .. (threshold - 1)` pasan y el intento número `threshold` cruza el umbral y activa `blockDuration`.
+     - Para cumplir exactamente `Q3` y `AC-005` (*"cuando supera 10 intentos en una ventana de 15 minutos, se aplica bloqueo temporal de 15 minutos"*), la política independiente `'dni_adapter_lookup'` se configura con **`threshold = 11` (`points = 10`), `windowMinutes = 15`, `blockMinutes = 15`**: así se admiten exactamente los intentos **`1` a `10`** y el intento **`11`** (el primero que supera 10) activa el bloqueo de `15 minutos`.
+     - La política `'hospital_record_lookup'` de `SPEC-006` permanece completamente intacta y separada; el consumo anti-abuso ocurre fuera de rollbacks de negocio y no bloquea `RF-009` ni `RF-013`.
+  4. **Sin afirmaciones de rendimiento no medidas**: No se afirman tiempos `< 5 ms` ni capacidad de 80 conexiones sin medición real en implementación.
+
+---
+
+## R-06: Deadlines Absolutos, Rango Sintético, Trazabilidad D4/I.7 y CI (`OBS-011-11`, `OBS-011-12`)
+
+- **Decision**:
+  1. **Deadlines absolutos efectivos**:
+     - En FastAPI: `asyncio.timeout(3.0)` envuelve toda la invocación al proveedor (además de `httpx.Timeout(connect=1.5, read=2.5, write=1.5, pool=1.0)`), con pool acotado (`max_connections=16`, `max_keepalive_connections=8`), límite de cuerpo de respuesta del proveedor `<= 64 KiB` y `0` reintentos.
+     - En Express: `AbortSignal.any([AbortSignal.timeout(timeoutMs), clientAbortSignal])` con `timeoutMs <= 3500` (configurable únicamente en rango `500..3500`), `DniAdapterConcurrencyGate` (máx. `8` in-flight/réplica, configurable `1..8`, cola `0`) liberando siempre el permit en bloque `finally`.
+  2. **Convención sintética vigente (`SYNTHETIC_DNI_REGEX`)**: Reutilizar `^9[0-9]{7}$` (`apps/api/src/modules/hospital-records/hospital-record-validation.ts:10`), validado en Express y en FastAPI en modo `stub`. Fixtures deterministas del `stub` sin colisión con `DEMO_SEED` (`90000001`–`90000003`): `91000001`–`91000099` (`MATCHED`), `91999901`–`91999949` (`NOT_FOUND`), `91999950`–`91999999` (fallos controlados simulables en pruebas: timeout, respuesta inválida, cuota proveedor).
+  3. **Referencias orientativas exactas de D4 Anexo I.7** (no son hashes ni obligación de 6 commits exactos):
+     - `COM-121`: especificar integración DNI en FastAPI.
+     - `COM-122`: inicializar servicio Python.
+     - `COM-123`: simular proveedor y errores.
+     - `COM-124`: conectar API Perú.
+     - `COM-125`: validar permisos y propósito.
+     - `COM-126`: ofrecer registro manual.
+  4. **CI Proporcional y Lock Completo**:
+     - `services/dni-adapter/requirements.lock` incluirá el grafo completo de dependencias transitivas fijadas con versiones exactas y hashes verificables (`pip install --require-hashes`).
+     - En implementación, `.github/workflows/ci.yml` extenderá `detect-changes` para detectar `services/`, lockfiles, contratos y Dockerfiles, añadirá el job `dni-adapter-checks` (Python 3.12 + `ruff` + `pytest`) conectado fail-closed a `ci-summary`, e integrará pruebas reales Express↔FastAPI y topología sin duplicar suites ni prometer duración no medida.

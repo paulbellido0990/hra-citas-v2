@@ -1,117 +1,107 @@
 # Data Model: SPEC-011 (Adaptador de Consulta Autorizada de DNI)
 
-**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 | **Spec**: [spec.md](./spec.md)
+**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 (Remediación `OBS-011-08`–`OBS-011-11`) | **Spec**: [spec.md](./spec.md)
 
-> **Inmutabilidad de migraciones previas**: Las migraciones `0001`–`0022` permanecen estrictamente intactas. `SPEC-011` introduce únicamente **1 migración aditiva** (`0023_spec011_dni_adapter_governance`) y **0 almacenamiento intermedio de identidad** (ni DNI completos ni nombres en tablas auxiliares ni en Redis).
+> **Inmutabilidad y separación de migraciones**: Las migraciones `0001`–`0022` permanecen estrictamente intactas. Debido a que PostgreSQL impide utilizar valores recién agregados a un `ENUM` dentro de la misma transacción (`0016` → `0017` en `SPEC-006`), `SPEC-011` planifica **dos migraciones aditivas secuenciales** (`0023_spec011_dni_adapter_enums` y `0024_spec011_dni_adapter_governance`), verificadas tanto en instalación limpia como en actualización sobre base poblada. No se persisten DNI completos ni nombres intermedios en tablas auxiliares ni en Redis.
 
 ---
 
-## 1. Extensiones Aditivas a Enums Existentes (Migración `0023`)
+## 1. Migración `0023_spec011_dni_adapter_enums` (Solo Valores Aditivos de Enums)
 
 ### 1.1 `HospitalRecordDataSource` (existente en `hospital_records` y `hospital_record_corrections`)
 
-Valores existentes preservados sin cambios:
-- `LEGACY_PRE_SPEC006`
-- `MANUAL_HRA`
-- `DEMO_SEED`
-
-Valores aditivos `SPEC-011`:
-- `DNI_ADAPTER_STUB` — Datos incorporados por `ADMISION_HRA` mediante alta/corrección explícita respaldada por `ProvenanceReceipt` verificado proveniente del modo `stub` sintético.
-- `DNI_ADAPTER_SANDBOX` — Reservado para modo `sandbox` autorizado (deshabilitado por defecto).
-- `DNI_ADAPTER_API_PERU` — Reservado para proveedor real autorizado (deshabilitado por defecto).
+Valores preservados: `LEGACY_PRE_SPEC006`, `MANUAL_HRA`, `DEMO_SEED`.  
+Valores aditivos:
+- `DNI_ADAPTER_STUB`
+- `DNI_ADAPTER_SANDBOX`
+- `DNI_ADAPTER_API_PERU`
 
 ### 1.2 `AuditAction` (existente en `security_audit_logs`)
 
-Valores aditivos `SPEC-011` (preservando `AUTHORIZATION_DENIED` y `ABUSE_LIMIT_TRIGGERED` existentes):
-- `DNI_LOOKUP_SUCCEEDED` — Consulta puntual autorizada con coincidencia entregada tras reautorización final.
-- `DNI_LOOKUP_NOT_FOUND` — Consulta puntual autorizada válida sin coincidencia reportada.
-- `DNI_LOOKUP_FAILED` — Fallo técnico controlado (timeout, indisponibilidad, respuesta inválida o error de configuración/autenticación del proveedor).
-- `DNI_LOOKUP_QUOTA_EXCEEDED` — Bloqueo por agotamiento de cuota global diaria (`100`/día UTC) o cuota reportada por proveedor (diferenciado en `metadata.quotaScope`).
-
-> **Regla de minimización en `security_audit_logs.metadata`**: Solo se permiten claves no sensibles: `purposeCode`, `operationalMode`, `resultCategory`, `quotaScope`, `consentBasisRef` (UUID sintético de constancia), `dniPrefixMask` opcional prohibido (no almacenar ni DNI completo ni parcial reversible ni nombre completo ni tokens ni carga cruda).
+Valores aditivos (preservando `AUTHORIZATION_DENIED` y `ABUSE_LIMIT_TRIGGERED`):
+- `DNI_LOOKUP_SUCCEEDED`
+- `DNI_LOOKUP_NOT_FOUND`
+- `DNI_LOOKUP_FAILED`
+- `DNI_LOOKUP_QUOTA_EXCEEDED`
 
 ---
 
-## 2. Nuevas Tablas Aditivas en PostgreSQL (Migración `0023`)
+## 2. Migración `0024_spec011_dni_adapter_governance` (Constraints, Tablas y Permisos)
 
-### 2.1 `dni_adapter_daily_quota` (Cuota Global Diaria Atómica UTC — Q4)
+### 2.1 Actualización Aditiva de `CHECK` Constraints Existentes de `SPEC-006` (Sin Debilitarlos)
+
+Verificados directamente en `apps/api/prisma/migrations/0017_patient_portal_records_and_consent/migration.sql`:
+
+1. **`hospital_records_manual_hra_synthetic_chk`** → reemplazado por `hospital_records_managed_source_synthetic_chk`:
+   - Preserva íntegramente la regla para `MANUAL_HRA` y la extiende a `DNI_ADAPTER_STUB`, `DNI_ADAPTER_SANDBOX` y `DNI_ADAPTER_API_PERU`: exige `is_synthetic = true`, `synthetic_dni ~ '^9[0-9]{7}$'`, `hra_history_code ~ '^HRA-SYN-[0-9]{4,}$'` y `created_by_account_id IS NOT NULL`.
+2. **`hospital_records_last_correction_source_chk`**:
+   - Actualizado para aceptar `last_correction_source IS NULL OR last_correction_source IN ('MANUAL_HRA', 'DNI_ADAPTER_STUB', 'DNI_ADAPTER_SANDBOX', 'DNI_ADAPTER_API_PERU')`.
+3. **`hospital_record_scopes` (`action` CHECK)**:
+   - Actualizado de `('create_manual', 'lookup', 'correct')` a `('create_manual', 'lookup', 'correct', 'dni_adapter_lookup')`.
+4. **Triggers preservados intactos**:
+   - `trg_hospital_records_immutable_identity` sigue impidiendo modificar `id`, `synthetic_dni`, `hra_history_code`, `is_synthetic`, `created_at`, `data_source` (origen original inmutable), `data_recorded_at` y `created_by_account_id`.
+   - `trg_hospital_records_no_delete` sigue impidiendo el borrado físico.
+
+### 2.2 `dni_adapter_daily_quota` (Cuota Global Diaria Autoritativa UTC — `OBS-011-10`)
 
 | Columna | Tipo PostgreSQL | Restricciones | Propósito |
 |---|---|---|---|
-| `quota_date_utc` | `DATE` | `PRIMARY KEY` | Fecha UTC del día de corte (`(clock_timestamp() AT TIME ZONE 'UTC')::date`). |
-| `consumed_count` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (consumed_count >= 0)` | Invocaciones admitidas y contabilizadas atómicamente antes de llamar a FastAPI (incluye misses, errores y timeouts). |
-| `daily_limit` | `INTEGER` | `NOT NULL CHECK (daily_limit >= 1)` | Límite configurado vigente al momento de la reserva (referencia sintética inicial: `100`). |
+| `quota_date_utc` | `DATE` | `PRIMARY KEY` | Fecha UTC autoritativa `(clock_timestamp() AT TIME ZONE 'UTC')::date`. |
+| `consumed_count` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (consumed_count >= 0)` | Invocaciones admitidas y confirmadas antes de despachar a FastAPI. |
+| `daily_limit` | `INTEGER` | `NOT NULL CHECK (daily_limit >= 1)` | Límite diario autoritativo del día UTC (inmutable por réplicas durante la reserva; referencia inicial `100`). |
 | `updated_at` | `TIMESTAMPTZ(6)` | `NOT NULL DEFAULT clock_timestamp()` | Marca temporal de última reserva atómica. |
+| *(Tabla)* | `CHECK` | `CHECK (consumed_count <= daily_limit)` | Garantía estructural de no sobrepasar el presupuesto diario. |
 
-- **Operación atómica multi-réplica**:
-  ```sql
-  INSERT INTO dni_adapter_daily_quota (quota_date_utc, consumed_count, daily_limit, updated_at)
-  VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 1, $1, clock_timestamp())
-  ON CONFLICT (quota_date_utc) DO UPDATE
-    SET consumed_count = dni_adapter_daily_quota.consumed_count + 1,
-        daily_limit = EXCLUDED.daily_limit,
-        updated_at = clock_timestamp()
-    WHERE dni_adapter_daily_quota.consumed_count < $1
-  RETURNING quota_date_utc, consumed_count, daily_limit;
-  ```
-- Si devuelve `0` filas → cuota global agotada (`429 DNI_GLOBAL_QUOTA_EXCEEDED`), sin invocar a FastAPI.
-- Si falla la consulta/conexión SQL → fallo cerrado (`503 DNI_QUOTA_CONTROL_UNAVAILABLE`), sin invocar a FastAPI.
+- **Reserva atómica sin sobrescritura silenciosa de `daily_limit`**:
+  1. `INSERT INTO dni_adapter_daily_quota (quota_date_utc, consumed_count, daily_limit, updated_at) VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 0, $1, clock_timestamp()) ON CONFLICT (quota_date_utc) DO NOTHING;`
+  2. `SELECT daily_limit, consumed_count FROM dni_adapter_daily_quota WHERE quota_date_utc = (clock_timestamp() AT TIME ZONE 'UTC')::date FOR UPDATE;`
+  3. Si `daily_limit <> $1` → `ROLLBACK` y fallo cerrado `503 DNI_QUOTA_CONFIG_MISMATCH` (ninguna réplica puede ampliar el presupuesto silenciosamente).
+  4. Si `consumed_count >= daily_limit` → `ROLLBACK` y rechazo `429 DNI_GLOBAL_QUOTA_EXCEEDED`.
+  5. `UPDATE dni_adapter_daily_quota SET consumed_count = consumed_count + 1, updated_at = clock_timestamp() WHERE quota_date_utc = ...;` → `COMMIT` **antes** de invocar a FastAPI.
 
-### 2.2 `dni_provenance_consumptions` (Control Anti-Replay de `ProvenanceReceipt`, Cero PII — Q2)
+### 2.3 `dni_lookup_attestations` (Constancia Puntual Validada e Invalidación en Servidor — `OBS-011-08`, `OBS-011-09`)
+
+Almacena evidencia durable minimizada **sin DNI ni nombres en claro** (únicamente huellas HMAC con clave tratadas como datos sensibles):
 
 | Columna | Tipo PostgreSQL | Restricciones | Propósito |
 |---|---|---|---|
-| `receipt_jti` | `UUID` | `PRIMARY KEY` | Identificador único del recibo HMAC ya consumido en un alta (`RF-009`) o corrección (`RF-013`). |
-| `actor_account_id` | `UUID` | `NOT NULL REFERENCES digital_accounts(id) ON DELETE RESTRICT` | Cuenta `ADMISION_HRA` que consumió el recibo. |
-| `hospital_record_id` | `UUID` | `NOT NULL REFERENCES hospital_records(id) ON DELETE RESTRICT` | Registro hospitalario sobre el cual se aplicó la trazabilidad verificada. |
-| `data_source` | `HospitalRecordDataSource` | `NOT NULL` | Procedencia verificada consolidada (`DNI_ADAPTER_STUB`, etc.). |
-| `observed_at` | `TIMESTAMPTZ(6)` | `NOT NULL` | Marca temporal de observación del adaptador registrada en el recibo. |
-| `consumed_at` | `TIMESTAMPTZ(6)` | `NOT NULL DEFAULT clock_timestamp()` | Instante de consumo en la transacción de `RF-009` o `RF-013`. |
-| `expires_at` | `TIMESTAMPTZ(6)` | `NOT NULL` | Fecha de expiración del recibo (`observed_at + 5 min`) para depuración segura. |
+| `attestation_id` | `UUID` | `PRIMARY KEY` | Identificador único de la constancia puntual (unicidad impide reutilización). |
+| `actor_account_id` | `UUID` | `NOT NULL REFERENCES digital_accounts(id) ON DELETE RESTRICT` | Cuenta `ADMISION_HRA` solicitante. |
+| `session_id_hash` | `CHAR(64)` | `NOT NULL` | Huella HMAC-SHA256 con clave de `sessionId` (`HRA_SESSION_BIND_V1`); no guarda token de sesión reutilizable. |
+| `establishment_id` | `UUID` | `NOT NULL REFERENCES hra_establishment(id) ON DELETE RESTRICT` | Establecimiento HRA autorizado. |
+| `purpose_code` | `VARCHAR(40)` | `NOT NULL CHECK (purpose_code IN ('ADMISSION_NEW_RECORD','ADMISSION_RECORD_CORRECTION','ADMISSION_IDENTITY_ASSISTANCE'))` | Finalidad administrativa controlada. |
+| `basis_type` | `VARCHAR(32)` | `NOT NULL CHECK (basis_type = 'SYNTHETIC_EXPLICIT_CONSENT')` | Base sintética explícita (no representa consentimiento legal real). |
+| `dni_hash` | `CHAR(64)` | `NOT NULL` | Huella HMAC-SHA256 con clave del DNI sintético (`HRA_DNI_HASH_V1`). |
+| `receipt_jti` | `UUID` | `UNIQUE` (nullable hasta Fase 3 `MATCHED`) | Vínculo al `ProvenanceReceipt` emitido cuando hubo coincidencia. |
+| `status` | `VARCHAR(16)` | `NOT NULL CHECK (status IN ('PENDING','ACTIVE','CONSUMED','INVALIDATED','CLOSED_NO_MATCH'))` | Estado de ciclo de vida autoritativo en servidor. |
+| `issued_at` | `TIMESTAMPTZ(6)` | `NOT NULL DEFAULT clock_timestamp()` | Tiempo autoritativo del servidor al validar la constancia. |
+| `expires_at` | `TIMESTAMPTZ(6)` | `NOT NULL CHECK (expires_at > issued_at)` | Vigencia máxima (`issued_at + 5 min`). |
+| `invalidated_at` | `TIMESTAMPTZ(6)` | nullable | Instante de invalidación en servidor (cambio de DNI, cierre de sesión, revocación o consumo). |
 
-- **Cero PII**: No almacena DNI, nombre completo ni respuesta del proveedor.
-- **Unicidad**: La PK sobre `receipt_jti` garantiza consumo de un solo uso dentro de la misma transacción ACID de `RF-009` o `RF-013`.
+- **Índice**: `idx_dni_attestations_actor_session_active` sobre `(actor_account_id, session_id_hash)` `WHERE status = 'ACTIVE'` para invalidar eficientemente constancias/resultados previos de la misma sesión cuando cambia el DNI o se cierra la sesión.
 
-### 2.3 Reutilización de Tablas Existentes (Sin Cambios de Esquema)
+### 2.4 `dni_provenance_consumptions` (Consumo Único e Idempotencia — `OBS-011-08`)
 
-- `rate_limits` (`RateLimiterPostgres`): Almacena la nueva política independiente `'dni_adapter_lookup'` (`threshold=10`, `windowMinutes=15`, `blockMinutes=15`, clave HMAC por `actorAccountId`), aislada de `'hospital_record_lookup'` (`SPEC-006`).
-- `permissions` & `role_permissions`: Nuevo permiso `hospital_record:dni_adapter_lookup` asignado **exclusivamente** al rol `ADMISION_HRA` (nunca automáticamente a `ADMIN_SEGURIDAD`).
-- `hospital_record_scopes`: Concesión individual explícita `(account_id, establishment_id, action='dni_adapter_lookup')` sin sembrar concesiones globales.
-- `hospital_records` y `hospital_record_corrections`: Conservan `dataSource`, `dataRecordedAt`, `lastCorrectionSource`, `lastCorrectedAt` y el historial inmutable `HospitalRecordCorrection`, preservando `syntheticDni` y `hraHistoryCode` inmutables.
+| Columna | Tipo PostgreSQL | Restricciones | Propósito |
+|---|---|---|---|
+| `receipt_jti` | `UUID` | `PRIMARY KEY` | Identificador único del `ProvenanceReceipt` consumido. |
+| `attestation_id` | `UUID` | `NOT NULL UNIQUE REFERENCES dni_lookup_attestations(attestation_id) ON DELETE RESTRICT` | Constancia puntual asociada. |
+| `actor_account_id` | `UUID` | `NOT NULL REFERENCES digital_accounts(id) ON DELETE RESTRICT` | Cuenta `ADMISION_HRA` consumidora. |
+| `idempotency_key` | `VARCHAR(128)` | `NOT NULL` | Clave de idempotencia de la operación `RF-009`/`RF-013` que consumió el recibo (permite replay idempotente autorizado tras reautorización). |
+| `target_operation` | `VARCHAR(16)` | `NOT NULL CHECK (target_operation IN ('RF-009','RF-013'))` | Operación destino ejecutada. |
+| `hospital_record_id` | `UUID` | `NOT NULL REFERENCES hospital_records(id) ON DELETE RESTRICT` | Registro hospitalario creado o corregido. |
+| `data_source` | `HospitalRecordDataSource` | `NOT NULL` | Procedencia verificada consolidada. |
+| `observed_at` | `TIMESTAMPTZ(6)` | `NOT NULL` | Marca temporal autoritativa de observación del adaptador. |
+| `consumed_at` | `TIMESTAMPTZ(6)` | `NOT NULL DEFAULT clock_timestamp()` | Instante de consumo en la transacción ACID. |
+
+### 2.5 Catálogo de Permisos y Reutilización de `rate_limits`
+
+- `permissions` / `role_permissions`: Nuevo permiso `hospital_record:dni_adapter_lookup` asignado **exclusivamente** al rol `ADMISION_HRA` (nunca automáticamente a `ADMIN_SEGURIDAD`; sin sembrar concesiones globales en `hospital_record_scopes`).
+- `rate_limits` (`RateLimiterPostgres`): Política independiente `'dni_adapter_lookup'` con `threshold = 11` (`points = 10` → admite intentos `1..10`, intento `11` bloquea `15 min`), `windowMinutes = 15`, `blockMinutes = 15`, completamente separada de `'hospital_record_lookup'` (`SPEC-006`).
 
 ---
 
-## 3. Estructuras Transitorias (Solo en Memoria / Tránsito HTTP — Cero Persistencia)
+## 3. Estructura Sensible del `ProvenanceReceipt` (Íntegro, NO Cifrado — `OBS-011-08`)
 
-### 3.1 `DniLookupRequest` (Entrada pública Express)
-
-- `syntheticDni`: `string` (`^\d{8}$`, validado contra el rango sintético permitido en modos no productivos).
-- `purposeCode`: enum cerrado (`ADMISSION_NEW_RECORD`, `ADMISSION_RECORD_CORRECTION`, `ADMISSION_IDENTITY_ASSISTANCE`).
-- `consentAttestation`: objeto puntual obligatorio:
-  - `attested`: `true` (literal obligatorio).
-  - `attestationId`: `UUID` puntual generado por solicitud.
-  - `basisType`: enum cerrado (`SYNTHETIC_EXPLICIT_CONSENT`).
-  - `targetScope`: enum (`SINGLE_DNI_LOOKUP`).
-
-### 3.2 `ProvenanceReceipt` (Token HMAC-SHA256 Opaco, Cero PII)
-
-- Formato: `v1.<base64url(payloadJson)>.<base64url(hmacSha256)>` firmado con `DNI_PROVENANCE_SEAL_KEY` y prefijo de dominio `'HRA_DNI_PROVENANCE_V1'`.
-- Campos del payload (todos no-PII):
-  - `v`: `1`
-  - `jti`: `UUID`
-  - `actorAccountId`: `UUID`
-  - `sessionId`: `UUID`
-  - `purposeCode`: enum
-  - `dataSource`: `DNI_ADAPTER_STUB | DNI_ADAPTER_SANDBOX | DNI_ADAPTER_API_PERU`
-  - `operationalMode`: `stub | sandbox | live`
-  - `dniHash`: HMAC-SHA256 con clave de `syntheticDni`
-  - `nameHash`: HMAC-SHA256 con clave del `fullName` normalizado
-  - `observedAt`: ISO-8601 UTC
-  - `expiresAt`: ISO-8601 UTC (`observedAt + 300 s`)
-
-### 3.3 Ciclo de Vida de Estados del Resultado Transitorio
-
-```text
-IDLE -> REQUESTING -> [MATCHED (TTL <= 5 min, no-store) | NOT_FOUND | DEGRADED_ERROR | ABUSE_BLOCKED | GLOBAL_QUOTA_EXCEEDED | PROVIDER_QUOTA_EXCEEDED]
-MATCHED -> INVALIDATED (cuando: now > expiresAt || cambia DNI || cierre sesión || revocación || consumo único en RF-009/RF-013)
-```
+- Formato: `v1.<base64url(canonicalPayloadJson)>.<base64url(hmacSha256)>` firmado con `DNI_PROVENANCE_SEAL_KEY` (dominio `HRA_DNI_PROVENANCE_V1`).
+- **Clasificación**: Dato sensible legible (NO cifrado). Contiene identificadores vinculables y huellas con clave (`actorAccountId`, `establishmentId`, `attestationId`, `jti`, `purposeCode`, `dataSource`, `operationalMode`, `sessionBindHash`, `dniHash`, `nameHash`, `observedAt`, `expiresAt`). Nunca incluye `sessionId` reutilizable en claro, DNI en claro ni nombre en claro. Debe circular únicamente con `Cache-Control: no-store` y prohibirse en logs, URLs y almacenamiento persistente del navegador.

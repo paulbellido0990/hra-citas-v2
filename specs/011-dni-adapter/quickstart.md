@@ -1,51 +1,73 @@
 # Quickstart & Validation Guide: SPEC-011 (Adaptador de Consulta Autorizada de DNI)
 
-**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 | **Plan**: [plan.md](./plan.md) | **Spec**: [spec.md](./spec.md)
+**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 (Remediación `OBS-011-11`) | **Plan**: [plan.md](./plan.md) | **Spec**: [spec.md](./spec.md)
 
-> **Frontera estricta**: Toda validación local, en pruebas automatizadas, CI y demostración opera exclusivamente en modo **`stub` local determinista** sobre **datos sintéticos**, con `0` llamadas externas reales, `0` DNI reales y `$0` en créditos externos. `sandbox` externo y proveedor real permanecen deshabilitados por defecto. `SPEC-009` permanece abierta (`103/119`, `SC-005 NO ACREDITADO`) y `SPEC-010` cerrada (`34/34`).
+> **Frontera estricta**: Toda validación en desarrollo local, pruebas automatizadas, CI y demostración opera exclusivamente en modo **`stub` local determinista** sobre el rango sintético `^9[0-9]{7}$` (`91000001`–`91999999`), con `0` llamadas externas reales, `0` DNI reales, `$0` en créditos externos y sin modificar el stack personal (`docker/docker-compose.yml`). `sandbox` externo y proveedor real permanecen deshabilitados. `SPEC-009` permanece abierta (`103/119`, `SC-005 NO ACREDITADO`) y `SPEC-010` cerrada (`34/34`).
 
 ---
 
-## 1. Prerrequisitos (Fase de Implementación)
+## 1. Prerrequisitos y Laboratorio Aislado
 
 - Node.js 24 LTS + npm 10+ (`apps/api`, `apps/web`).
-- Python 3.12 LTS (`services/dni-adapter/`).
-- Docker Engine + Docker Compose v2 (preservando `docker/docker-compose.yml` personal).
-- Variables externalizadas sintéticas conformes a [internal-fastapi-contract.md §4](./contracts/internal-fastapi-contract.md):
+- Python 3.12 LTS con entorno virtual aislado (`services/dni-adapter/.venv`, no versionado).
+- Docker Engine + Docker Compose v2 con proyecto aislado (`-p hra-spec011-dev` / `-p hra-spec011-ci`, sin tocar `hra-citas-v2-local-postgres-1` ni `hra-citas-v2-local-mailpit-1`).
+- Archivo de entorno sintético fuera de Git conforme a [internal-fastapi-contract.md §4](./contracts/internal-fastapi-contract.md):
   - `DNI_ADAPTER_MODE=stub`
-  - `DNI_ADAPTER_INTERNAL_SECRET` (>= 32 caracteres sintéticos, sin placeholders)
-  - `DNI_PROVENANCE_SEAL_KEY` (64 hex en minúscula sintético, distinto de `REPORT_SEAL_KEY`)
-  - `DNI_ADAPTER_DAILY_QUOTA=100`
+  - `DNI_ADAPTER_BASE_URL=http://dni-adapter:8000` (o `http://127.0.0.1:18000` en prueba local aislada)
+  - `DNI_ADAPTER_INTERNAL_SECRET` (`>= 32` chars sintéticos)
+  - `DNI_PROVENANCE_SEAL_KEY` (`64` hex minúscula sintético, distinto de `REPORT_SEAL_KEY`)
+  - `DNI_ADAPTER_DAILY_QUOTA=100`, `DNI_ADAPTER_ABUSE_THRESHOLD=11`, `DNI_ADAPTER_MAX_CONCURRENCY=8`, `DNI_ADAPTER_TIMEOUT_MS=3500`
 
 ---
 
-## 2. Escenarios de Validación Reproducibles (Planificados)
+## 2. Validación Local y en CI (Comandos Planificados para Implementación)
 
 ### 2.1 Servicio Auxiliar FastAPI (`services/dni-adapter`)
 
-1. Ejecutar pruebas unitarias y de transporte controlado (`pytest` sobre `stub_provider.py`, `internal_auth.py`, `normalizer.py` y `apiperu_provider.py` con `httpx.MockTransport`).
-2. **Resultado esperado**:
-   - Rechazo `401` ante firma HMAC ausente, alterada o timestamp fuera de ventana `±30 s`.
-   - `ApiPeruDniClient` distingue `HTTP 404` con `code="document_not_found"` (`NOT_FOUND`) de `HTTP 404` HTML/vacío/auth (`502 PROVIDER_AUTH_OR_CONFIG_ERROR`), valida `data.numero === dni` y descarta campos excedentes.
-   - `DNI_ADAPTER_MODE=sandbox|live` rechazado al arranque en entornos sintéticos.
+```bash
+# Instalación reproducible con hashes verificados en entorno virtual aislado
+python3.12 -m venv services/dni-adapter/.venv
+services/dni-adapter/.venv/bin/pip install --require-hashes -r services/dni-adapter/requirements.lock
 
-### 2.2 Integración Real Express ↔ FastAPI + Dos Réplicas + PostgreSQL
+# Lint y pruebas unitarias + transporte controlado (httpx.MockTransport, 0 llamadas reales)
+services/dni-adapter/.venv/bin/ruff check services/dni-adapter
+services/dni-adapter/.venv/bin/pytest services/dni-adapter/tests -v
+```
 
-1. Aplicar migración aditiva `0023_spec011_dni_adapter_governance` (confirmando `0001–0022` intactas).
-2. Ejecutar suite de integración contra Express (`api-1` y `api-2`) + FastAPI `stub` + PostgreSQL real verificando:
-   - Consulta autorizada `ADMISION_HRA` con MFA, permiso `hospital_record:dni_adapter_lookup`, concesión individual y constancia puntual → `200`, `Cache-Control: no-store`, proyección mínima sin eco de DNI, `ProvenanceReceipt` válido `<= 5 min` y auditoría minimizada sin PII.
-   - Denegación previa de `PACIENTE`, `ADMIN_SEGURIDAD` sin concesión explícita, sin MFA o sin finalidad/constancia (`0` consumo de cuota).
-   - Anti-abuso `10` intentos / `15 min` → bloqueo `15 min` coordinado entre `api-1` y `api-2`, sin afectar `RF-009`/`RF-013` ni `hospital_record_lookup`.
-   - Cuota global `100`/día UTC contabilizada atómicamente antes de invocar (incluidos misses/errores/timeouts), fallo cerrado si falla control de cuota, `0` reintentos externos.
-   - Revocación concurrente mediante barrera causal antes de Fase 3 → denegación sin entrega de datos; fallo de auditoría → fallo cerrado sin entrega.
-   - `0` transacciones SQL abiertas durante el I/O hacia FastAPI (`pg_stat_activity`).
-   - Consumo único de `ProvenanceReceipt` en `RF-009`/`RF-013`, rechazo de recibo expirado/reusado/manipulado e inmutabilidad de DNI y código de historia HRA.
+**Resultados esperados**:
+- Rechazo `401` ante firma HMAC inválida, timestamp fuera de `±30 s` y replay concurrente de `X-Hra-Internal-Nonce`; fallo cerrado `503` al alcanzar capacidad `4096`.
+- `ApiPeruDniClient` con `httpx.MockTransport` (contrato `.pe`): `200` con validación `data.numero/dni === solicitado`, `HTTP 404` ambiguo → `502 PROVIDER_AUTH_OR_CONFIG_ERROR`, `429` → `429 PROVIDER_QUOTA_EXCEEDED`, timeout absoluto `> 3.0 s` → `504 PROVIDER_TIMEOUT` (`0` reintentos).
+- Modo `sandbox`/`live` rechazado al arranque en entornos sintéticos.
 
-### 2.3 Topología Docker, Aislamiento y Accesibilidad WCAG 2.2 AA
+### 2.2 Migraciones Aditivas (`0023` y `0024`) e Integración Real Express ↔ FastAPI
 
-1. Levantar la topología con `dni-adapter` en `data_net` (`internal: true`):
-   - `docker inspect` confirma `0` puertos publicados en `dni-adapter` y ausencia de credenciales PostgreSQL/Redis.
-   - Con `dni-adapter` detenido, el portal del paciente, reservas y registro manual `RF-009` continúan operando normalmente.
-2. Ejecutar pruebas Playwright E2E y `@axe-core/playwright` sobre la interfaz administrativa de consulta de DNI y transición al flujo manual:
-   - `0` infracciones automatizadas WCAG 2.2 AA aplicables en escritorio, `360 CSS px` y reflujo `320 CSS px`, navegación completa por teclado y limpieza automática en memoria al cambiar DNI o expirar `5 min`.
-3. Ejecutar Stop/Clean y verificar `0` contenedores/redes/volúmenes huérfanos y servicios personales intactos.
+```bash
+# Aplicar migraciones sobre base de pruebas aislada (instalación limpia y upgrade poblado)
+npm run db:migrate --workspace apps/api
+
+# Pruebas unitarias e integración real Express (api-1, api-2) <-> FastAPI stub + PostgreSQL
+npx --workspace apps/api vitest run --project unit tests/unit/dni-provenance-and-config.unit.test.ts
+npx --workspace apps/api vitest run --project api tests/integration/dni-lookup-express-fastapi.test.ts
+```
+
+**Resultados esperados**:
+- `0001–0022` intactas; `0023` (enums) y `0024` (constraints `CHECK` + `dni_adapter_daily_quota`, `dni_lookup_attestations`, `dni_provenance_consumptions`) aplican limpiamente.
+- `ADMISION_HRA` con MFA + permiso `hospital_record:dni_adapter_lookup` + concesión individual + constancia puntual recibe `200 MATCHED` / `NOT_FOUND` con `Cache-Control: no-store`, sin eco de DNI y auditoría minimizada; intentos `1..10` admitidos, intento `11` bloqueado `15 min` entre `api-1` y `api-2`; cuota `100`/día UTC atómica (fail-closed ante discrepancia de `daily_limit`); revocación concurrente y fallo de auditoría fallan cerrado sin entregar datos; `0` transacciones SQL abiertas durante I/O (`pg_stat_activity`); consumo único + replay idempotente en `RF-009`/`RF-013` y `400 PROVENANCE_NAME_MISMATCH` si se edita el nombre con recibo adjunto.
+
+### 2.3 Topología Docker (`identity_net`), E2E/WCAG 2.2 AA y Stop/Clean
+
+```bash
+# Suite de topología Docker aislada (red identity_net internal: true, conectividad negativa, caída de dni-adapter)
+npx --workspace apps/api vitest run --config vitest.topology.config.ts tests/topology/spec011-dni-topology.test.ts
+
+# E2E y WCAG 2.2 AA (escritorio, 360 CSS px, reflujo 320 CSS px)
+npx --workspace apps/web playwright test tests/e2e/spec011-dni-adapter.spec.ts
+
+# Stop/Clean garantizado (verificar 0 huérfanos y servicios personales intactos)
+docker compose -p hra-spec011-dev -f docker/docker-compose.deploy.yml --env-file .env.spec011.local down -v --remove-orphans
+```
+
+**Resultados esperados**:
+- Sondas negativas desde `dni-adapter` confirman inalcanzabilidad hacia `postgres:5432`, `redis:6379` y egress externo; `0` puertos publicados en `dni-adapter`; Express arranca y opera citas/portal/registro manual con `dni-adapter` detenido.
+- `0` infracciones automatizadas WCAG 2.2 AA aplicables, teclado completo y limpieza de estado React + `POST .../dni-lookup/invalidate` al cambiar DNI o vencer `5 min`.
+- Servicios personales (`hra-citas-v2-local-postgres-1`, `hra-citas-v2-local-mailpit-1`) intactos y saludables.

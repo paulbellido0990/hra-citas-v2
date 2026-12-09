@@ -1,84 +1,79 @@
 # Internal Express ↔ FastAPI, Security, Provenance & UI Contract: SPEC-011
 
-**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 | **Spec**: [spec.md](../spec.md)
+**Branch**: `011-dni-adapter` | **Date**: 2026-12-09 (Remediación `OBS-011-05`–`OBS-011-12`) | **Spec**: [spec.md](../spec.md)
 
 ---
 
-## 1. Contrato Interno Express → FastAPI (`services/dni-adapter`)
+## 1. Aislamiento de Red y Contrato Interno Express → FastAPI (`OBS-011-06`, `OBS-011-07`)
 
-- **Transporte y aislamiento**: HTTP interno exclusivamente sobre red Docker interna (`data_net`, `internal: true`), puerto contenedor `8000` (cero puertos publicados al host, cero rutas en NGINX, cero credenciales PostgreSQL/Redis).
-- **Endpoint interno**: `POST /internal/v1/dni/lookup` y `GET /internal/v1/health` (sin exponer secretos ni datos).
-- **Autenticación servicio-a-servicio (obligatoria en `POST /internal/v1/dni/lookup`)**:
-  - `X-Hra-Internal-Ts`: época Unix en segundos (ventana permitida `±30 s`, rechazo `401` fuera de ventana).
-  - `X-Hra-Internal-Nonce`: UUID v4 por solicitud.
-  - `X-Correlation-Id`: UUID/correlación propagada desde Express.
-  - `X-Hra-Internal-Signature`: `HMAC-SHA256(DNI_ADAPTER_INTERNAL_SECRET, "HRA_DNI_INTERNAL_V1\nPOST\n/internal/v1/dni/lookup\n<ts>\n<nonce>\n<correlationId>\n<sha256_hex(rawBody)>")` comparado en tiempo constante (`hmac.compare_digest`).
-- **Payload interno de solicitud**: `{"dni": "<8 dígitos>"}` (sin datos del actor ni sesión; FastAPI no toma decisiones de autorización).
-- **Payload interno de respuesta (`200 OK`)**:
-  ```json
-  {
-    "status": "MATCHED | NOT_FOUND",
-    "operationalMode": "stub | sandbox | live",
-    "observedAt": "2026-12-09T16:40:00Z",
-    "normalizedIdentity": {
-      "fullName": "APELLIDO1 APELLIDO2 NOMBRES",
-      "givenNames": "NOMBRES",
-      "paternalSurname": "APELLIDO1",
-      "maternalSurname": "APELLIDO2"
-    }
-  }
-  ```
-  *(Cuando `status = NOT_FOUND`, `normalizedIdentity` se omite. Nunca se incluye `rawPayload`, `token` ni campos excedentes.)*
+- **Red dedicada `identity_net` (`internal: true`)**: Conectada exclusivamente a `dni-adapter`, `api-1` y `api-2`. `dni-adapter` no pertenece a `edge_net` ni `data_net`, no publica puertos al host, no tiene salida externa habilitada (`internal: true`) y no posee drivers ni credenciales de PostgreSQL/Redis.
+- **Endpoints internos (`services/dni-adapter`, puerto contenedor `8000`, `uvicorn --workers 1`)**:
+  - `POST /internal/v1/dni/lookup` — exige autenticación HMAC completa + anti-replay atómico + límite de cuerpo `<= 1024 bytes`.
+  - `GET /internal/v1/health` — solo accesible en `identity_net`, devuelve únicamente `{"status":"ok"}` sin secretos ni estado sensible.
+- **Autenticación servicio-a-servicio y anti-replay atómico**:
+  - Cabeceras obligatorias: `X-Hra-Internal-Ts` (época Unix entera en segundos, ventana `±30 s`), `X-Hra-Internal-Nonce` (UUID v4), `X-Correlation-Id` (`^[A-Za-z0-9._-]{8,64}$`), `X-Hra-Internal-Signature`.
+  - Cadena canónica:
+    `HRA_DNI_INTERNAL_V1\nPOST\n/internal/v1/dni/lookup\n<ts>\n<nonce>\n<correlationId>\n<sha256_hex(rawBody)>`
+  - Verificación en tiempo constante (`hmac.compare_digest`) con `DNI_ADAPTER_INTERNAL_SECRET`.
+  - **Registro anti-replay atómico en memoria**: protegido por `asyncio.Lock` en proceso único (`--workers 1`), TTL `65 s` medido con `time.monotonic()`, capacidad máxima `4096` entradas; si tras purgar expirados sigue lleno, rechaza fail-closed con `503 INTERNAL_REPLAY_GUARD_FULL`; si el nonce ya existe, rechaza con `401 INTERNAL_REPLAY_DETECTED`.
+  - **Límite documentado ante reinicio**: al no tener persistencia externa (por aislamiento de red), un reinicio de `dni-adapter` reinicia la tabla en memoria dentro de la ventana residual `<= 30 s`; mitigado por `identity_net` aislada y sin prometer inmunidad inter-reinicio no demostrada.
+- **Payload interno solicitud**: `{"dni": "<^9[0-9]{7}$ en stub>"}` (sin datos de actor ni sesión).
+- **Payload interno respuesta (`200 OK`)**: `{"status": "MATCHED", "operationalMode": "stub|sandbox|live", "observedAt": "...", "normalizedIdentity": {"fullName": "...", ...}}` o `{"status": "NOT_FOUND", "operationalMode": "stub|sandbox|live", "observedAt": "..."}`. Nunca `rawPayload` ni tokens.
 
 ---
 
-## 2. Mapeo Defensivo de Respuestas de API Perú (`ApiPeruDniClient`)
+## 2. Contrato de Referencia API Perú (`.pe`, Fuente F03) y Mapeo Defensivo (`OBS-011-05`)
 
-| Respuesta Proveedor | Condición de Verificación | Clasificación Interna FastAPI | Respuesta Pública Express |
+- **Fuente primaria adoptada**: `https://docs.apiperu.pe/` (`POST https://api.apiperu.pe/dni`, verificada el `2026-12-09`). No se mezclan dominios ni códigos de `docs.apiperu.dev`.
+- **Deadline absoluto efectivo en FastAPI**: `asyncio.timeout(3.0)` (máx. `3000 ms` total real) envolviendo `httpx.AsyncClient(timeout=httpx.Timeout(connect=1.5, read=2.5, write=1.5, pool=1.0), limits=httpx.Limits(max_connections=16, max_keepalive_connections=8))`, tamaño máximo de respuesta del proveedor `<= 64 KiB` y `0` reintentos automáticos.
+
+| Respuesta Proveedor (`.pe`) | Condición Estricta | Respuesta Interna FastAPI | Respuesta Pública Express (`no-store`) |
 |---|---|---|---|
-| `200` + JSON válido `success=true` | `data.numero === dniSolicitado` y nombre no vacío | `200 status=MATCHED` (solo campos normalizados) | `200 status=MATCHED` + `ProvenanceReceipt` (`no-store`) |
-| `200` + `data.numero !== dniSolicitado` o faltan campos | Inconsistencia de documento o esquema | `502 PROVIDER_INVALID_RESPONSE` | `502 DNI_ADAPTER_INVALID_RESPONSE` (continuidad manual) |
-| `404` + JSON válido `success=false` y `code="document_not_found"` | Ausencia inequívoca de coincidencia | `200 status=NOT_FOUND` | `200 status=NOT_FOUND` (continuidad manual) |
-| `404` HTML / vacío / sin `code="document_not_found"` / mención de ruta o token | Ambigüedad de auth/ruta (hallazgo arquitecto) | `502 PROVIDER_AUTH_OR_CONFIG_ERROR` | `502 DNI_ADAPTER_INVALID_RESPONSE` (nunca `NOT_FOUND`) |
-| `401` / `403` | Token inválido, cuenta sin verificar o plan no autorizado | `502 PROVIDER_AUTH_OR_CONFIG_ERROR` | `502 DNI_ADAPTER_INVALID_RESPONSE` |
-| `429` | Cuota reportada por el proveedor | `429 PROVIDER_QUOTA_EXCEEDED` | `429 DNI_PROVIDER_QUOTA_EXCEEDED` (diferenciado de cuota global y abuso) |
-| `5xx` / error de red / DNS | Proveedor caído | `503 PROVIDER_UNAVAILABLE` | `503 DNI_ADAPTER_UNAVAILABLE` |
-| Timeout (`connect > 1.5s` o `read > 2.5s` o total `> 3.0s`) | Latencia excesiva (0 reintentos) | `504 PROVIDER_TIMEOUT` | `504 DNI_ADAPTER_TIMEOUT` |
+| `200` JSON válido con `data` | Documento devuelto `=== dniSolicitado` y nombre normalizable (`3..160` chars) | `200 status=MATCHED` (proyección mínima) | `200 MATCHED` + `ProvenanceReceipt` |
+| `200` con documento distinto, campos faltantes o respuesta > `64 KiB` | Inconsistencia de documento o esquema | `502 PROVIDER_INVALID_RESPONSE` | `502 DNI_ADAPTER_INVALID_RESPONSE` |
+| `404` con evidencia estructurada inequívoca respaldada por el contrato `.pe` adoptado | Solo si el contrato `.pe` verificado define código estructurado inequívoco de no encontrado (nunca texto libre) | `200 status=NOT_FOUND` | `200 NOT_FOUND` |
+| `404` ambiguo (HTML, vacío, sin código estructurado inequívoco o error de token/ruta) | Política fail-closed (`OBS-011-05`) | `502 PROVIDER_AUTH_OR_CONFIG_ERROR` | `502 DNI_ADAPTER_INVALID_RESPONSE` |
+| `401` / `403` | Token inválido o plan no autorizado | `502 PROVIDER_AUTH_OR_CONFIG_ERROR` | `502 DNI_ADAPTER_INVALID_RESPONSE` |
+| `429` | Cuota reportada por proveedor | `429 PROVIDER_QUOTA_EXCEEDED` | `429 DNI_PROVIDER_QUOTA_EXCEEDED` + `Retry-After` |
+| `5xx` / error de red / DNS | Proveedor indisponible | `503 PROVIDER_UNAVAILABLE` | `503 DNI_ADAPTER_UNAVAILABLE` |
+| Excede deadline absoluto `3.0 s` | Timeout real sin reintentos | `504 PROVIDER_TIMEOUT` | `504 DNI_ADAPTER_TIMEOUT` |
+
+*(En modo `stub`, el rango sintético `91000001`–`91000099` produce `MATCHED`, `91999901`–`91999949` produce `NOT_FOUND` determinista y `91999950`–`91999999` simula fallos controlados para pruebas.)*
 
 ---
 
-## 3. Integración de `provenanceReceipt` en `RF-009` y `RF-013` (Aditiva y Opcional)
+## 3. Matriz Finalidad → Operación y Consumo de `ProvenanceReceipt` (`OBS-011-08`, `OBS-011-09`)
 
-- En `POST /api/v1/admin/hospital-records` (`RF-009`) y `PATCH /api/v1/admin/hospital-records/:id` (`RF-013`), se admite el campo opcional `provenanceReceipt?: string`.
-- **Si se omite**: comportamiento 100% idéntico a `SPEC-006` (`dataSource = MANUAL_HRA`).
-- **Si se envía**: Express valida HMAC (`DNI_PROVENANCE_SEAL_KEY`), `actorAccountId`, `sessionId`, `now <= expiresAt` (`<= 5 min`), `dniHash` del registro y `nameHash` del `fullName` enviado, e inserta `receipt_jti` en `dni_provenance_consumptions` dentro de la misma transacción ACID.
-  - Si el recibo es inválido, expirado, de otro actor/sesión/DNI o ya consumido → rechazo `400 VALIDATION_ERROR` (`PROVENANCE_RECEIPT_INVALID`).
-  - Si el recibo es válido pero el operador editó manualmente `fullName` (no coincide `nameHash`) → se rechaza atribución externa falsa o se exige confirmar como `MANUAL_HRA` sin recibo externo.
-  - Cualquier campo `dataSource` o `observedAt` enviado directamente por el cliente sigue siendo ignorado/rechazado (`additionalProperties: false`).
+| `purposeCode` en Consulta | Operación Destino Permitida con `provenanceReceipt` | Reautorización Exigida al Consumir |
+|---|---|---|
+| `ADMISSION_NEW_RECORD` | `POST /api/v1/admin/hospital-records` (`RF-009`) | Permiso/scope `dni_adapter_lookup` + permiso/scope `create_manual` + constancia `ACTIVE` vigente |
+| `ADMISSION_RECORD_CORRECTION` | `PATCH /api/v1/admin/hospital-records/:id` (`RF-013`) | Permiso/scope `dni_adapter_lookup` + permiso/scope `correct` + constancia `ACTIVE` vigente |
+| `ADMISSION_IDENTITY_ASSISTANCE` | Ninguna escritura (rechazado `400 PROVENANCE_PURPOSE_MISMATCH` si se intenta adjuntar a `RF-009`/`RF-013`) | N/A |
+
+- **Regla inequívoca ante edición manual del nombre**: si el operador edita `fullName` manualmente respecto al valor consultado, el cliente **debe omitir** `provenanceReceipt` para registrar con `MANUAL_HRA`. Si se envía un `provenanceReceipt` cuyo `nameHash` no coincide con el `fullName` normalizado, Express **rechaza incondicionalmente** con `400 VALIDATION_ERROR` (`PROVENANCE_NAME_MISMATCH`).
+- **Consumo único + idempotencia**: en la misma transacción ACID de `RF-009`/`RF-013`, Express marca `dni_lookup_attestations.status = 'CONSUMED'` e inserta `(receipt_jti, idempotency_key, ...)` en `dni_provenance_consumptions`. Un reintento idempotente de la **misma** operación autorizada (previa reautorización vigente) devuelve el resultado original; cualquier otro uso/actor/DNI/clave falla con `409 PROVENANCE_RECEIPT_ALREADY_CONSUMED`.
+- **Contratos existentes de `RF-009` y `RF-013`**: se extenderán en su contrato OpenAPI autoritativo único de `SPEC-006` añadiendo únicamente el campo opcional `provenanceReceipt?: string` (manteniendo rechazado cualquier `dataSource`/`observedAt` enviado por cliente).
 
 ---
 
-## 4. Configuración Externalizada Fail-Closed (Nuevas Variables)
+## 4. Configuración Externalizada Fail-Closed (Valores Alineados — `OBS-011-11`)
 
 | Variable | Servicio | Regla de Validación Fail-Closed |
 |---|---|---|
-| `DNI_ADAPTER_MODE` | Express + FastAPI | Enum `stub \| sandbox \| live`; por defecto `stub`. En `NODE_ENV=test\|development` o `SYNTHETIC_DATA_ONLY=true`, cualquier valor distinto de `stub` falla al arranque. |
-| `DNI_ADAPTER_BASE_URL` | Express | URL interna válida (ej. `http://dni-adapter:8000`); obligatoria cuando el módulo esté habilitado. |
-| `DNI_ADAPTER_INTERNAL_SECRET` | Express + FastAPI | Mínimo 32 caracteres, sin placeholders (`replace_with`, etc.), distinto de otros secretos. |
-| `DNI_PROVENANCE_SEAL_KEY` | Express | Exactamente 64 caracteres hex en minúscula (32 bytes), distinto de `REPORT_SEAL_KEY`. |
-| `DNI_ADAPTER_DAILY_QUOTA` | Express | Entero `>= 1` y `<= 10000`, por defecto `100` (corte UTC). |
-| `DNI_ADAPTER_MAX_CONCURRENCY` | Express | Entero `1..16`, por defecto `8` por réplica. |
-| `DNI_ADAPTER_TIMEOUT_MS` | Express | Entero `500..5000`, por defecto `3500`. |
-| `APIPERU_BASE_URL` / `APIPERU_TOKEN` | Solo FastAPI | Prohibidos en modo `stub` para llamadas externas; requeridos únicamente si `DNI_ADAPTER_MODE=sandbox\|live` (deshabilitados hasta autorización independiente). |
+| `DNI_ADAPTER_MODE` | Express + FastAPI | `stub \| sandbox \| live` (default `stub`). Si `NODE_ENV=test\|development` o `SYNTHETIC_DATA_ONLY=true`, solo se admite `stub`. |
+| `DNI_ADAPTER_BASE_URL` | Express | URL interna válida sobre `identity_net` (ej. `http://dni-adapter:8000`). |
+| `DNI_ADAPTER_INTERNAL_SECRET` | Express + FastAPI | `>= 32` caracteres, sin placeholders, distinto de otros secretos. |
+| `DNI_PROVENANCE_SEAL_KEY` | Express | Exactamente 64 hex minúscula (32 bytes), distinto de `REPORT_SEAL_KEY` y demás claves. |
+| `DNI_ADAPTER_DAILY_QUOTA` | Express | Entero `1..10000`, default `100` (corte UTC; fail-closed ante discrepancia entre réplicas). |
+| `DNI_ADAPTER_ABUSE_THRESHOLD` | Express | Entero `11` (`points = 10` → admite intentos `1..10`, intento `11` bloquea `15 min`, sin alterar `SPEC-006`). |
+| `DNI_ADAPTER_MAX_CONCURRENCY` | Express | Entero `1..8`, default `8` in-flight por réplica (cola `0`, permit liberado en `finally`). |
+| `DNI_ADAPTER_TIMEOUT_MS` | Express | Entero `500..3500`, default `3500` (deadline absoluto efectivo). |
+| `APIPERU_BASE_URL` / `APIPERU_TOKEN` | Solo FastAPI | Prohibidos para invocaciones externas en `stub`; requeridos solo si `sandbox\|live` autorizado independientemente (`APIPERU_BASE_URL` referencia `https://api.apiperu.pe`). |
 
 ---
 
-## 5. Contrato de UI Administrativa y Accesibilidad (`WCAG 2.2 AA`)
+## 5. Contrato UI Administrativa y Accesibilidad (`WCAG 2.2 AA`)
 
-- **Estados explícitos anunciados mediante región accesible (`role="status"` / `aria-live="polite"` o `role="alert"`)**:
-  1. `IDLE` (formulario puntual: DNI sintético, selector de finalidad controlada, casilla de constancia explícita sintética puntual, botón "Consultar DNI sintético" y acceso directo "Continuar con registro manual").
-  2. `LOADING` (botón deshabilitado con estado accesible, sin bloquear navegación manual).
-  3. `MATCHED` (muestra proyección mínima normalizada, procedencia, hora de consulta, contador/aviso de vigencia `<= 5 min`, rótulo textual de modo `stub` y aviso explícito de no equivalencia con RENIEC/autenticación/SIS; botón explícito "Usar como borrador en formulario manual" — nunca guarda automáticamente).
-  4. `NOT_FOUND` / `DEGRADED_ERROR` / `ABUSE_BLOCKED` / `GLOBAL_QUOTA_EXCEEDED` / `PROVIDER_QUOTA_EXCEEDED` (mensajes diferenciados en español claro + acción inmediata para registro/corrección manual).
-  5. `INVALIDATED` (limpieza automática del estado en memoria React al vencer `5 min`, editar el campo DNI, revocarse autorización o cerrar sesión; cero uso de `localStorage`/`sessionStorage`/query params).
-- **Accesibilidad**: `0` infracciones automatizadas WCAG 2.2 AA aplicables, operación 100% por teclado, contraste AA y reflujo sin desplazamiento horizontal en escritorio, `360 CSS px` y `320 CSS px`.
+- Estados accesibles (`role="status"` / `aria-live="polite"` o `role="alert"`): `IDLE`, `LOADING`, `MATCHED` (muestra proyección mínima sin eco innecesario de DNI, procedencia, hora, vigencia `<= 5 min`, rótulo textual de modo `stub` y aviso de no equivalencia con RENIEC/autenticación/SIS), `NOT_FOUND`, `DEGRADED_ERROR`, `ABUSE_BLOCKED`, `GLOBAL_QUOTA_EXCEEDED`, `PROVIDER_QUOTA_EXCEEDED`, `INVALIDATED`.
+- Limpieza de estado en memoria React al expirar `5 min`, cambiar DNI (disparando además `POST .../dni-lookup/invalidate` en servidor), cerrar sesión o perder autorización; prohibido `localStorage`/`sessionStorage`/URLs; sin prometer borrar datos ya leídos visualmente.
+- Verificación: `0` infracciones automatizadas WCAG 2.2 AA aplicables + teclado completo en escritorio, `360 CSS px` y reflujo `320 CSS px`.
