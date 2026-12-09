@@ -127,17 +127,26 @@ export class DniProvenanceService {
   }
 
   /**
-   * Computes effective expiry = min(attestationExpiresAt, issuedAt + 5 minutes) (A-04).
+   * Computes effective expiry = min(attestationExpiresAt, issuedAt + 5m, observedAt + 5m) (A-04).
    */
-  computeEffectiveExpiresAt(issuedAt: Date, attestationExpiresAt: Date): Date {
-    const maxReceiptExpiresMs = issuedAt.getTime() + PROVENANCE_FRESHNESS_WINDOW_MS;
-    const effectiveMs = Math.min(attestationExpiresAt.getTime(), maxReceiptExpiresMs);
-    return new Date(effectiveMs);
+  computeEffectiveExpiresAt(issuedAt: Date, attestationExpiresAt: Date, observedAt?: Date): Date {
+    const candidates = [
+      attestationExpiresAt.getTime(),
+      issuedAt.getTime() + PROVENANCE_FRESHNESS_WINDOW_MS,
+    ];
+    if (observedAt) {
+      candidates.push(observedAt.getTime() + PROVENANCE_FRESHNESS_WINDOW_MS);
+    }
+    return new Date(Math.min(...candidates));
   }
 
   issueReceipt(input: IssueReceiptInput): IssuedReceipt {
     const jti = input.jti ?? randomUUID();
-    const expiresAt = this.computeEffectiveExpiresAt(input.issuedAt, input.attestationExpiresAt);
+    const expiresAt = this.computeEffectiveExpiresAt(
+      input.issuedAt,
+      input.attestationExpiresAt,
+      input.observedAt,
+    );
     const payload: ProvenancePayloadV1 = {
       v: 1,
       jti,

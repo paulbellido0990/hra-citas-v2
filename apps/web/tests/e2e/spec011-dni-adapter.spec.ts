@@ -15,10 +15,39 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
         let invalidateCalls = 0;
         const createPayloads: Array<Record<string, unknown>> = [];
         let lookupCount = 0;
+        const lateGate: { release?: () => void } = {};
+        let lateRequestObserved: (() => void) | null = null;
+        const lateRequestObservedPromise = new Promise<void>((resolve) => {
+          lateRequestObserved = resolve;
+        });
 
         await page.route('**/api/v1/admin/hospital-records/dni-lookup', async (route) => {
           lookupCount += 1;
           const body = route.request().postDataJSON() as { syntheticDni: string };
+          if (body.syntheticDni === '91000005') {
+            lateRequestObserved?.();
+            await new Promise<void>((resolve) => {
+              lateGate.release = resolve;
+            });
+            await route.fulfill({
+              status: 200,
+              headers: { 'Cache-Control': 'no-store' },
+              contentType: 'application/json',
+              body: JSON.stringify({
+                status: 'MATCHED',
+                operationalMode: 'stub',
+                dataSource: 'DNI_ADAPTER_STUB',
+                observedAt: new Date().toISOString(),
+                expiresAt: new Date(Date.now() + 300_000).toISOString(),
+                freshnessWindowSeconds: 300,
+                manualFallbackAllowed: true,
+                institutionalNotice: 'Modo stub sintético. No equivale a RENIEC ni SIS.',
+                normalizedIdentity: { fullName: 'MARIA ELENA ROJAS CHAVEZ' },
+                provenanceReceipt: 'v1.bGF0ZS1wYXlsb2Fk.bGF0ZS1zaWc',
+              }),
+            });
+            return;
+          }
           if (body.syntheticDni === '91999901') {
             await route.fulfill({
               status: 200,
@@ -101,10 +130,21 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
           }),
         ).toBeVisible();
 
-        // 1. Authorized lookup flow (MATCHED) — zero DNI echo in matched card, zero storage PII
-        await page.getByLabel(/dni sintético puntual/i).fill('91000001');
-        await page.getByLabel(/constancia explícita sintética puntual/i).check();
-        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        // 1. VAL-011-07: Full keyboard-only lookup flow (Tab / Shift+Tab / Space / Enter) — zero DNI echo, zero storage PII
+        const dniInput = page.getByLabel(/dni sintético puntual/i);
+        await dniInput.focus();
+        await page.keyboard.type('91000001');
+        await page.keyboard.press('Tab'); // -> purposeCode select
+        await expect(page.getByLabel(/finalidad administrativa autorizada/i)).toBeFocused();
+        await page.keyboard.press('Shift+Tab'); // -> back to dniInput
+        await expect(dniInput).toBeFocused();
+        await page.keyboard.press('Tab'); // -> purposeCode select
+        await page.keyboard.press('Tab'); // -> consent checkbox
+        await expect(page.getByLabel(/constancia explícita sintética puntual/i)).toBeFocused();
+        await page.keyboard.press('Space'); // check consent via keyboard
+        await page.keyboard.press('Tab'); // -> submit button
+        await expect(page.getByRole('button', { name: 'Consultar DNI sintético' })).toBeFocused();
+        await page.keyboard.press('Enter'); // submit via keyboard
 
         const matchedCard = page.getByTestId('dni-lookup-matched-card');
         await expect(matchedCard).toBeVisible();
@@ -175,7 +215,19 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
         await expect(
           page.getByRole('alert').filter({ hasText: /continúe con el registro manual/i }),
         ).toBeVisible();
-        expect(lookupCount).toBe(3);
+
+        // 6. VAL-011-07: Causal late-response discard after changing DNI during in-flight request
+        await page.getByLabel(/dni sintético puntual/i).fill('91000005');
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await lateRequestObservedPromise;
+        // Change DNI while 91000005 is still in-flight -> invalidates and increments requestSeqRef
+        await page.getByLabel(/dni sintético puntual/i).fill('91000009');
+        // Now release the late 91000005 MATCHED response
+        lateGate.release?.();
+        await page.waitForTimeout(200);
+        await expect(matchedCard).toBeHidden();
+        await expect(page.getByText('MARIA ELENA ROJAS CHAVEZ')).toHaveCount(0);
+        expect(lookupCount).toBe(4);
       },
       { abuseRegisterThreshold: 20 },
     );

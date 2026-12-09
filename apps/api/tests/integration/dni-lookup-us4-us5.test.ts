@@ -5,8 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RoleCode } from '../../src/generated/prisma/client.js';
+import { AuditRepository } from '../../src/modules/audit/audit.repository.js';
+import { DniAdapterClient } from '../../src/modules/hospital-records/dni-adapter.client.js';
+import { DniAttestationRepository } from '../../src/modules/hospital-records/dni-attestation.repository.js';
+import { DniLookupService } from '../../src/modules/hospital-records/dni-lookup.service.js';
+import { DniProvenanceService } from '../../src/modules/hospital-records/dni-provenance.service.js';
+import { DniQuotaRepository } from '../../src/modules/hospital-records/dni-quota.repository.js';
+import { createPostgresAbuseProtectionStore } from '../../src/shared/security/abuse-protection.js';
 import {
+  LAB_INTERNAL_SECRET,
   LAB_ORIGIN,
+  LAB_PROVENANCE_KEY,
   REPO_ROOT,
   Spec011DniLab,
   newSyntheticAttestationId,
@@ -326,6 +335,264 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
       expect(histRes.status).toBe(200);
       const hist = (await histRes.json()) as { items: Array<{ dataSource: string }> };
       expect(hist.items[0]?.dataSource).toBe('DNI_ADAPTER_STUB');
+    } finally {
+      await lab.stop();
+    }
+  }, 45_000);
+
+  it('VAL-011-05: proves PENDING invalidation race without reactivation, simultaneous 2-replica receipt consumption, revocation before replay, SQL rollback atomicity, expiration, and cross-actor rejection', async () => {
+    const lab = await Spec011DniLab.start({ label: 'val01105' });
+    try {
+      const actor1 = await lab.createActor({
+        localName: 'adm-race1',
+        role: RoleCode.ADMISION_HRA,
+        scopes: ['dni_adapter_lookup', 'create_manual', 'lookup', 'correct'],
+      });
+      const actor2 = await lab.createActor({
+        localName: 'adm-race2',
+        role: RoleCode.ADMISION_HRA,
+        scopes: ['dni_adapter_lookup', 'create_manual', 'lookup', 'correct'],
+      });
+      const est = await lab.db.prisma.hraEstablishment.findFirstOrThrow();
+
+      // 1. PENDING lookup paused at barrier -> invalidated from api2 -> released without reactivation
+      const pendingAttId = newSyntheticAttestationId();
+      const auditRepo = new AuditRepository(lab.db.prisma);
+      const abuse = createPostgresAbuseProtectionStore(lab.env1, lab.db.pool, auditRepo);
+      const activeSession = await lab.db.prisma.session.findUniqueOrThrow({
+        where: { id: actor1.sessionId },
+      });
+      const sessionCtx = {
+        sessionId: activeSession.id,
+        accountId: actor1.accountId,
+        email: actor1.email,
+        accountStatus: 'ACTIVE' as const,
+        mfaStatus: 'ENABLED' as const,
+        isPrivileged: true,
+        roles: [RoleCode.ADMISION_HRA],
+        permissions: [{ resource: 'hospital_record', action: 'dni_adapter_lookup' }],
+        authLevel: activeSession.authLevel,
+        createdAt: activeSession.createdAt,
+        lastActivityAt: activeSession.lastActivityAt,
+        idleExpiresAt: activeSession.idleExpiresAt,
+        absoluteExpiresAt: activeSession.absoluteExpiresAt,
+      };
+
+      const svcWithInvalidateRace = new DniLookupService({
+        prisma: lab.db.prisma,
+        env: lab.env1,
+        auditRepository: auditRepo,
+        abuseProtection: abuse,
+        quotaRepository: new DniQuotaRepository(lab.db.prisma),
+        attestationRepository: new DniAttestationRepository(lab.db.prisma),
+        provenanceService: new DniProvenanceService(LAB_PROVENANCE_KEY),
+        adapterClient: new DniAdapterClient({
+          baseUrl: lab.fastApiUrl,
+          internalSecret: LAB_INTERNAL_SECRET,
+          timeoutMs: 3500,
+          maxConcurrency: 8,
+        }),
+        onBeforePhase3Reauth: async () => {
+          const inv = await postInvalidate(actor1, lab.api2Url);
+          expect(inv.status).toBe(204);
+        },
+      });
+
+      await expect(
+        svcWithInvalidateRace.lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          makeLookupBody('91000001', 'ADMISSION_NEW_RECORD', pendingAttId),
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+
+      const attRow = await lab.db.prisma.dniLookupAttestation.findUniqueOrThrow({
+        where: { attestationId: pendingAttId },
+      });
+      expect(attRow.status).toBe('INVALIDATED');
+      expect(attRow.receiptJti).toBeNull();
+
+      // 2. Simultaneous consumption of the SAME receipt across api1 and api2 with distinct Idempotency-Keys
+      const lookupRace = await postLookup(
+        actor1,
+        makeLookupBody('91000003', 'ADMISSION_NEW_RECORD'),
+        lab.api1Url,
+      );
+      expect(lookupRace.status).toBe(200);
+      const raceBody = (await lookupRace.json()) as {
+        normalizedIdentity: { fullName: string };
+        provenanceReceipt: string;
+      };
+
+      const raceKey1 = `race-c1-${randomUUID()}`;
+      const raceKey2 = `race-c2-${randomUUID()}`;
+      const [c1, c2] = await Promise.all([
+        fetch(`${lab.api1Url}/api/v1/admin/hospital-records`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: LAB_ORIGIN,
+            Cookie: actor1.cookieHeader,
+            'X-CSRF-Token': actor1.csrfToken,
+            'Idempotency-Key': raceKey1,
+          },
+          body: JSON.stringify({
+            syntheticDni: '91000003',
+            hraHistoryCode: 'HRA-SYN-9103',
+            fullName: raceBody.normalizedIdentity.fullName,
+            provenanceReceipt: raceBody.provenanceReceipt,
+          }),
+        }),
+        fetch(`${lab.api2Url}/api/v1/admin/hospital-records`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: LAB_ORIGIN,
+            Cookie: actor1.cookieHeader,
+            'X-CSRF-Token': actor1.csrfToken,
+            'Idempotency-Key': raceKey2,
+          },
+          body: JSON.stringify({
+            syntheticDni: '91000003',
+            hraHistoryCode: 'HRA-SYN-9103',
+            fullName: raceBody.normalizedIdentity.fullName,
+            provenanceReceipt: raceBody.provenanceReceipt,
+          }),
+        }),
+      ]);
+      const raceStatuses = [c1.status, c2.status].sort((a, b) => a - b);
+      expect(raceStatuses).toEqual([201, 409]);
+      const winnerKey = c1.status === 201 ? raceKey1 : raceKey2;
+
+      // 3. Revocation BEFORE authorized idempotent replay -> 403 (dual re-auth enforced before replay)
+      await lab.db.prisma.hospitalRecordScope.update({
+        where: {
+          accountId_establishmentId_action: {
+            accountId: actor1.accountId,
+            establishmentId: est.id,
+            action: 'dni_adapter_lookup',
+          },
+        },
+        data: { revokedAt: new Date() },
+      });
+      const revokedReplay = await fetch(`${lab.api1Url}/api/v1/admin/hospital-records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: LAB_ORIGIN,
+          Cookie: actor1.cookieHeader,
+          'X-CSRF-Token': actor1.csrfToken,
+          'Idempotency-Key': winnerKey,
+        },
+        body: JSON.stringify({
+          syntheticDni: '91000003',
+          hraHistoryCode: 'HRA-SYN-9103',
+          fullName: raceBody.normalizedIdentity.fullName,
+          provenanceReceipt: raceBody.provenanceReceipt,
+        }),
+      });
+      expect(revokedReplay.status).toBe(403);
+
+      // Restore scope for remaining checks
+      await lab.db.prisma.hospitalRecordScope.update({
+        where: {
+          accountId_establishmentId_action: {
+            accountId: actor1.accountId,
+            establishmentId: est.id,
+            action: 'dni_adapter_lookup',
+          },
+        },
+        data: { revokedAt: null },
+      });
+
+      // 4. SQL rollback atomicity: trigger duplicate hraHistoryCode ('HRA-SYN-9103') with a fresh receipt -> 409, attestation stays ACTIVE, 0 consumption rows
+      const attRollbackId = newSyntheticAttestationId();
+      const lookupRollback = await postLookup(
+        actor1,
+        makeLookupBody('91000004', 'ADMISSION_NEW_RECORD', attRollbackId),
+        lab.api1Url,
+      );
+      expect(lookupRollback.status).toBe(200);
+      const rollbackBody = (await lookupRollback.json()) as {
+        normalizedIdentity: { fullName: string };
+        provenanceReceipt: string;
+      };
+
+      const dupConflict = await fetch(`${lab.api1Url}/api/v1/admin/hospital-records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: LAB_ORIGIN,
+          Cookie: actor1.cookieHeader,
+          'X-CSRF-Token': actor1.csrfToken,
+          'Idempotency-Key': `rollback-dup-${randomUUID()}`,
+        },
+        body: JSON.stringify({
+          syntheticDni: '91000004',
+          hraHistoryCode: 'HRA-SYN-9103', // collides with existing record -> SQL rollback!
+          fullName: rollbackBody.normalizedIdentity.fullName,
+          provenanceReceipt: rollbackBody.provenanceReceipt,
+        }),
+      });
+      expect(dupConflict.status).toBe(409);
+
+      const attAfterRollback = await lab.db.prisma.dniLookupAttestation.findUniqueOrThrow({
+        where: { attestationId: attRollbackId },
+      });
+      expect(attAfterRollback.status).toBe('ACTIVE');
+      const consAfterRollback = await lab.db.prisma.dniProvenanceConsumption.findUnique({
+        where: { attestationId: attRollbackId },
+      });
+      expect(consAfterRollback).toBeNull();
+
+      // 5. Cross-actor use of actor1's valid receipt by actor2 -> 400 PROVENANCE_RECEIPT_INVALID
+      const crossActor = await fetch(`${lab.api2Url}/api/v1/admin/hospital-records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: LAB_ORIGIN,
+          Cookie: actor2.cookieHeader,
+          'X-CSRF-Token': actor2.csrfToken,
+          'Idempotency-Key': `cross-actor-${randomUUID()}`,
+        },
+        body: JSON.stringify({
+          syntheticDni: '91000004',
+          hraHistoryCode: 'HRA-SYN-9104',
+          fullName: rollbackBody.normalizedIdentity.fullName,
+          provenanceReceipt: rollbackBody.provenanceReceipt,
+        }),
+      });
+      expect(crossActor.status).toBe(400);
+      expect(((await crossActor.json()) as { code: string }).code).toBe(
+        'PROVENANCE_RECEIPT_INVALID',
+      );
+
+      // 6. Effective expiration (expires_at moved to past in DB) -> 400 PROVENANCE_RECEIPT_INVALID
+      await lab.db.prisma.$executeRaw`
+        UPDATE dni_lookup_attestations
+        SET expires_at = issued_at + interval '1 millisecond'
+        WHERE attestation_id = ${attRollbackId}::uuid
+      `;
+      const expiredUse = await fetch(`${lab.api1Url}/api/v1/admin/hospital-records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: LAB_ORIGIN,
+          Cookie: actor1.cookieHeader,
+          'X-CSRF-Token': actor1.csrfToken,
+          'Idempotency-Key': `expired-use-${randomUUID()}`,
+        },
+        body: JSON.stringify({
+          syntheticDni: '91000004',
+          hraHistoryCode: 'HRA-SYN-9104',
+          fullName: rollbackBody.normalizedIdentity.fullName,
+          provenanceReceipt: rollbackBody.provenanceReceipt,
+        }),
+      });
+      expect(expiredUse.status).toBe(400);
+      expect(((await expiredUse.json()) as { code: string }).code).toBe(
+        'PROVENANCE_RECEIPT_INVALID',
+      );
     } finally {
       await lab.stop();
     }

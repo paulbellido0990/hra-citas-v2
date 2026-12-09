@@ -1,14 +1,22 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { AuditAction, RoleCode } from '../../src/generated/prisma/client.js';
+import {
+  AuditAction,
+  MfaStatus,
+  RoleCode,
+  SessionStatus,
+} from '../../src/generated/prisma/client.js';
 import { AuditRepository } from '../../src/modules/audit/audit.repository.js';
 import { DniAdapterClient } from '../../src/modules/hospital-records/dni-adapter.client.js';
 import { DniAttestationRepository } from '../../src/modules/hospital-records/dni-attestation.repository.js';
 import { DniLookupService } from '../../src/modules/hospital-records/dni-lookup.service.js';
 import { DniProvenanceService } from '../../src/modules/hospital-records/dni-provenance.service.js';
-import { DniQuotaRepository } from '../../src/modules/hospital-records/dni-quota.repository.js';
+import {
+  DniQuotaControlUnavailableError,
+  DniQuotaRepository,
+} from '../../src/modules/hospital-records/dni-quota.repository.js';
 import { HttpError } from '../../src/shared/http/errors.js';
 import { createLogger } from '../../src/shared/observability/logger.js';
 import { createPostgresAbuseProtectionStore } from '../../src/shared/security/abuse-protection.js';
@@ -206,6 +214,167 @@ describe('SPEC-011 US2: Multi-replica anti-abuse, atomic UTC global quota, and m
       await lab.stop();
     }
   }, 45_000);
+
+  it('VAL-011-01: enforces 100/day UTC global quota under 2-replica contention across 12 actors, fails closed on quota repo outage (0 FastAPI calls), and handles uncertain commit with 0 retry/dispatch/refund', async () => {
+    const lab = await Spec011DniLab.start({
+      label: 'val01101',
+      dailyQuotaReplica1: 100,
+      dailyQuotaReplica2: 100,
+    });
+    try {
+      // Create 12 ADMISION_HRA actors (each performs <= 9 requests < 10 individual threshold)
+      const actors: AuthenticatedActor[] = [];
+      for (let i = 0; i < 12; i++) {
+        actors.push(
+          await lab.createActor({
+            localName: `adm-q100-${i}`,
+            role: RoleCode.ADMISION_HRA,
+            scopes: ['dni_adapter_lookup'],
+            apiUrl: i % 2 === 0 ? lab.api1Url : lab.api2Url,
+          }),
+        );
+      }
+
+      // Send 106 total requests in bounded batches across both replicas (100 admitted, 6 rejected 429 DNI_GLOBAL_QUOTA_EXCEEDED)
+      let admitted = 0;
+      let globalQuotaBlocked = 0;
+      let abuseBlocked = 0;
+
+      const totalRequests = 106;
+      const batchSize = 8;
+      for (let start = 0; start < totalRequests; start += batchSize) {
+        const batch = [];
+        for (let idx = start; idx < Math.min(start + batchSize, totalRequests); idx++) {
+          const actor = actors[idx % actors.length]!;
+          const targetApi = idx % 2 === 0 ? lab.api1Url : lab.api2Url;
+          batch.push(postLookup(actor, makeLookupBody('91000001'), targetApi));
+        }
+        const results = await Promise.all(batch);
+        for (const r of results) {
+          if (r.status === 200) {
+            admitted += 1;
+          } else if (r.status === 429) {
+            const b = (await r.json()) as { code: string };
+            if (b.code === 'DNI_GLOBAL_QUOTA_EXCEEDED') globalQuotaBlocked += 1;
+            if (b.code === 'DNI_ABUSE_BLOCKED') abuseBlocked += 1;
+          }
+        }
+      }
+
+      expect(abuseBlocked).toBe(0);
+      expect(admitted).toBe(100);
+      expect(globalQuotaBlocked).toBe(6);
+
+      const quotaRow = await lab.db.prisma.dniAdapterDailyQuota.findFirstOrThrow();
+      expect(quotaRow.dailyLimit).toBe(100);
+      expect(quotaRow.consumedCount).toBe(100);
+
+      // Forced quota repository failure -> 503 DNI_QUOTA_CONTROL_UNAVAILABLE with 0 calls to FastAPI
+      const freshActor = await lab.createActor({
+        localName: 'adm-qfault',
+        role: RoleCode.ADMISION_HRA,
+        scopes: ['dni_adapter_lookup'],
+      });
+      const activeSession = await lab.db.prisma.session.findUniqueOrThrow({
+        where: { id: freshActor.sessionId },
+      });
+      const sessionCtx = {
+        sessionId: activeSession.id,
+        accountId: freshActor.accountId,
+        email: freshActor.email,
+        accountStatus: 'ACTIVE' as const,
+        mfaStatus: 'ENABLED' as const,
+        isPrivileged: true,
+        roles: [RoleCode.ADMISION_HRA],
+        permissions: [{ resource: 'hospital_record', action: 'dni_adapter_lookup' }],
+        authLevel: activeSession.authLevel,
+        createdAt: activeSession.createdAt,
+        lastActivityAt: activeSession.lastActivityAt,
+        idleExpiresAt: activeSession.idleExpiresAt,
+        absoluteExpiresAt: activeSession.absoluteExpiresAt,
+      };
+      const auditRepo = new AuditRepository(lab.db.prisma);
+      const abuse = createPostgresAbuseProtectionStore(lab.env1, lab.db.pool, auditRepo);
+
+      let fastApiCalls = 0;
+      const spiedClient = new DniAdapterClient({
+        baseUrl: lab.fastApiUrl,
+        internalSecret: LAB_INTERNAL_SECRET,
+        timeoutMs: 3500,
+        maxConcurrency: 8,
+      });
+      const origLookup = spiedClient.lookup.bind(spiedClient);
+      spiedClient.lookup = async (...args) => {
+        fastApiCalls += 1;
+        return origLookup(...args);
+      };
+
+      const failingQuotaRepo = new DniQuotaRepository(lab.db.prisma);
+      failingQuotaRepo.reserveInvocation = async () => {
+        throw new DniQuotaControlUnavailableError();
+      };
+
+      const svcQuotaDown = new DniLookupService({
+        prisma: lab.db.prisma,
+        env: lab.env1,
+        auditRepository: auditRepo,
+        abuseProtection: abuse,
+        quotaRepository: failingQuotaRepo,
+        attestationRepository: new DniAttestationRepository(lab.db.prisma),
+        provenanceService: new DniProvenanceService(LAB_PROVENANCE_KEY),
+        adapterClient: spiedClient,
+      });
+
+      await expect(
+        svcQuotaDown.lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          makeLookupBody('91000001'),
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 503, code: 'DNI_QUOTA_CONTROL_UNAVAILABLE' });
+      expect(fastApiCalls).toBe(0);
+
+      // Uncertain DB commit: commit succeeds in PostgreSQL on next UTC day, then throws post-commit uncertainty -> 503, 0 retry, 0 FastAPI dispatch, 0 refund
+      const realQuotaRepo = new DniQuotaRepository(lab.db.prisma);
+      const nextUtcDay = new Date(Date.now() + 30 * 60 * 60 * 1000);
+      let reserveAttempts = 0;
+      const uncertainQuotaRepo = new DniQuotaRepository(lab.db.prisma);
+      uncertainQuotaRepo.reserveInvocation = async (limit) => {
+        reserveAttempts += 1;
+        await realQuotaRepo.reserveInvocation(limit, { nowOverride: nextUtcDay });
+        throw new DniQuotaControlUnavailableError();
+      };
+
+      const svcUncertain = new DniLookupService({
+        prisma: lab.db.prisma,
+        env: lab.env1,
+        auditRepository: auditRepo,
+        abuseProtection: abuse,
+        quotaRepository: uncertainQuotaRepo,
+        attestationRepository: new DniAttestationRepository(lab.db.prisma),
+        provenanceService: new DniProvenanceService(LAB_PROVENANCE_KEY),
+        adapterClient: spiedClient,
+      });
+
+      await expect(
+        svcUncertain.lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          makeLookupBody('91000001'),
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 503, code: 'DNI_QUOTA_CONTROL_UNAVAILABLE' });
+      expect(reserveAttempts).toBe(1);
+      expect(fastApiCalls).toBe(0);
+
+      const allQuotaRows = await lab.db.prisma.dniAdapterDailyQuota.findMany({
+        orderBy: { quotaDateUtc: 'asc' },
+      });
+      expect(allQuotaRows.length).toBe(2);
+      expect(allQuotaRows[1]!.consumedCount).toBe(1);
+    } finally {
+      await lab.stop();
+    }
+  }, 60_000);
 });
 
 describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, fail-closed audit, and manual continuity', () => {
@@ -429,8 +598,156 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
         expect((err as HttpError).statusCode).toBe(503);
         expect((err as HttpError).code).toBe('DNI_AUDIT_UNAVAILABLE');
       }
+
+      // VAL-011-02: Independent causal barriers for session revocation (401), MFA loss (403), and permission revocation (403)
+      const makeBarrierService = (barrier: () => Promise<void>) =>
+        new DniLookupService({
+          prisma: lab.db.prisma,
+          env: lab.env1,
+          auditRepository: auditRepo,
+          abuseProtection: abuse,
+          quotaRepository: new DniQuotaRepository(lab.db.prisma),
+          attestationRepository: new DniAttestationRepository(lab.db.prisma),
+          provenanceService: new DniProvenanceService(LAB_PROVENANCE_KEY),
+          adapterClient: new DniAdapterClient({
+            baseUrl: lab.fastApiUrl,
+            internalSecret: LAB_INTERNAL_SECRET,
+            timeoutMs: 3500,
+            maxConcurrency: 8,
+          }),
+          onBeforePhase3Reauth: barrier,
+        });
+
+      // (a) Session revoked during FastAPI I/O -> 401 UNAUTHORIZED
+      await expect(
+        makeBarrierService(async () => {
+          await lab.db.prisma.session.update({
+            where: { id: actor.sessionId },
+            data: { status: SessionStatus.REVOKED, revokedAt: new Date() },
+          });
+        }).lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          makeLookupBody('91000001'),
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 401, code: 'UNAUTHORIZED' });
+
+      // Restore session -> (b) MFA lost during FastAPI I/O -> 403 FORBIDDEN
+      await lab.db.prisma.session.update({
+        where: { id: actor.sessionId },
+        data: { status: SessionStatus.ACTIVE, revokedAt: null },
+      });
+      await expect(
+        makeBarrierService(async () => {
+          await lab.db.prisma.digitalAccount.update({
+            where: { id: actor.accountId },
+            data: { mfaStatus: MfaStatus.REQUIRED_UNCONFIGURED },
+          });
+        }).lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          makeLookupBody('91000001'),
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+
+      // Restore MFA -> (c) Permission hospital_record:dni_adapter_lookup revoked during FastAPI I/O -> 403 FORBIDDEN
+      await lab.db.prisma.digitalAccount.update({
+        where: { id: actor.accountId },
+        data: { mfaStatus: MfaStatus.ENABLED },
+      });
+      const admRole = await lab.db.prisma.role.findUniqueOrThrow({
+        where: { code: RoleCode.ADMISION_HRA },
+      });
+      const dniPerm = await lab.db.prisma.permission.findUniqueOrThrow({
+        where: { resource_action: { resource: 'hospital_record', action: 'dni_adapter_lookup' } },
+      });
+      await expect(
+        makeBarrierService(async () => {
+          await lab.db.prisma.rolePermission.delete({
+            where: { roleId_permissionId: { roleId: admRole.id, permissionId: dniPerm.id } },
+          });
+        }).lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          makeLookupBody('91000001'),
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
     } finally {
       await lab.stop();
+    }
+  }, 45_000);
+
+  it('VAL-011-03: rejects a previously signed captured request after a real FastAPI process restart (65s quarantine -> 503, then >30s window -> 401)', async () => {
+    const rawBody = JSON.stringify({ dni: '91000001' });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const nonce = randomUUID();
+    const correlationId = randomUUID();
+    const bodyHash = createHash('sha256').update(rawBody, 'utf8').digest('hex');
+    const canonical = [
+      'HRA_DNI_INTERNAL_V1',
+      'POST',
+      '/internal/v1/dni/lookup',
+      ts,
+      nonce,
+      correlationId,
+      bodyHash,
+    ].join('\n');
+    const signature = createHmac('sha256', LAB_INTERNAL_SECRET)
+      .update(canonical, 'utf8')
+      .digest('hex');
+    const capturedHeaders = {
+      'Content-Type': 'application/json',
+      'X-Hra-Internal-Ts': ts,
+      'X-Hra-Internal-Nonce': nonce,
+      'X-Correlation-Id': correlationId,
+      'X-Hra-Internal-Signature': signature,
+    };
+
+    // Process 1 (quarantine elapsed): accepts the signed request once
+    const lab1 = await Spec011DniLab.start({ label: 'val03p1', initialQuarantineElapsed: true });
+    try {
+      const okRes = await fetch(`${lab1.fastApiUrl}/internal/v1/dni/lookup`, {
+        method: 'POST',
+        headers: capturedHeaders,
+        body: rawBody,
+      });
+      expect(okRes.status).toBe(200);
+    } finally {
+      await lab1.stop();
+    }
+
+    // Process 2 (fresh real FastAPI process restart at t=0, real 65s quarantine active):
+    // Replaying the EXACT previously captured signed request MUST be rejected 503 INTERNAL_STARTUP_QUARANTINE
+    const lab2 = await Spec011DniLab.start({ label: 'val03p2', initialQuarantineElapsed: false });
+    try {
+      const replayDuringQuarantine = await fetch(`${lab2.fastApiUrl}/internal/v1/dni/lookup`, {
+        method: 'POST',
+        headers: capturedHeaders,
+        body: rawBody,
+      });
+      expect(replayDuringQuarantine.status).toBe(503);
+      expect(Number(replayDuringQuarantine.headers.get('retry-after'))).toBeGreaterThanOrEqual(60);
+      expect(((await replayDuringQuarantine.json()) as { code: string }).code).toBe(
+        'INTERNAL_STARTUP_QUARANTINE',
+      );
+
+      // Even after 65s monotonic + wall time elapse on Process 2, the captured request's ts is >30s stale -> 401
+      await fetch(`${lab2.fastApiUrl}/__harness/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ advance_seconds: 70, advance_wall_seconds: 70 }),
+      });
+      const replayAfterQuarantine = await fetch(`${lab2.fastApiUrl}/internal/v1/dni/lookup`, {
+        method: 'POST',
+        headers: capturedHeaders,
+        body: rawBody,
+      });
+      expect(replayAfterQuarantine.status).toBe(401);
+      expect(((await replayAfterQuarantine.json()) as { code: string }).code).toBe(
+        'INTERNAL_TIMESTAMP_OUT_OF_WINDOW',
+      );
+    } finally {
+      await lab2.stop();
     }
   }, 45_000);
 });
