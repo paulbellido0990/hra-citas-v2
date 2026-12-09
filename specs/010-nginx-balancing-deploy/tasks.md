@@ -151,7 +151,7 @@ description: 'Actionable, dependency-ordered implementation tasks for SPEC-010 (
 
 **Purpose**: Consolidar documentación operativa verificada, comprobar integridad de servicios locales y frontera `SPEC-009`, y preparar cierre auditable de `SPEC-010`.
 
-- [ ] T033 [P] Update `specs/010-nginx-balancing-deploy/quickstart.md` strictly with verified commands and observed outputs (preserving `SPEC-009` `103/119` open and `SC-005 NO ACREDITADO` notice). (Depends on T032; Traza: FR-015)
+- [x] T033 [P] Update `specs/010-nginx-balancing-deploy/quickstart.md` strictly with verified commands and observed outputs (preserving `SPEC-009` `103/119` open and `SC-005 NO ACREDITADO` notice). (Depends on T032; Traza: FR-015)
 - [ ] T034 CHECK — Final audit on integrated `HEAD`: confirm `lint`, `typecheck`, `build`, migrations `0001–0022` untouched, `docker/docker-compose.yml` personal services intact, zero secrets in repo, zero orphan containers/volumes, all `SC-001`–`SC-008` evidenced with real measurements, and update `specs/010-nginx-balancing-deploy/tasks.md`. (Depends on T032, T033; Traza: FR-001–FR-016, SC-001–SC-008)
 
 ---
@@ -249,4 +249,17 @@ flowchart LR
   - `backup-db.sh`: snapshot compartido real (`pg_export_snapshot()` + `\! pg_dump --snapshot=...` en una sola transacción `REPEATABLE READ READ ONLY`), verificación estricta de destino sintético (`email NOT LIKE '%@synthetic.hra.local'` = `0`).
   - `restore-db.sh`: validación estricta de manifiesto (`schemaVersion`, `syntheticOnly`, `database`, `migrationCount >= 22`, `dumpSha256`), quiescencia de escrituras manteniendo `nginx` detenido hasta finalizar verificación post-swap, invalidación `redis-cli FLUSHDB` tras restauración y tras rollback, y fallo cerrado `RESTORE_ROLLBACK_UNPROVEN` (`exit 8`) si falla el rollback o `/ready`.
 - **Integración CI `T029–T031`**: job `spec010-topology` añadido a `.github/workflows/ci.yml` (validación `validate-env.sh`, `vitest.topology.config.ts`, chequeo Playwright WCAG 2.2 AA tras NGINX y limpieza `if: always()`) conectado fail-closed a `ci-summary`.
-- **Validación focalizada real previa al push**: `spec009-ci-scope` (`3/3`) + `spec010-deploy-config` (`14/14`) **17/17 PASS**; `vitest.topology.config.ts` **2/2 PASS (`143.77s`)**, incluyendo `coldStartMs = 32372ms`, `comparison1v2 = { oneReplicaMs: 170, twoReplicaMs: 161, batchRequests: 40 }`, `TopologyVerificationRecord` (`sc005Accredited: false`, `deferredInfraTasks: 16`), invalidación Redis verificada en rollback y restore, y Stop/Clean limpio. `T032–T034` permanecen `[ ]` abiertas hasta verificar la CI integral en verde.
+- **Validación focalizada real previa al push**: `spec009-ci-scope` (`3/3`) + `spec010-deploy-config` (`14/14`) **17/17 PASS**; `vitest.topology.config.ts` **2/2 PASS (`143.77s`)**, incluyendo `coldStartMs = 32372ms`, `comparison1v2 = { oneReplicaMs: 170, twoReplicaMs: 161, batchRequests: 40 }`, `TopologyVerificationRecord` (`sc005Accredited: false`, `deferredInfraTasks: 16`), invalidación Redis verificada en rollback y restore, y Stop/Clean limpio.
+
+### Evidencia CI Integral `#48215212305` + Auditoría Final (`32/34` cerradas; `T032` y `T034` abiertas solo por verificación de cuota GitHub `SC-008`)
+
+- **CI integral `#48215212305` sobre SHA `0f0474f62eaa2e93efba703f16ce119b1fa4280b`**: **`SUCCESS` (`1040/1040`)**:
+  - `API`: `991/991` (`T038`: `7/7`, `SPEC-009 Isolated`: `80/80`, `I4`: `4/4`, runners reales: `10/10`).
+  - `E2E/WCAG`: `47/47` sin flaky reportados.
+  - `SPEC-010 Topology`: `2/2` (`RF-062` PASS, `Edge WCAG`: `0` infracciones en `/` y `/login`, `coldStartMs`: `119290 ms`, `comparison1v2`: `320 ms` vs `668 ms` sobre `40` solicitudes en `ubuntu-latest` 2 vCPU / 7.75 GiB; no se afirma mejora de rendimiento ni se acredita `SPEC-009/SC-005`).
+  - `Wall time`: **`29m 29s`** frente a `59m 07s` anterior (**`-50.13%`**). Duración acumulada de jobs: `60m 56s` (no equivalente a minutos facturados).
+- **Auditoría técnica y trazabilidad (`FR-001–FR-016`, `SC-001–SC-008`)**:
+  - `SC-001`–`SC-007`: **ACREDITADOS** con evidencia directa en CI `#48215212305` (`0f0474f`).
+  - `SC-008`: **PARCIALMENTE VERIFICADO / PENDIENTE DE CONFIRMACIÓN DE CUOTA EN CUENTA GITHUB** — reducción real de *wall time* (`-50.13%`), `100%` cobertura preservada (`1040/1040`) y `0` infraestructura paga en `.github/workflows/ci.yml`, pero `GET /users/paulbellido0990/settings/billing/actions` devolvió `HTTP 404` (el token `gh` carece del scope `user`) y `/actions/runs/48215212305/timing` reportó `billable.UBUNTU.total_ms: 0` (10 jobs). Por rigor normativo, `T032` y `T034` permanecen abiertas `[ ]` únicamente hasta que el propietario confirme la cuota/facturación en *GitHub Settings → Billing & plans*.
+  - Integridad verificada: migraciones `0001–0022` intactas (`git diff main -- apps/api/prisma/migrations` vacío), `docker/docker-compose.yml` intacto, contenedores personales `hra-citas-v2-local-postgres-1` y `hra-citas-v2-local-mailpit-1` saludables, `0` secretos/claves privadas en el repositorio, `0` contenedores/redes/volúmenes huérfanos.
+  - Frontera `SPEC-009`: preservada **ABIERTA** (`103/119`, `16` tareas diferidas, `SPEC-009/SC-005 NO ACREDITADO`).

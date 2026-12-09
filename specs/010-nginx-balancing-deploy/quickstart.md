@@ -1,88 +1,127 @@
 # Quickstart & Validation Guide: SPEC-010 (NGINX, Balanceo de Carga y Despliegue)
 
-**Branch**: `010-nginx-balancing-deploy` | **Date**: 2026-12-08 | **Spec**: [spec.md](./spec.md)
+**Branch**: `010-nginx-balancing-deploy` | **Date**: 2026-12-08 | **Spec**: [spec.md](./spec.md) | **Validated SHA**: `0f0474f62eaa2e93efba703f16ce119b1fa4280b` | **CI Run**: `#48215212305` (`SUCCESS`)
 
-> **Frontera explícita**: Esta guía valida la topología balanceada de `SPEC-010`, seguridad de borde, failover y respaldo/restauración `RF-062` sobre **datos sintéticos exclusivamente**. No acredita `SPEC-009/SC-005` (`2000` usuarios concurrentes), el cual permanece **`NO ACREDITADO`** y diferido junto con las 16 tareas de laboratorio dedicado (`specs/009-cache-and-scaling/quickstart.md §8`).
+> **Frontera explícita**: Esta guía valida la topología balanceada de `SPEC-010`, seguridad de borde, failover vía `/ready` y respaldo/restauración `RF-062` sobre **datos sintéticos exclusivamente**. No acredita `SPEC-009/SC-005` (`2000` usuarios concurrentes), el cual permanece **`NO ACREDITADO`** junto con `SPEC-009` **ABIERTA (`103/119`, 16 tareas diferidas de laboratorio dedicado)**.
 
 ---
 
 ## 1. Prerrequisitos
 
-- Docker Engine + Docker Compose v2 (sin interferir con el stack local `docker/docker-compose.yml`).
+- Docker Engine + Docker Compose v2 (sin interferir con el stack personal `docker/docker-compose.yml`).
 - Node.js 24 LTS y npm 10+.
-- Archivo de entorno externalizado generado a partir de `docker/.env.deploy.example` (nunca versionado en Git ni con secretos reales de producción).
+- Archivo de entorno externalizado generado a partir de `docker/.env.deploy.example` (nunca versionado en Git ni con secretos reales).
+- Al invocar `docker compose --env-file ...` desde entornos con variables globales predefinidas (por ejemplo CI), aislar las 18 variables de interpolación de Compose (`API_NODE_ENV`, `WEB_BASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `TRUST_PROXY`, `COOKIE_SECURE`, `CSRF_SECRET`, `MFA_ENCRYPTION_KEY`, `REPORT_SEAL_KEY`, `DEPLOY_PROFILE`, `NGINX_HTTP_PORT`, `NGINX_HTTPS_PORT`, `NGINX_EDGE_IP`, `EDGE_SUBNET`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `SYNTHETIC_DATA_ONLY`) para que `--env-file` sea la única fuente efectiva.
 
 ---
 
-## 2. Validación de Entorno y Arranque de la Topología Balanceada
+## 2. Validación de Entorno (Fail-Closed) y Perfiles HTTP / TLS
+
+### 2.1 Validación en Bash (Linux / WSL2 / Git Bash)
 
 ```bash
-# 1. Preparar archivo de entorno sintético local (fuera de Git)
 cp docker/.env.deploy.example .env.deploy.local
-# (Completar secretos sintéticos válidos conforme a contracts/edge-and-deploy.md §4.1)
-
-# 2. Validar configuración fail-closed antes de levantar contenedores
+# Completar secretos sintéticos válidos conforme a contracts/edge-and-deploy.md §4.1
 bash scripts/deploy/validate-env.sh --env-file .env.deploy.local
-
-# 3. Validar sintaxis de Compose (HTTP y TLS)
-docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local config -q
-# Para perfil TLS con certificados externos:
-# docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file .env.deploy.tls config -q
-
-# 4. Construir y levantar la topología completa (postgres, redis, migrate, api-1, api-2, nginx)
-docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local up -d --build --wait
-
-# 5. Ejecutar suite automatizada integral de topología SPEC-010 (HTTP + TLS + 1v2 + RF-062 + Stop/Clean)
-npx --workspace apps/api vitest run --config vitest.topology.config.ts
+# Salida verificada: VALIDATE_ENV_PASS: profile=http syntheticOnly=true
 ```
 
-**Resultado esperado**:
-- `migrate` concluye con código `0` (`0001–0022`).
-- `api-1` y `api-2` alcanzan estado `healthy` (`/ready` = `200`).
-- `nginx` responde `200 {"status":"ok"}` en `http://127.0.0.1:8080/edge-health`.
-- Ni `api-1`, ni `api-2`, ni `postgres`, ni `redis` exponen puertos al host (`docker compose ... ps`).
+### 2.2 Validación en PowerShell (Windows)
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/deploy/validate-env.ps1 -EnvFile .env.deploy.local
+# Salida verificada: VALIDATE_ENV_PASS: profile=http syntheticOnly=true
+```
+
+### 2.3 Comprobación de Compose (Perfil HTTP y Perfil TLS)
+
+```bash
+# Perfil HTTP (sin TLS)
+docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local config -q
+
+# Perfil TLS (certificados externos montados en solo lectura, clave 0600 propiedad del usuario ejecutor)
+docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file .env.deploy.tls config -q
+```
 
 ---
 
-## 3. Escenarios de Validación End-to-End (SPEC-010)
+## 3. Arranque Limpio y Verificación Automatizada de Topología
 
-### 3.1 Distribución sin afinidad, sesión compartida y concurrencia (SC-001, SC-003)
-- Ejecutar la suite de integración de topología (definida en implementación de SPEC-010) contra `http://127.0.0.1:8080`:
-  - Autenticación de paciente y administrador con MFA a través de NGINX.
-  - Verificación de solicitudes atendidas por ambas réplicas (`api-1` y `api-2`) manteniendo sesión, RBAC y CSRF.
-  - Prueba de `100` solicitudes concurrentes por `1` cupo de cita a través de NGINX → exactamente `1 × HTTP 201` y `99 × HTTP 409`, `0` duplicaciones.
-
-### 3.2 Failover real vía `/ready`, reinicio/cambio de IP y no reintentos de escrituras (SC-002)
-- Detener o recrear `api-1` (`docker compose ... stop api-1` o forzar cambio de IP) durante tráfico sintético continuo hacia NGINX.
-- Verificar que `readiness-watcher.sh` excluye `api-1` en `< 10 s` mediante `GET /ready` + `nginx -s reload` sin cortar conexiones activas ni ocultar errores funcionales `503 RESOURCE_BUSY`/`REPORT_BUSY` de Express.
-- Verificar que las escrituras (`POST`/`PUT`/`PATCH`/`DELETE`) nunca se reintentan automáticamente en NGINX (`proxy_next_upstream off`).
-- Reiniciar `api-1` y verificar que solo reingresa al upstream tras superar `2` comprobaciones consecutivas `200 {"status":"ready"}` en su IP resuelta dinámicamente.
-
-### 3.3 Seguridad de borde y aislamiento de red (SC-004)
-- Verificar cabeceras de seguridad (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `CSP`, ausencia de `Server` con versión).
-- Enviar `X-Forwarded-For: 203.0.113.99` falsificado y comprobar que la auditoría/antiabuso registra la IP real del cliente y no la falsificada.
-- Enviar payload `> 64 KB` a `/api/v1/...` y comprobar rechazo temprano `413` en JSON sanitizado.
-- Verificar que `/health` y `/ready` no están expuestos en el borde público (`404`).
-
-### 3.4 Respaldo y restauración verificable `RF-062` en destino aislado con rollback (SC-006)
 ```bash
-# Crear respaldo sintético consistente con manifiesto SHA-256
+# 1. Arranque limpio del stack HTTP (postgres, redis, migrate, api-1, api-2, nginx)
+docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local up -d --build --wait
+
+# 2. Arranque del stack TLS (requiere DEPLOY_PROFILE=tls, COOKIE_SECURE=true, TLS_CERT_PATH y TLS_KEY_PATH)
+docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file .env.deploy.tls up -d --build --wait
+
+# 3. Suite automatizada completa SPEC-010 (HTTP + TLS + 1v2 + RF-062 + aislamiento + Stop/Clean)
+DATABASE_URL=postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci \
+  npx --workspace apps/api vitest run --config vitest.topology.config.ts
+```
+
+**Resultados reales observados**:
+- `migrate` ejecuta las migraciones `0001–0022` intactas y finaliza con código `0`.
+- `api-1` y `api-2` alcanzan `healthy` (`/ready` = `200`).
+- `nginx` responde `200 {"status":"ok"}` en `/edge-health` y bloquea `/health` y `/ready` (`404`).
+- `docker inspect` confirma `HostConfig.PortBindings = []` y `NetworkSettings.Ports = []` publicados en `api-1`, `api-2`, `postgres` y `redis`.
+- En `100` solicitudes concurrentes de cita sobre un único cupo a través de NGINX: `1 × HTTP 201` y `99 × HTTP 409`, `0` duplicaciones.
+- En perfil TLS (`DEPLOY_PROFILE=tls`): redirección HTTP→HTTPS `301`, negociación `TLSv1.2`/`TLSv1.3`, cabecera `Strict-Transport-Security: max-age=31536000; includeSubDomains` única y cookies `__Host-hra_csrf` con atributo `Secure`.
+
+---
+
+## 4. Respaldo, Restauración Aislada y Rollback (`RF-062`)
+
+```bash
+# 1. Respaldo consistente con snapshot compartido REPEATABLE READ + manifiesto SHA-256
 bash scripts/deploy/backup-db.sh \
   --compose-file docker/docker-compose.deploy.yml \
   --env-file .env.deploy.local \
+  --project-name hra-citas-v2-deploy \
   --output-dir /tmp/hra-spec010-backups
+# Salida verificada: BACKUP_PASS: backupId=... dump=... manifest=... sha256=...
 
-# Probar rechazo fail-closed de respaldo alterado/corrupto (debe abortar en pre-validación o staging sin tocar la BD activa)
-# Probar restauración stage-verify-swap (staging aislado -> esquema/FK/conteos -> swap con hra_rollback_<id> -> /ready 200)
+# 2. Restauración stage-verify-swap (staging aislado -> esquema/índices/restricciones/conteos -> quiescencia -> swap -> FLUSHDB Redis -> /ready 200)
 bash scripts/deploy/restore-db.sh \
   --compose-file docker/docker-compose.deploy.yml \
   --env-file .env.deploy.local \
+  --project-name hra-citas-v2-deploy \
   --backup-file /tmp/hra-spec010-backups/<backupId>.dump \
   --manifest-file /tmp/hra-spec010-backups/<backupId>.manifest.json
+# Salida verificada: RESTORE_VERIFIED_PASS: database=... migration=... appointments=... redisFlushed=true
+
+# 3. Simulación controlada de fallo post-swap para probar rollback automático (exit 7)
+bash scripts/deploy/restore-db.sh \
+  --compose-file docker/docker-compose.deploy.yml \
+  --env-file .env.deploy.local \
+  --project-name hra-citas-v2-deploy \
+  --backup-file /tmp/hra-spec010-backups/<backupId>.dump \
+  --manifest-file /tmp/hra-spec010-backups/<backupId>.manifest.json \
+  --simulate-post-swap-failure
+# Salida verificada: RESTORE_ROLLED_BACK (exit 7, BD activa + Redis invalidado + APIs /ready 200 + NGINX recuperados)
 ```
 
-### 3.5 Limpieza garantizada (Stop/Clean)
+En Windows, el wrapper `scripts/deploy/db-backup-restore.ps1` delega a estos mismos scripts verificados. Ante dumps alterados o corruptos, `restore-db.sh` aborta en pre-validación (`exit 3`/`4`) sin tocar la base activa.
+
+---
+
+## 5. Limpieza Garantizada (Stop/Clean)
+
 ```bash
-docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local down -v
+docker compose -f docker/docker-compose.deploy.yml --env-file .env.deploy.local down -v --remove-orphans
 ```
-- Confirmar que los servicios locales personales (`hra-citas-v2-local-postgres-1` y `hra-citas-v2-local-mailpit-1`) permanecen intactos.
+
+Verificar cero contenedores, redes o volúmenes huérfanos de `hra-spec010*` y confirmar que los servicios locales personales (`hra-citas-v2-local-postgres-1` y `hra-citas-v2-local-mailpit-1`) siguen intactos y saludables.
+
+---
+
+## 6. Evidencia Real Registrada (CI `#48215212305`, SHA `0f0474f`)
+
+| Métrica / Verificación | Resultado Real Observado | Entorno |
+|---|---|---|
+| CI integral (`#48215212305`) | **`SUCCESS` (`1040/1040`)**: `991/991` API, `47/47` E2E sin flaky, `2/2` Topología, `T038` `7/7`, `I4` `4/4`, runners `10/10` | GitHub `ubuntu-latest` (2 vCPU, 7.75 GiB) |
+| Arranque limpio (`SPEC-010/SC-005`) | **`119290 ms`** (`~1m 59s`, < 5 min) en CI; `40914–48712 ms` en WSL2 `Ubuntu-24.04` | CI `ubuntu-latest` / WSL2 |
+| Comparación reproducible `1` vs `2` réplicas tras NGINX | **`320 ms` (1 réplica) vs `668 ms` (2 réplicas)**, lote de `40` solicitudes (runner compartido 2 vCPU; no se afirma mejora de rendimiento ni se acredita `SPEC-009/SC-005`) | GitHub `ubuntu-latest` (2 vCPU, 7.75 GiB) |
+| Respaldo/Restauración `RF-062` (`SC-006`) | **PASS** (snapshot compartido, rechazo corrupto exit `3`, rollback exit `7` + `FLUSHDB`, swap verificado exit `0`) | CI `ubuntu-latest` y WSL2 |
+| Edge Playwright / WCAG 2.2 AA (`SC-007`) | **PASS** (`0` infracciones en `/` y `/login` detrás de NGINX) | CI `ubuntu-latest` y WSL2 |
+| Tiempo de pared CI (`wall time`, `SC-008`) | **`29m 29s`** frente a `59m 07s` anterior (**`-50.13%`**); duración acumulada de jobs `60m 56s` | GitHub `ubuntu-latest` |
+| Verificación de cuota/minutos facturados en cuenta GitHub (`SC-008`) | **Pendiente de confirmación del propietario en GitHub Billing UI**: `/actions/runs/48215212305/timing` reportó `billable.UBUNTU.total_ms: 0` (10 jobs), y `/users/paulbellido0990/settings/billing/actions` devolvió `HTTP 404` (el token `gh` actual carece del scope `user`). No se declara `$0` facturado acreditado sin esa confirmación. | GitHub REST API |
