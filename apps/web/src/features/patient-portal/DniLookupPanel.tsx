@@ -24,14 +24,22 @@ interface DniLookupPanelProps {
 type PanelViewState =
   | { kind: 'IDLE' }
   | { kind: 'LOADING' }
-  | { kind: 'MATCHED'; data: DniLookupMatchedResponse; queriedDni: string; purposeCode: DniLookupPurposeCode }
+  | {
+      kind: 'MATCHED';
+      data: DniLookupMatchedResponse;
+      queriedDni: string;
+      purposeCode: DniLookupPurposeCode;
+    }
   | { kind: 'NOT_FOUND'; observedAt: string; institutionalNotice: string }
   | { kind: 'INVALIDATED'; message: string };
 
 const PURPOSE_OPTIONS: ReadonlyArray<{ value: DniLookupPurposeCode; label: string }> = [
   { value: 'ADMISSION_NEW_RECORD', label: 'Alta administrativa de nuevo registro' },
   { value: 'ADMISSION_RECORD_CORRECTION', label: 'Corrección administrativa de registro' },
-  { value: 'ADMISSION_IDENTITY_ASSISTANCE', label: 'Asistencia puntual de identidad (solo consulta)' },
+  {
+    value: 'ADMISSION_IDENTITY_ASSISTANCE',
+    label: 'Asistencia puntual de identidad (solo consulta)',
+  },
 ];
 
 const inputClass =
@@ -144,7 +152,9 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
       return;
     }
     if (!consentAttested) {
-      setErrorMessage('Debe confirmar la constancia explícita sintética puntual antes de consultar.');
+      setErrorMessage(
+        'Debe confirmar la constancia explícita sintética puntual antes de consultar.',
+      );
       return;
     }
 
@@ -262,18 +272,14 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
               className="mt-1 h-4 w-4 shrink-0 rounded border-slate-400 text-sky-900 focus:ring-2 focus:ring-sky-900"
             />
             <span>
-              Confirmo constancia explícita sintética puntual para esta única consulta administrativa
-              (independiente del opt-in de notificaciones).
+              Confirmo constancia explícita sintética puntual para esta única consulta
+              administrativa (independiente del opt-in de notificaciones).
             </span>
           </label>
         </div>
 
         <div className="flex flex-wrap gap-3 md:col-span-2">
-          <button
-            type="submit"
-            disabled={viewState.kind === 'LOADING'}
-            className={primaryBtnClass}
-          >
+          <button type="submit" disabled={viewState.kind === 'LOADING'} className={primaryBtnClass}>
             {viewState.kind === 'LOADING' ? 'Consultando adaptador...' : 'Consultar DNI sintético'}
           </button>
           <button

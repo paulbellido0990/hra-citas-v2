@@ -71,3 +71,24 @@ docker compose -p hra-spec011-dev -f docker/docker-compose.deploy.yml --env-file
 - Sondas negativas desde `dni-adapter` confirman inalcanzabilidad hacia `postgres:5432`, `redis:6379` y egress externo; `0` puertos publicados en `dni-adapter`; Express arranca y opera citas/portal/registro manual con `dni-adapter` detenido.
 - `0` infracciones automatizadas WCAG 2.2 AA aplicables, teclado completo y limpieza de estado React + `POST .../dni-lookup/invalidate` al cambiar DNI o vencer `5 min`.
 - Servicios personales (`hra-citas-v2-local-postgres-1`, `hra-citas-v2-local-mailpit-1`) intactos y saludables.
+
+
+---
+
+## 7. Evidencia Local Verificada de Implementación (`T001`–`T043`, Sin Llamadas Externas)
+
+Ejecutado en laboratorio local aislado sobre rama `011-dni-adapter` (modo `stub`, cero DNI reales, cero créditos externos, contenedores personales `hra-citas-v2-local-postgres-1` y `hra-citas-v2-local-mailpit-1` intactos):
+
+| Verificación | Comando | Resultado Real |
+|---|---|---|
+| Python lockfile + hashes | `pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock` | PASS (22 paquetes transitivos con SHA-256) |
+| Python lint | `services/dni-adapter/.venv/Scripts/ruff.exe check services/dni-adapter` | PASS (`All checks passed!`) |
+| Python tests | `services/dni-adapter/.venv/Scripts/pytest.exe services/dni-adapter/tests -q` | PASS (`22 passed` en `0.66s`: auth HMAC, anti-replay concurrente, cuarentena 65s, stub, `apiperu.pe` `MockTransport`) |
+| API unit SPEC-011 | `npx --workspace apps/api vitest run --project unit tests/unit/dni-provenance-and-config.unit.test.ts` | PASS (`11 passed` en `20ms`) |
+| Migraciones `0023`/`0024` + Lab | `npx --workspace apps/api vitest run tests/integration/dni-foundation.test.ts` | PASS (`2 passed` en `6.10s`: clean install + upgrade poblado `0001-0022 -> 0023-0024`, permiso exclusivo `ADMISION_HRA`) |
+| US1 Express ↔ FastAPI | `npx --workspace apps/api vitest run tests/integration/dni-lookup-express-fastapi.test.ts` | PASS (`3 passed` en `4.66s`) |
+| US2 + US3 Multi-réplica | `npx --workspace apps/api vitest run tests/integration/dni-lookup-us2-us3.test.ts` | PASS (`4 passed` en `18.87s`: 1..10/11, cuota UTC, `pg_stat_activity=0`, barrera revocación, auditoría fail-closed) |
+| US4 + US5 + Regresión SPEC-006 | `npx --workspace apps/api vitest run tests/integration/dni-lookup-us4-us5.test.ts tests/unit/hospital-record-validation.unit.test.ts tests/contract/hospital-records-admin.contract.test.ts tests/integration/hospital-records-admin.test.ts tests/integration/hospital-records-security.test.ts` | PASS (`15 passed` en `19.92s`) |
+| US6 E2E + WCAG 2.2 AA | `npx --workspace apps/web playwright test tests/e2e/spec011-dni-adapter.spec.ts tests/e2e/spec006-admin-patients.spec.ts` | PASS (`2 passed` en `11.3s`, `0` infracciones WCAG 2.2 AA en `1280px`/`360px`/`320px`) |
+| Topología Docker `identity_net` | `npx --workspace apps/api vitest run --config vitest.topology.config.ts tests/topology/spec011-dni-topology.test.ts` | PASS (`1 passed` en `41.34s`: `internal=true`, `0` puertos, sondas TCP negativas a PG/Redis/egress, independencia Express, Stop/Clean) |
+| Lint + Typecheck + Build | `npm run lint` / `npm run typecheck` / `npm run build` | PASS (0 errores ESLint/Prettier, 0 errores TS, build API+Web OK) |

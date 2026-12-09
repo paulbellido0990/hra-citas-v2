@@ -11,9 +11,7 @@ const DOMAIN_NAME_HASH = 'HRA_NAME_HASH_V1';
 const DOMAIN_SESSION_BIND = 'HRA_SESSION_BIND_V1';
 
 export type DniAdapterDataSource =
-  | 'DNI_ADAPTER_STUB'
-  | 'DNI_ADAPTER_SANDBOX'
-  | 'DNI_ADAPTER_API_PERU';
+  'DNI_ADAPTER_STUB' | 'DNI_ADAPTER_SANDBOX' | 'DNI_ADAPTER_API_PERU';
 
 export type DniOperationalMode = 'stub';
 

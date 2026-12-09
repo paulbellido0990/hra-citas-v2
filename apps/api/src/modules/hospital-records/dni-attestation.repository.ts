@@ -6,16 +6,10 @@ import type {
 import { HttpError } from '../../shared/http/errors.js';
 
 export type DniLookupPurposeCode =
-  | 'ADMISSION_NEW_RECORD'
-  | 'ADMISSION_RECORD_CORRECTION'
-  | 'ADMISSION_IDENTITY_ASSISTANCE';
+  'ADMISSION_NEW_RECORD' | 'ADMISSION_RECORD_CORRECTION' | 'ADMISSION_IDENTITY_ASSISTANCE';
 
 export type DniAttestationStatus =
-  | 'PENDING'
-  | 'ACTIVE'
-  | 'CONSUMED'
-  | 'INVALIDATED'
-  | 'CLOSED_NO_MATCH';
+  'PENDING' | 'ACTIVE' | 'CONSUMED' | 'INVALIDATED' | 'CLOSED_NO_MATCH';
 
 export interface DniAttestationRow {
   attestationId: string;

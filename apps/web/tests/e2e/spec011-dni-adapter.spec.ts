@@ -74,14 +74,17 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
           });
         });
 
-        await page.route('**/api/v1/admin/hospital-records/dni-lookup/invalidate', async (route) => {
-          invalidateCalls += 1;
-          await route.fulfill({
-            status: invalidateStatus,
-            headers: { 'Cache-Control': 'no-store' },
-            body: '',
-          });
-        });
+        await page.route(
+          '**/api/v1/admin/hospital-records/dni-lookup/invalidate',
+          async (route) => {
+            invalidateCalls += 1;
+            await route.fulfill({
+              status: invalidateStatus,
+              headers: { 'Cache-Control': 'no-store' },
+              body: '',
+            });
+          },
+        );
 
         await page.route('**/api/v1/admin/hospital-records', async (route) => {
           if (route.request().method() === 'POST') {
@@ -92,7 +95,10 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
 
         await page.goto('/admin/pacientes');
         await expect(
-          page.getByRole('heading', { level: 2, name: /consulta puntual asistida de dni sintético/i }),
+          page.getByRole('heading', {
+            level: 2,
+            name: /consulta puntual asistida de dni sintético/i,
+          }),
         ).toBeVisible();
 
         // 1. Authorized lookup flow (MATCHED) — zero DNI echo in matched card, zero storage PII

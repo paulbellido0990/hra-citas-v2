@@ -99,11 +99,7 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
     .enum(['SIS_SIMULATED_ELIGIBLE', 'SIS_UNVERIFIED', 'SIS_SIMULATED_INELIGIBLE'])
     .optional(),
   purposeCode: z
-    .enum([
-      'ADMISSION_NEW_RECORD',
-      'ADMISSION_RECORD_CORRECTION',
-      'ADMISSION_IDENTITY_ASSISTANCE',
-    ])
+    .enum(['ADMISSION_NEW_RECORD', 'ADMISSION_RECORD_CORRECTION', 'ADMISSION_IDENTITY_ASSISTANCE'])
     .optional(),
   operationalMode: z.enum(['stub', 'sandbox', 'live']).optional(),
   dataSource: z

@@ -330,7 +330,9 @@ export class Spec011DniLab {
       if (db1) await db1.disconnect().catch(() => undefined);
       if (db2) await db2.disconnect().catch(() => undefined);
       if (createdDb) {
-        await adminClient.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`).catch(() => undefined);
+        await adminClient
+          .query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`)
+          .catch(() => undefined);
       }
       await adminClient.end().catch(() => undefined);
       throw error;

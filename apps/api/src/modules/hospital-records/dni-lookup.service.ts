@@ -201,7 +201,11 @@ export class DniLookupService {
         correlationId: params.correlationId,
         metadata: { phase: 'phase3_reauth', reason: 'SESSION_INVALID' },
       });
-      throw new HttpError(401, 'UNAUTHORIZED', 'Sesión expirada o revocada antes de entregar el resultado.');
+      throw new HttpError(
+        401,
+        'UNAUTHORIZED',
+        'Sesión expirada o revocada antes de entregar el resultado.',
+      );
     }
 
     const account = session.account;
@@ -387,7 +391,8 @@ export class DniLookupService {
         })
         .catch(() => undefined);
 
-      const isQuotaExceeded = error instanceof HttpError && error.code === 'DNI_GLOBAL_QUOTA_EXCEEDED';
+      const isQuotaExceeded =
+        error instanceof HttpError && error.code === 'DNI_GLOBAL_QUOTA_EXCEEDED';
       await this.recordAuditBestEffort({
         action: isQuotaExceeded
           ? AuditAction.DNI_LOOKUP_QUOTA_EXCEEDED

@@ -2,9 +2,7 @@ import { httpClient } from '../../shared/api/httpClient';
 import type { HospitalRecordDataSource } from './patient-portal.api';
 
 export type DniLookupPurposeCode =
-  | 'ADMISSION_NEW_RECORD'
-  | 'ADMISSION_RECORD_CORRECTION'
-  | 'ADMISSION_IDENTITY_ASSISTANCE';
+  'ADMISSION_NEW_RECORD' | 'ADMISSION_RECORD_CORRECTION' | 'ADMISSION_IDENTITY_ASSISTANCE';
 
 export interface DniLookupRequestPayload {
   syntheticDni: string;

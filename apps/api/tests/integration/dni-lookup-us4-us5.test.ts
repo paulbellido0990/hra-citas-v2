@@ -16,9 +16,7 @@ import {
 function makeLookupBody(
   syntheticDni: string,
   purposeCode:
-    | 'ADMISSION_NEW_RECORD'
-    | 'ADMISSION_RECORD_CORRECTION'
-    | 'ADMISSION_IDENTITY_ASSISTANCE',
+    'ADMISSION_NEW_RECORD' | 'ADMISSION_RECORD_CORRECTION' | 'ADMISSION_IDENTITY_ASSISTANCE',
   attestationId = newSyntheticAttestationId(),
 ) {
   return {
@@ -289,30 +287,25 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         }),
       });
       expect(wrongOp.status).toBe(400);
-      expect(((await wrongOp.json()) as { code: string }).code).toBe(
-        'PROVENANCE_PURPOSE_MISMATCH',
-      );
+      expect(((await wrongOp.json()) as { code: string }).code).toBe('PROVENANCE_PURPOSE_MISMATCH');
 
       // Valid RF-013 correction -> preserves dataSource=MANUAL_HRA, sets lastCorrectionSource=DNI_ADAPTER_STUB
-      const patchRes = await fetch(
-        `${lab.api1Url}/api/v1/admin/hospital-records/${manualRec.id}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Origin: LAB_ORIGIN,
-            Cookie: actor.cookieHeader,
-            'X-CSRF-Token': actor.csrfToken,
-            'Idempotency-Key': `rf013-ok-${randomUUID()}`,
-          },
-          body: JSON.stringify({
-            expectedVersion: manualRec.version,
-            reasonCode: 'NAME_TYPO_CORRECTION',
-            fullName: corrLookupBody.normalizedIdentity.fullName,
-            provenanceReceipt: corrLookupBody.provenanceReceipt,
-          }),
+      const patchRes = await fetch(`${lab.api1Url}/api/v1/admin/hospital-records/${manualRec.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: LAB_ORIGIN,
+          Cookie: actor.cookieHeader,
+          'X-CSRF-Token': actor.csrfToken,
+          'Idempotency-Key': `rf013-ok-${randomUUID()}`,
         },
-      );
+        body: JSON.stringify({
+          expectedVersion: manualRec.version,
+          reasonCode: 'NAME_TYPO_CORRECTION',
+          fullName: corrLookupBody.normalizedIdentity.fullName,
+          provenanceReceipt: corrLookupBody.provenanceReceipt,
+        }),
+      });
       expect(patchRes.status).toBe(200);
       const patched = (await patchRes.json()) as {
         dataSource: string;

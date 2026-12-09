@@ -364,13 +364,16 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
         sessionId: activeSession.id,
         accountId: actor.accountId,
         email: actor.email,
+        accountStatus: 'ACTIVE' as const,
+        mfaStatus: 'ENABLED' as const,
+        isPrivileged: true,
         roles: [RoleCode.ADMISION_HRA],
         permissions: [{ resource: 'hospital_record', action: 'dni_adapter_lookup' }],
         authLevel: activeSession.authLevel,
-        mfaRequired: true,
-        mfaVerifiedAt: activeSession.mfaVerifiedAt,
-        expiresAt: activeSession.expiresAt,
+        createdAt: activeSession.createdAt,
+        lastActivityAt: activeSession.lastActivityAt,
         idleExpiresAt: activeSession.idleExpiresAt,
+        absoluteExpiresAt: activeSession.absoluteExpiresAt,
       };
 
       await expect(

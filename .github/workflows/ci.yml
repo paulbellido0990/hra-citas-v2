@@ -69,7 +69,7 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED_FILES"
 
-          if echo "$CHANGED_FILES" | grep -Eq '^(apps/|docker/|scripts/|package\.json|package-lock\.json|tsconfig.*\.json|eslint\.config\.|\.prettierrc|\.github/workflows/ci\.yml)'; then
+          if echo "$CHANGED_FILES" | grep -Eq '^(apps/|services/|docker/|scripts/|specs/011-dni-adapter/contracts/|package\.json|package-lock\.json|tsconfig.*\.json|eslint\.config\.|\.prettierrc|\.github/workflows/ci\.yml)'; then
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "code_changed=false" >> "$GITHUB_OUTPUT"
@@ -115,6 +115,18 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/dni-adapter/requirements.lock
+
+      - name: Install Python DNI adapter locked dependencies
+        run: |
+          python -m venv services/dni-adapter/.venv
+          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
+
       - name: Install dependencies reproducibly
         run: npm ci
 
@@ -135,6 +147,33 @@ jobs:
 
       - name: Run API unit tests (no duplication in api-regression)
         run: npm test --workspace apps/api -- --project unit
+
+  dni-adapter-checks:
+    name: Python DNI adapter checks (locked deps, ruff, pytest)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/dni-adapter/requirements.lock
+
+      - name: Install locked dependencies with SHA-256 hash verification
+        run: |
+          python -m venv services/dni-adapter/.venv
+          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
+
+      - name: Lint Python service (ruff)
+        run: services/dni-adapter/.venv/bin/ruff check services/dni-adapter
+
+      - name: Run Python adapter tests (auth, anti-replay, quarantine, stub, apiperu.pe MockTransport)
+        run: services/dni-adapter/.venv/bin/pytest services/dni-adapter/tests -q
 
   api-regression:
     name: API contract & integration regression (shard ${{ matrix.shard }}/2)
@@ -191,6 +230,18 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/dni-adapter/requirements.lock
+
+      - name: Install Python DNI adapter locked dependencies
+        run: |
+          python -m venv services/dni-adapter/.venv
+          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
 
       - name: Install dependencies reproducibly
         run: npm ci
@@ -264,6 +315,18 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/dni-adapter/requirements.lock
+
+      - name: Install Python DNI adapter locked dependencies
+        run: |
+          python -m venv services/dni-adapter/.venv
+          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
 
       - name: Install dependencies reproducibly
         run: npm ci
@@ -376,6 +439,18 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/dni-adapter/requirements.lock
+
+      - name: Install Python DNI adapter locked dependencies
+        run: |
+          python -m venv services/dni-adapter/.venv
+          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
+
       - name: Install dependencies reproducibly
         run: npm ci
 
@@ -434,6 +509,18 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/dni-adapter/requirements.lock
+
+      - name: Install Python DNI adapter locked dependencies
+        run: |
+          python -m venv services/dni-adapter/.venv
+          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
+
       - name: Install dependencies reproducibly
         run: npm ci
 
@@ -451,6 +538,8 @@ jobs:
           sed -i 's/replace_with_minimum_32_character_synthetic_csrf_secret/ci_synthetic_csrf_secret_minimum_32_characters_value/' "$TMP_ENV"
           sed -i 's/replace_with_64_hex_or_base64_32_byte_synthetic_mfa_key/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/' "$TMP_ENV"
           sed -i 's/replace_with_64_lowercase_hex_synthetic_report_seal_key/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/' "$TMP_ENV"
+          sed -i 's/replace_with_minimum_32_character_synthetic_dni_internal_secret/9f8e7d6c5b4a39281716151413121110a1b2c3d4e5f60718293a4b5c6d7e8f90/' "$TMP_ENV"
+          sed -i 's/replace_with_64_lowercase_hex_synthetic_dni_provenance_seal_key/e1d2c3b4a5968778695a4b3c2d1e0f102132435465768798a9bacbdcedfe0f1a/' "$TMP_ENV"
           bash scripts/deploy/validate-env.sh --env-file "$TMP_ENV"
           COMPOSE_CLEAN_ENV=(
             env
@@ -573,6 +662,7 @@ jobs:
         detect-changes,
         docs-checks,
         fast-checks,
+        dni-adapter-checks,
         api-regression,
         spec009-isolated,
         web-e2e-wcag,
@@ -589,6 +679,7 @@ jobs:
           CODE_CHANGED: ${{ needs.detect-changes.outputs.code_changed }}
           DOCS_RESULT: ${{ needs.docs-checks.result }}
           FAST_RESULT: ${{ needs.fast-checks.result }}
+          DNI_ADAPTER_RESULT: ${{ needs.dni-adapter-checks.result }}
           API_RESULT: ${{ needs.api-regression.result }}
           ISOLATED_RESULT: ${{ needs.spec009-isolated.result }}
           E2E_RESULT: ${{ needs.web-e2e-wcag.result }}
@@ -596,7 +687,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "detect=$DETECT_RESULT docs_changed=$DOCS_CHANGED code_changed=$CODE_CHANGED"
-          echo "docs=$DOCS_RESULT fast=$FAST_RESULT api=$API_RESULT isolated=$ISOLATED_RESULT e2e=$E2E_RESULT spec010=$SPEC010_RESULT"
+          echo "docs=$DOCS_RESULT fast=$FAST_RESULT dni_adapter=$DNI_ADAPTER_RESULT api=$API_RESULT isolated=$ISOLATED_RESULT e2e=$E2E_RESULT spec010=$SPEC010_RESULT"
 
           if [ "$DETECT_RESULT" != "success" ]; then
             echo "CI_SUMMARY_FAIL: detect-changes did not succeed ($DETECT_RESULT)"
@@ -609,7 +700,7 @@ jobs:
           fi
 
           if [ "$CODE_CHANGED" = "true" ]; then
-            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
+            for pair in "fast-checks:$FAST_RESULT" "dni-adapter-checks:$DNI_ADAPTER_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
               name="${pair%%:*}"
               result="${pair##*:}"
               if [ "$result" != "success" ]; then
@@ -618,7 +709,7 @@ jobs:
               fi
             done
           else
-            for pair in "fast-checks:$FAST_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
+            for pair in "fast-checks:$FAST_RESULT" "dni-adapter-checks:$DNI_ADAPTER_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
               name="${pair%%:*}"
               result="${pair##*:}"
               if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then

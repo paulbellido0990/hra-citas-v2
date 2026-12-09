@@ -139,7 +139,9 @@ export class DniAdapterClient {
 
       const rawRetryAfter = response.headers.get('retry-after');
       const retryAfter =
-        rawRetryAfter && /^\d+$/.test(rawRetryAfter) ? Math.max(1, Number(rawRetryAfter)) : undefined;
+        rawRetryAfter && /^\d+$/.test(rawRetryAfter)
+          ? Math.max(1, Number(rawRetryAfter))
+          : undefined;
 
       if (response.status === 429) {
         throw new HttpError(
