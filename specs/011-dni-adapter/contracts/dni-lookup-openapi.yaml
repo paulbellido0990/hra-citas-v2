@@ -27,7 +27,7 @@ paths:
       description: >
         Requiere sesión vigente, MFA verificado, rol ADMISION_HRA, permiso
         hospital_record:dni_adapter_lookup, concesión individual ('dni_adapter_lookup') y CSRF.
-        Invalida constancias ACTIVE previas de la misma sesión al cambiar de DNI.
+        Invalida constancias PENDING y ACTIVE previas de la misma sesión al cambiar de DNI o iniciar una nueva consulta.
         Nunca ejecuta reintentos externos automáticos ni mantiene transacciones SQL abiertas
         durante la llamada al adaptador interno.
       parameters:

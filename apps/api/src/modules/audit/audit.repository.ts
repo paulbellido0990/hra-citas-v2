@@ -98,6 +98,27 @@ export const ALLOWED_AUDIT_METADATA_SCHEMA = z.object({
   sisStatusAfter: z
     .enum(['SIS_SIMULATED_ELIGIBLE', 'SIS_UNVERIFIED', 'SIS_SIMULATED_INELIGIBLE'])
     .optional(),
+  purposeCode: z
+    .enum([
+      'ADMISSION_NEW_RECORD',
+      'ADMISSION_RECORD_CORRECTION',
+      'ADMISSION_IDENTITY_ASSISTANCE',
+    ])
+    .optional(),
+  operationalMode: z.enum(['stub', 'sandbox', 'live']).optional(),
+  dataSource: z
+    .enum([
+      'MANUAL_HRA',
+      'DEMO_SEED',
+      'LEGACY_PRE_SPEC006',
+      'DNI_ADAPTER_STUB',
+      'DNI_ADAPTER_SANDBOX',
+      'DNI_ADAPTER_API_PERU',
+    ])
+    .optional(),
+  resultStatus: z.enum(['MATCHED', 'NOT_FOUND']).optional(),
+  receiptJti: z.uuid().optional(),
+  errorCode: z.string().max(64).optional(),
 });
 
 const schedulingOnlyMetadata = new Set([

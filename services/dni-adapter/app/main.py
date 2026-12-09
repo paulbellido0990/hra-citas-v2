@@ -1,13 +1,25 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.config import DniAdapterSettings, load_settings
 from app.internal_auth import InternalAuthGuard
+from app.normalizer import (
+    DniValidationError,
+    ProviderLookupResult,
+    ProviderResponseError,
+    validate_synthetic_dni,
+)
+from app.stub_provider import StubDniProvider
+
+
+class DniProviderProtocol(Protocol):
+    async def lookup(self, raw_dni: str) -> ProviderLookupResult: ...
 
 
 async def _read_bounded_body(request: Request, max_bytes: int) -> bytes | None:
@@ -51,7 +63,7 @@ def create_app(
     settings: DniAdapterSettings | None = None,
     wall_clock: Callable[[], float] | None = None,
     monotonic_clock: Callable[[], float] | None = None,
-    lookup_handler: Callable[[str, str], Any] | None = None,
+    provider: DniProviderProtocol | None = None,
 ) -> FastAPI:
     resolved_settings = settings or load_settings()
     guard = InternalAuthGuard(
@@ -61,6 +73,7 @@ def create_app(
         quarantine_seconds=resolved_settings.startup_quarantine_seconds,
         max_entries=resolved_settings.replay_max_entries,
     )
+    active_provider: DniProviderProtocol = provider or StubDniProvider()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -97,26 +110,55 @@ def create_app(
                 retry_after=auth.retry_after,
             )
 
-        if lookup_handler is None:
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except Exception:
             return _error_response(
-                status_code=501,
-                code="LOOKUP_NOT_CONFIGURED",
-                message="Lookup handler no configurado todavía.",
+                status_code=400,
+                code="VALIDATION_ERROR",
+                message="JSON interno inválido.",
                 correlation_id=auth.correlation_id,
             )
 
-        return await lookup_handler(
-            raw_body.decode("utf-8", errors="strict"),
-            auth.correlation_id or "",
+        if not isinstance(payload, dict) or set(payload.keys()) != {"dni"}:
+            return _error_response(
+                status_code=400,
+                code="VALIDATION_ERROR",
+                message="El cuerpo interno debe contener únicamente la clave 'dni'.",
+                correlation_id=auth.correlation_id,
+            )
+
+        try:
+            dni = validate_synthetic_dni(payload.get("dni"))
+            result = await active_provider.lookup(dni)
+        except DniValidationError as exc:
+            return _error_response(
+                status_code=400,
+                code="VALIDATION_ERROR",
+                message=str(exc),
+                correlation_id=auth.correlation_id,
+            )
+        except ProviderResponseError as exc:
+            return _error_response(
+                status_code=exc.status_code,
+                code=exc.code,
+                message=exc.message,
+                correlation_id=auth.correlation_id,
+                retry_after=exc.retry_after,
+            )
+
+        body: dict[str, Any] = {
+            "status": result.status,
+            "operationalMode": result.operational_mode,
+            "observedAt": result.observed_at,
+        }
+        if result.status == "MATCHED" and result.normalized_identity is not None:
+            body["normalizedIdentity"] = result.normalized_identity
+
+        return JSONResponse(
+            status_code=200,
+            content=body,
+            headers={"Cache-Control": "no-store"},
         )
 
     return app
-
-
-def _create_runtime_app() -> FastAPI:
-    return create_app()
-
-
-if __name__ != "__main__":
-    # Lazy factory for uvicorn `app.main:create_app --factory` or direct `app.main:app`
-    pass

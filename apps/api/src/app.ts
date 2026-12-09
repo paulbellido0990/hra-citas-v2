@@ -41,6 +41,12 @@ import { createReportCapabilitiesRouter } from './modules/reports/report-capabil
 import { createHospitalRecordAdminRouter } from './modules/hospital-records/hospital-record-admin.routes.js';
 import { HospitalRecordAdminService } from './modules/hospital-records/hospital-record-admin.service.js';
 import { createHospitalRecordsRouter } from './modules/hospital-records/hospital-records.routes.js';
+import { DniAdapterClient } from './modules/hospital-records/dni-adapter.client.js';
+import { DniAttestationRepository } from './modules/hospital-records/dni-attestation.repository.js';
+import { createDniLookupRouter } from './modules/hospital-records/dni-lookup.routes.js';
+import { DniLookupService } from './modules/hospital-records/dni-lookup.service.js';
+import { DniProvenanceService } from './modules/hospital-records/dni-provenance.service.js';
+import { DniQuotaRepository } from './modules/hospital-records/dni-quota.repository.js';
 import { NotificationConsentService } from './modules/patient-portal/notification-consent.service.js';
 import { PatientPortalSummaryService } from './modules/patient-portal/patient-portal-summary.service.js';
 import { createPatientPortalRouter } from './modules/patient-portal/patient-portal.routes.js';
@@ -473,6 +479,31 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   const accounts = new AccountAdminService(auditRepository, sessionService);
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
   apiRouter.use(createHospitalRecordAdminRouter(hospitalRecordAdmin, authzDeps));
+  const dniQuotaRepository = new DniQuotaRepository(db.prisma);
+  const dniAttestationRepository = new DniAttestationRepository(db.prisma);
+  const dniProvenanceService = env.DNI_PROVENANCE_SEAL_KEY
+    ? new DniProvenanceService(env.DNI_PROVENANCE_SEAL_KEY)
+    : null;
+  const dniAdapterClient = env.DNI_ADAPTER_INTERNAL_SECRET
+    ? new DniAdapterClient({
+        baseUrl: env.DNI_ADAPTER_BASE_URL,
+        internalSecret: env.DNI_ADAPTER_INTERNAL_SECRET,
+        timeoutMs: env.DNI_ADAPTER_TIMEOUT_MS,
+        maxConcurrency: env.DNI_ADAPTER_MAX_CONCURRENCY,
+      })
+    : null;
+  const dniLookupService = new DniLookupService({
+    prisma: db.prisma,
+    env,
+    auditRepository,
+    abuseProtection,
+    quotaRepository: dniQuotaRepository,
+    attestationRepository: dniAttestationRepository,
+    provenanceService: dniProvenanceService,
+    adapterClient: dniAdapterClient,
+    clock: options.clock,
+  });
+  apiRouter.use(createDniLookupRouter(dniLookupService, authzDeps));
   const notificationOperations = new NotificationOperationsService(
     db.prisma,
     auditRepository,

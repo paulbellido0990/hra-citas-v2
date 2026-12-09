@@ -99,7 +99,8 @@ async def harness_clock(request: Request):
     if "advance_seconds" in data:
         delta = float(data["advance_seconds"])
         clock_state["mono_offset"] += delta
-        clock_state["wall_offset"] += delta
+    if "advance_wall_seconds" in data:
+        clock_state["wall_offset"] += float(data["advance_wall_seconds"])
     return JSONResponse({"ok": True, "mono_offset": clock_state["mono_offset"]})
 
 uvicorn.run(app, host="127.0.0.1", port=port, workers=1, log_level="warning")
