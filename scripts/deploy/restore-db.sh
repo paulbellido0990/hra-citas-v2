@@ -46,6 +46,15 @@ if [ -n "$PROJECT_NAME" ]; then
 fi
 COMPOSE_ARGS+=(-f "$COMPOSE_FILE" --env-file "$ENV_FILE")
 
+compose_isolated() {
+  env \
+    -u API_NODE_ENV -u WEB_BASE_URL -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB \
+    -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY \
+    -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET \
+    -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY \
+    docker compose "${COMPOSE_ARGS[@]}" "$@"
+}
+
 json_str() {
   grep -E "\"${1}\":" "$MANIFEST_FILE" | head -n 1 | sed -E 's/.*"'"${1}"'"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/' | tr -d '\r'
 }
@@ -83,7 +92,7 @@ if [ "$ACTUAL_SHA256" != "$MAN_SHA256" ]; then
   exit 3
 fi
 
-if ! docker compose "${COMPOSE_ARGS[@]}" exec -T postgres pg_restore --list < "$BACKUP_FILE" >/dev/null 2>&1; then
+if ! compose_isolated exec -T postgres pg_restore --list < "$BACKUP_FILE" >/dev/null 2>&1; then
   echo "RESTORE_REJECTED_CORRUPT: pg_restore --list failed" >&2
   exit 4
 fi
@@ -94,25 +103,25 @@ ROLLBACK_DB="hra_rollback_${RUN_SUFFIX}"
 FAILED_DB="hra_failed_restore_${RUN_SUFFIX}"
 
 psql_admin() {
-  docker compose "${COMPOSE_ARGS[@]}" exec -T postgres psql -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -tA -c "$1"
+  compose_isolated exec -T postgres psql -U "$PG_USER" -d postgres -v ON_ERROR_STOP=1 -tA -c "$1"
 }
 
 psql_db() {
-  docker compose "${COMPOSE_ARGS[@]}" exec -T postgres psql -U "$PG_USER" -d "$1" -v ON_ERROR_STOP=1 -tA -c "$2"
+  compose_isolated exec -T postgres psql -U "$PG_USER" -d "$1" -v ON_ERROR_STOP=1 -tA -c "$2"
 }
 
 flush_redis_safe() {
-  docker compose "${COMPOSE_ARGS[@]}" exec -T redis redis-cli FLUSHDB >/dev/null
+  compose_isolated exec -T redis redis-cli FLUSHDB >/dev/null
 }
 
 wait_apis_ready() {
   for attempt in $(seq 1 20); do
     ok1=0
     ok2=0
-    if docker compose "${COMPOSE_ARGS[@]}" exec -T api-1 node -e "fetch('http://127.0.0.1:4000/ready').then(r=>r.status===200?r.text():'').then(t=>process.exit(t.includes('\"ready\"')?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+    if compose_isolated exec -T api-1 node -e "fetch('http://127.0.0.1:4000/ready').then(r=>r.status===200?r.text():'').then(t=>process.exit(t.includes('\"ready\"')?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
       ok1=1
     fi
-    if docker compose "${COMPOSE_ARGS[@]}" exec -T api-2 node -e "fetch('http://127.0.0.1:4000/ready').then(r=>r.status===200?r.text():'').then(t=>process.exit(t.includes('\"ready\"')?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+    if compose_isolated exec -T api-2 node -e "fetch('http://127.0.0.1:4000/ready').then(r=>r.status===200?r.text():'').then(t=>process.exit(t.includes('\"ready\"')?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
       ok2=1
     fi
     if [ "$ok1" -eq 1 ] && [ "$ok2" -eq 1 ]; then
@@ -125,7 +134,7 @@ wait_apis_ready() {
 
 wait_nginx_ready() {
   for attempt in $(seq 1 15); do
-    if docker compose "${COMPOSE_ARGS[@]}" exec -T nginx wget -qO- http://127.0.0.1:8080/edge-health 2>/dev/null | grep -Fq ok; then
+    if compose_isolated exec -T nginx wget -qO- http://127.0.0.1:8080/edge-health 2>/dev/null | grep -Fq ok; then
       return 0
     fi
     sleep 1
@@ -143,7 +152,7 @@ fi
 # 2. Restore into isolated staging database (active DB completely untouched)
 psql_admin "CREATE DATABASE \"${STAGING_DB}\" OWNER \"${PG_USER}\";" >/dev/null
 
-if ! docker compose "${COMPOSE_ARGS[@]}" exec -T postgres \
+if ! compose_isolated exec -T postgres \
   pg_restore -U "$PG_USER" -d "$STAGING_DB" --single-transaction --exit-on-error --no-owner --no-privileges \
   < "$BACKUP_FILE" >/dev/null 2>&1; then
   psql_admin "DROP DATABASE IF EXISTS \"${STAGING_DB}\";" >/dev/null 2>&1 || true
@@ -187,7 +196,7 @@ fi
 SWAP_STATE="PRE_SWAP"
 recover_rollback() {
   echo "RESTORE_RECOVERY_INITIATED: state=${SWAP_STATE}" >&2
-  docker compose "${COMPOSE_ARGS[@]}" stop nginx api-1 api-2 >/dev/null 2>&1 || true
+  compose_isolated stop nginx api-1 api-2 >/dev/null 2>&1 || true
   if [ "$SWAP_STATE" = "RENAMED_ACTIVE" ]; then
     psql_admin "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${ROLLBACK_DB}' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
     psql_admin "ALTER DATABASE \"${ROLLBACK_DB}\" RENAME TO \"${PG_DB}\";" >/dev/null 2>&1 || true
@@ -199,12 +208,12 @@ recover_rollback() {
   fi
 
   flush_redis_safe || { echo "RESTORE_ROLLBACK_UNPROVEN: Redis flush failed during rollback" >&2; exit 8; }
-  docker compose "${COMPOSE_ARGS[@]}" start api-1 api-2 >/dev/null 2>&1 || true
+  compose_isolated start api-1 api-2 >/dev/null 2>&1 || true
   if ! wait_apis_ready; then
     echo "RESTORE_ROLLBACK_UNPROVEN: APIs failed /ready after rollback" >&2
     exit 8
   fi
-  docker compose "${COMPOSE_ARGS[@]}" start nginx >/dev/null 2>&1 || {
+  compose_isolated start nginx >/dev/null 2>&1 || {
     echo "RESTORE_ROLLBACK_UNPROVEN: nginx failed to restart after rollback" >&2
     exit 8
   }
@@ -217,7 +226,7 @@ recover_rollback() {
   exit 7
 }
 
-docker compose "${COMPOSE_ARGS[@]}" stop nginx api-1 api-2 >/dev/null
+compose_isolated stop nginx api-1 api-2 >/dev/null
 
 psql_admin "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('${PG_DB}', '${STAGING_DB}') AND pid <> pg_backend_pid();" >/dev/null
 psql_admin "ALTER DATABASE \"${PG_DB}\" RENAME TO \"${ROLLBACK_DB}\";" >/dev/null || recover_rollback
@@ -228,7 +237,7 @@ SWAP_STATE="SWAPPED"
 # Invalidate Redis cache before bringing APIs back online (quiescence kept: nginx still stopped)
 flush_redis_safe || recover_rollback
 
-docker compose "${COMPOSE_ARGS[@]}" start api-1 api-2 >/dev/null || recover_rollback
+compose_isolated start api-1 api-2 >/dev/null || recover_rollback
 
 # 5. Post-swap verification under write quiescence (nginx still stopped)
 if [ "$SIMULATE_POST_SWAP_FAILURE" = "true" ] || ! wait_apis_ready; then
@@ -242,7 +251,7 @@ if [ "$POST_APPT" != "$EXP_APPT" ]; then
 fi
 
 # Lift write quiescence only after verified readiness + integrity + Redis invalidation
-docker compose "${COMPOSE_ARGS[@]}" start nginx >/dev/null || recover_rollback
+compose_isolated start nginx >/dev/null || recover_rollback
 wait_nginx_ready || recover_rollback
 psql_admin "DROP DATABASE IF EXISTS \"${ROLLBACK_DB}\";" >/dev/null 2>&1 || true
 echo "RESTORE_VERIFIED_PASS: database=${PG_DB} migration=${STG_LATEST_MIG} appointments=${STG_APPT} redisFlushed=true"

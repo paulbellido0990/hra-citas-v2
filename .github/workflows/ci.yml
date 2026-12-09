@@ -452,10 +452,19 @@ jobs:
           sed -i 's/replace_with_64_hex_or_base64_32_byte_synthetic_mfa_key/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/' "$TMP_ENV"
           sed -i 's/replace_with_64_lowercase_hex_synthetic_report_seal_key/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/' "$TMP_ENV"
           bash scripts/deploy/validate-env.sh --env-file "$TMP_ENV"
-          docker compose -f docker/docker-compose.deploy.yml --env-file "$TMP_ENV" config -q
-          TLS_CERT_PATH=/tmp/c.crt TLS_KEY_PATH=/tmp/c.key docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file "$TMP_ENV" config -q
+          COMPOSE_CLEAN_ENV=(
+            env
+            -u API_NODE_ENV -u WEB_BASE_URL -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB
+            -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY
+            -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
+            -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
+          )
+          "${COMPOSE_CLEAN_ENV[@]}" docker compose -f docker/docker-compose.deploy.yml --env-file "$TMP_ENV" config -q
+          "${COMPOSE_CLEAN_ENV[@]}" TLS_CERT_PATH=/tmp/c.crt TLS_KEY_PATH=/tmp/c.key docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file "$TMP_ENV" config -q
 
       - name: Run SPEC-010 real Docker topology, TLS, 1v2 comparison & RF-062 suite
+        env:
+          SPEC010_DIAGNOSTICS_DIR: ${{ github.workspace }}/spec010-diagnostics
         run: npx --workspace apps/api vitest run --config vitest.topology.config.ts
 
       - name: Cache Playwright Chromium browser for edge WCAG smoke
@@ -505,8 +514,15 @@ jobs:
           REPORT_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
           SYNTHETIC_DATA_ONLY=true
           EOF
-          trap 'docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" down -v --remove-orphans || true; rm -f "$EDGE_ENV"' EXIT
-          docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" up -d --wait
+          COMPOSE_CLEAN_ENV=(
+            env
+            -u API_NODE_ENV -u WEB_BASE_URL -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB
+            -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY
+            -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
+            -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
+          )
+          trap '"${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" down -v --remove-orphans || true; rm -f "$EDGE_ENV"' EXIT
+          "${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" up -d --wait
           node --input-type=module -e '
             import { chromium } from "playwright";
             import AxeBuilder from "@axe-core/playwright";
@@ -529,6 +545,15 @@ jobs:
               await browser.close();
             }
           '
+
+      - name: Upload sanitized SPEC-010 failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spec010-topology-diagnostics-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/spec010-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Guaranteed Stop/Clean of SPEC-010 Docker resources
         if: always()

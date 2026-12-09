@@ -43,8 +43,17 @@ if [ -n "$PROJECT_NAME" ]; then
 fi
 COMPOSE_ARGS+=(-f "$COMPOSE_FILE" --env-file "$ENV_FILE")
 
+compose_isolated() {
+  env \
+    -u API_NODE_ENV -u WEB_BASE_URL -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB \
+    -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY \
+    -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET \
+    -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY \
+    docker compose "${COMPOSE_ARGS[@]}" "$@"
+}
+
 # Verify target database contains exclusively synthetic accounts
-NON_SYNTHETIC="$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -tA -c "SELECT count(*)::int FROM digital_accounts WHERE email NOT LIKE '%@synthetic.hra.local';" | tr -d '\r')"
+NON_SYNTHETIC="$(compose_isolated exec -T postgres psql -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 -tA -c "SELECT count(*)::int FROM digital_accounts WHERE email NOT LIKE '%@synthetic.hra.local';" | tr -d '\r')"
 if [ "${NON_SYNTHETIC:-1}" != "0" ]; then
   echo "BACKUP_BLOCKED: non-synthetic accounts detected (${NON_SYNTHETIC}); aborting RF-062 backup" >&2
   exit 5
@@ -61,7 +70,7 @@ CREATED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # Uses single psql session: \g exports snapshot ID to file, \! runs pg_dump synchronously on that exact snapshot,
 # then the same open transaction reads _prisma_migrations and table counts before COMMIT.
 IN_CONTAINER_TMP="/tmp/${BACKUP_ID}"
-META_LINE="$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres sh -eu -c "
+META_LINE="$(compose_isolated exec -T postgres sh -eu -c "
   rm -rf '${IN_CONTAINER_TMP}' && mkdir -p '${IN_CONTAINER_TMP}'
   psql -U '${PG_USER}' -d '${PG_DB}' -v ON_ERROR_STOP=1 -tA <<'SQL'
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -80,11 +89,11 @@ SQL
   pg_restore --list '${IN_CONTAINER_TMP}/snapshot.dump' >/dev/null
 " | grep '^META:' | tail -n 1 | sed 's/^META://' | tr -d '\r')"
 
-docker compose "${COMPOSE_ARGS[@]}" exec -T postgres cat "${IN_CONTAINER_TMP}/snapshot.dump" > "$DUMP_PATH"
-docker compose "${COMPOSE_ARGS[@]}" exec -T postgres rm -rf "${IN_CONTAINER_TMP}" >/dev/null 2>&1 || true
+compose_isolated exec -T postgres cat "${IN_CONTAINER_TMP}/snapshot.dump" > "$DUMP_PATH"
+compose_isolated exec -T postgres rm -rf "${IN_CONTAINER_TMP}" >/dev/null 2>&1 || true
 
 # Verify archive readability on host-side copy via pg_restore --list
-docker compose "${COMPOSE_ARGS[@]}" exec -T postgres pg_restore --list < "$DUMP_PATH" >/dev/null
+compose_isolated exec -T postgres pg_restore --list < "$DUMP_PATH" >/dev/null
 
 IFS='|' read -r LATEST_MIGRATION MIGRATION_COUNT CNT_ACCOUNTS CNT_APPOINTMENTS CNT_SCHEDULES CNT_REFERRALS CNT_AUDIT <<< "$META_LINE"
 
