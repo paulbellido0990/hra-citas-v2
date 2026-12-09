@@ -16,8 +16,17 @@ export interface AppliedDniLookupData {
   expiresAt: string;
 }
 
+export interface SelectedRecordForCorrection {
+  id: string;
+  hraHistoryCode: string;
+  maskedSyntheticDni: string;
+  fullName: string;
+}
+
 interface DniLookupPanelProps {
+  selectedRecord: SelectedRecordForCorrection | null;
   onApplyToCreate: (data: AppliedDniLookupData) => void;
+  onApplyToCorrect: (data: AppliedDniLookupData & { recordId: string }) => void;
   onInvalidateApplied: () => void;
 }
 
@@ -76,7 +85,12 @@ function mapDniLookupError(cause: unknown): string {
   return 'No fue posible consultar el adaptador DNI. Continúe con el registro manual.';
 }
 
-export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLookupPanelProps) {
+export function DniLookupPanel({
+  selectedRecord,
+  onApplyToCreate,
+  onApplyToCorrect,
+  onInvalidateApplied,
+}: DniLookupPanelProps) {
   const [dniInput, setDniInput] = useState('');
   const [purposeCode, setPurposeCode] = useState<DniLookupPurposeCode>('ADMISSION_NEW_RECORD');
   const [consentAttested, setConsentAttested] = useState(false);
@@ -128,9 +142,22 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
 
   function handleDniChange(nextValue: string) {
     setDniInput(nextValue);
+    // AUD-011-05: Reset punctual consent confirmation whenever the target DNI changes
+    setConsentAttested(false);
     if (viewState.kind === 'MATCHED' || viewState.kind === 'LOADING') {
       void triggerRemoteInvalidation(
         'El resultado previo en memoria fue invalidado al cambiar el DNI sintético.',
+      );
+    }
+  }
+
+  function handlePurposeChange(nextPurpose: DniLookupPurposeCode) {
+    setPurposeCode(nextPurpose);
+    // AUD-011-05: Reset punctual consent confirmation whenever purpose changes
+    setConsentAttested(false);
+    if (viewState.kind === 'MATCHED' || viewState.kind === 'LOADING') {
+      void triggerRemoteInvalidation(
+        'El resultado previo en memoria fue invalidado al cambiar la finalidad administrativa.',
       );
     }
   }
@@ -153,11 +180,13 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
     }
     if (!consentAttested) {
       setErrorMessage(
-        'Debe confirmar la constancia explícita sintética puntual antes de consultar.',
+        'Debe confirmar la constancia explícita sintética puntual antes de cada consulta.',
       );
       return;
     }
 
+    // AUD-011-05: Consume punctual confirmation immediately upon submission (even if lookup fails)
+    setConsentAttested(false);
     const seq = ++requestSeqRef.current;
     setViewState({ kind: 'LOADING' });
 
@@ -173,7 +202,7 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
         },
       });
 
-      // Discard late response if another lookup, DNI change, or clear happened in the meantime
+      // Discard late response if another lookup, DNI change, purpose change, or clear happened
       if (seq !== requestSeqRef.current) {
         return;
       }
@@ -201,6 +230,12 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
       setErrorMessage(mapDniLookupError(cause));
     }
   }
+
+  const canApplyToSelectedCorrection =
+    viewState.kind === 'MATCHED' &&
+    viewState.purposeCode === 'ADMISSION_RECORD_CORRECTION' &&
+    selectedRecord !== null &&
+    viewState.queriedDni.endsWith(selectedRecord.maskedSyntheticDni.slice(-4));
 
   return (
     <section
@@ -248,7 +283,7 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
           <select
             id="dni-adapter-purpose"
             value={purposeCode}
-            onChange={(e) => setPurposeCode(e.target.value as DniLookupPurposeCode)}
+            onChange={(e) => handlePurposeChange(e.target.value as DniLookupPurposeCode)}
             className={inputClass}
           >
             {PURPOSE_OPTIONS.map((opt) => (
@@ -273,7 +308,8 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
             />
             <span>
               Confirmo constancia explícita sintética puntual para esta única consulta
-              administrativa (independiente del opt-in de notificaciones).
+              administrativa (requiere reconfirmación en cada envío; independiente del opt-in de
+              notificaciones).
             </span>
           </label>
         </div>
@@ -369,6 +405,7 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
             </div>
           </dl>
           <p className="text-xs">{viewState.data.institutionalNotice}</p>
+
           {viewState.purposeCode === 'ADMISSION_NEW_RECORD' && (
             <div>
               <button
@@ -386,6 +423,34 @@ export function DniLookupPanel({ onApplyToCreate, onInvalidateApplied }: DniLook
               >
                 Usar resultado en formulario de alta
               </button>
+            </div>
+          )}
+
+          {viewState.purposeCode === 'ADMISSION_RECORD_CORRECTION' && (
+            <div>
+              {canApplyToSelectedCorrection && selectedRecord ? (
+                <button
+                  type="button"
+                  className={primaryBtnClass}
+                  onClick={() =>
+                    onApplyToCorrect({
+                      recordId: selectedRecord.id,
+                      syntheticDni: viewState.queriedDni,
+                      fullName: viewState.data.normalizedIdentity.fullName,
+                      purposeCode: viewState.purposeCode,
+                      provenanceReceipt: viewState.data.provenanceReceipt,
+                      expiresAt: viewState.data.expiresAt,
+                    })
+                  }
+                >
+                  Usar resultado en formulario de corrección ({selectedRecord.hraHistoryCode})
+                </button>
+              ) : (
+                <p className="text-xs font-medium text-amber-950">
+                  Consulte primero el registro hospitalario cuyo DNI inmutable coincide con esta
+                  consulta para habilitar la aplicación al formulario de corrección.
+                </p>
+              )}
             </div>
           )}
         </div>

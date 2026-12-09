@@ -156,6 +156,93 @@ describe('VAL-011-04: Effective OpenAPI 3.1 Ajv 2020 validation (SPEC-011 + SPEC
         fullName: 'ANA MARIA QUISPE HUAMAN',
       }),
     ).toBe(false);
+
+    // Negative 4 (AUD-011-08): provenanceReceipt below minLength(20) or above maxLength(4096) rejected
+    expect(
+      validate({
+        syntheticDni: '91000001',
+        hraHistoryCode: 'HRA-SYN-9101',
+        fullName: 'ANA MARIA QUISPE HUAMAN',
+        provenanceReceipt: 'v1.short.sig',
+      }),
+    ).toBe(false);
+    expect(
+      validate({
+        syntheticDni: '91000001',
+        hraHistoryCode: 'HRA-SYN-9101',
+        fullName: 'ANA MARIA QUISPE HUAMAN',
+        provenanceReceipt: 'v1.' + 'a'.repeat(4100),
+      }),
+    ).toBe(false);
+  });
+
+  it('AUD-011-08: validates effective RF-009/RF-013 response schemas with extended HospitalRecordDataSource and required SPEC-011 response headers', () => {
+    const ajv = buildAjv();
+    const extendedSources = [
+      'MANUAL_HRA',
+      'DEMO_SEED',
+      'LEGACY_PRE_SPEC006',
+      'DNI_ADAPTER_STUB',
+      'DNI_ADAPTER_SANDBOX',
+      'DNI_ADAPTER_API_PERU',
+    ];
+    const baseRecordView = inlineLocalRefs(
+      spec006Doc.components.schemas.AdminHospitalRecordResponse!,
+      spec006Doc,
+    ) as JsonSchema;
+    const props = { ...(baseRecordView.properties as Record<string, JsonSchema>) };
+    props.dataSource = { type: 'string', enum: extendedSources };
+    props.lastCorrectionSource = { type: ['string', 'null'], enum: [...extendedSources, null] };
+    const effectiveRecordView: JsonSchema = {
+      ...baseRecordView,
+      properties: props,
+    };
+    const validateView = ajv.compile(effectiveRecordView);
+
+    const sampleView = {
+      id: randomUUID(),
+      hraHistoryCode: 'HRA-SYN-9101',
+      maskedSyntheticDni: '****0001',
+      fullName: 'ANA MARIA QUISPE HUAMAN',
+      isSynthetic: true,
+      dataSource: 'DNI_ADAPTER_STUB',
+      dataRecordedAt: '2026-12-09T12:00:00.000Z',
+      lastCorrectionSource: 'DNI_ADAPTER_STUB',
+      lastCorrectedAt: '2026-12-09T12:01:00.000Z',
+      createdAt: '2026-12-09T12:00:00.000Z',
+      updatedAt: '2026-12-09T12:01:00.000Z',
+      version: 2,
+      hasLinkedAccount: false,
+      sisCoverage: {
+        status: 'SIS_UNVERIFIED',
+        label: 'Estado SIS no verificado',
+        simulationDisclaimer: 'Entorno sintético de prueba.',
+        effectiveFrom: null,
+      },
+    };
+    expect(validateView(sampleView)).toBe(true);
+    expect(validateView({ ...sampleView, dataSource: 'EXTERNAL_UNVERIFIED' })).toBe(false);
+
+    // Verify required Cache-Control: no-store and X-Correlation-Id headers on SPEC-011 responses (incl. 429 Retry-After)
+    const responses = (
+      spec011Doc.components as unknown as {
+        responses: Record<string, { headers?: Record<string, unknown> }>;
+      }
+    ).responses;
+    for (const key of [
+      'Error400',
+      'Error401',
+      'Error403',
+      'Error409',
+      'Error429',
+      'Error502',
+      'Error503',
+      'Error504',
+    ]) {
+      expect(responses[key]?.headers?.['Cache-Control']).toBeDefined();
+      expect(responses[key]?.headers?.['X-Correlation-Id']).toBeDefined();
+    }
+    expect(responses.Error429?.headers?.['Retry-After']).toBeDefined();
   });
 
   it('validates effective RF-013 (PATCH /admin/hospital-records/{recordId}) request schema positively and negatively', () => {

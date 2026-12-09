@@ -512,6 +512,8 @@ components:
       properties:
         provenanceReceipt:
           type: string
+          minLength: 20
+          maxLength: 4096
           description: >
             Token HMAC-SHA256 opcional de un solo uso emitido por POST /admin/hospital-records/dni-lookup.
             Omitir si el operador editó manualmente fullName (para consolidar como MANUAL_HRA).

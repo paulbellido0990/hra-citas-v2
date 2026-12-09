@@ -124,26 +124,20 @@ if (-not [string]::IsNullOrWhiteSpace($dniMode) -and $dniMode -ne 'stub') {
   Add-Failure "DNI_ADAPTER_MODE must be 'stub' (sandbox/live are prohibited in SPEC-011 deliverable)"
 }
 
-if (-not [string]::IsNullOrWhiteSpace($dniBaseUrl) -and $dniBaseUrl -notmatch '^https?://') {
-  Add-Failure 'DNI_ADAPTER_BASE_URL must be a valid http(s):// internal URL'
+if (-not [string]::IsNullOrWhiteSpace($dniBaseUrl) -and $dniBaseUrl -notmatch '^https?://(dni-adapter|127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?/?$') {
+  Add-Failure 'DNI_ADAPTER_BASE_URL must target internal dni-adapter or explicit loopback without credentials/query/fragment'
 }
 
-if (-not [string]::IsNullOrWhiteSpace($dniInternalSecret)) {
-  if ($dniInternalSecret.Length -lt 32 -or (Test-Placeholder $dniInternalSecret)) {
-    Add-Failure 'DNI_ADAPTER_INTERNAL_SECRET must be at least 32 characters and non-placeholder'
-  }
-  if ($dniInternalSecret -eq $csrfSecret) {
-    Add-Failure 'DNI_ADAPTER_INTERNAL_SECRET must differ from CSRF_SECRET'
-  }
+if ([string]::IsNullOrWhiteSpace($dniInternalSecret) -or $dniInternalSecret.Length -lt 32 -or (Test-Placeholder $dniInternalSecret)) {
+  Add-Failure 'DNI_ADAPTER_INTERNAL_SECRET is required, must be at least 32 characters and non-placeholder'
+} elseif ($dniInternalSecret -eq $csrfSecret) {
+  Add-Failure 'DNI_ADAPTER_INTERNAL_SECRET must differ from CSRF_SECRET'
 }
 
-if (-not [string]::IsNullOrWhiteSpace($dniProvenanceKey)) {
-  if ((Test-Placeholder $dniProvenanceKey) -or ($dniProvenanceKey -cnotmatch '^[a-f0-9]{64}$')) {
-    Add-Failure 'DNI_PROVENANCE_SEAL_KEY must be 64 lowercase hexadecimal characters and non-placeholder'
-  }
-  if ($dniProvenanceKey -eq $reportSealKey) {
-    Add-Failure 'DNI_PROVENANCE_SEAL_KEY must differ from REPORT_SEAL_KEY'
-  }
+if ([string]::IsNullOrWhiteSpace($dniProvenanceKey) -or (Test-Placeholder $dniProvenanceKey) -or ($dniProvenanceKey -cnotmatch '^[a-f0-9]{64}$')) {
+  Add-Failure 'DNI_PROVENANCE_SEAL_KEY is required, must be 64 lowercase hexadecimal characters and non-placeholder'
+} elseif ($dniProvenanceKey -eq $reportSealKey -or $dniProvenanceKey -eq $dniInternalSecret) {
+  Add-Failure 'DNI_PROVENANCE_SEAL_KEY must differ from REPORT_SEAL_KEY and DNI_ADAPTER_INTERNAL_SECRET'
 }
 
 if (-not [string]::IsNullOrWhiteSpace($dniDailyQuota)) {

@@ -547,6 +547,7 @@ jobs:
             -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY
             -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
             -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
+            -u DNI_ADAPTER_MODE -u DNI_ADAPTER_BASE_URL -u DNI_ADAPTER_INTERNAL_SECRET -u DNI_PROVENANCE_SEAL_KEY
           )
           "${COMPOSE_CLEAN_ENV[@]}" docker compose -f docker/docker-compose.deploy.yml --env-file "$TMP_ENV" config -q
           "${COMPOSE_CLEAN_ENV[@]}" TLS_CERT_PATH=/tmp/c.crt TLS_KEY_PATH=/tmp/c.key docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file "$TMP_ENV" config -q
@@ -602,6 +603,10 @@ jobs:
           MFA_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           REPORT_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
           SYNTHETIC_DATA_ONLY=true
+          DNI_ADAPTER_MODE=stub
+          DNI_ADAPTER_BASE_URL=http://dni-adapter:8000
+          DNI_ADAPTER_INTERNAL_SECRET=ci_spec010_edge_synthetic_dni_internal_secret_32_chars
+          DNI_PROVENANCE_SEAL_KEY=11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff
           EOF
           COMPOSE_CLEAN_ENV=(
             env
@@ -609,6 +614,7 @@ jobs:
             -u TRUST_PROXY -u COOKIE_SECURE -u CSRF_SECRET -u MFA_ENCRYPTION_KEY -u REPORT_SEAL_KEY
             -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
             -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
+            -u DNI_ADAPTER_MODE -u DNI_ADAPTER_BASE_URL -u DNI_ADAPTER_INTERNAL_SECRET -u DNI_PROVENANCE_SEAL_KEY
           )
           trap '"${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" down -v --remove-orphans || true; rm -f "$EDGE_ENV"' EXIT
           "${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" up -d --wait

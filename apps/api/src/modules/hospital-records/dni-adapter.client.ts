@@ -3,6 +3,15 @@ import { HttpError } from '../../shared/http/errors.js';
 
 const INTERNAL_CANONICAL_VERSION = 'HRA_DNI_INTERNAL_V1';
 const INTERNAL_LOOKUP_PATH = '/internal/v1/dni/lookup';
+const MAX_INTERNAL_RESPONSE_BYTES = 16_384;
+const ISO_UTC_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+const ALLOWED_TOP_KEYS = new Set(['status', 'operationalMode', 'observedAt', 'normalizedIdentity']);
+const ALLOWED_IDENTITY_KEYS = new Set([
+  'fullName',
+  'givenNames',
+  'paternalSurname',
+  'maternalSurname',
+]);
 
 export interface InternalNormalizedIdentity {
   fullName: string;
@@ -54,6 +63,63 @@ export interface DniAdapterClientOptions {
   internalSecret: string;
   timeoutMs: number;
   maxConcurrency: number;
+}
+
+async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+  timeoutSignal: AbortSignal,
+): Promise<string> {
+  const contentLength = response.headers.get('content-length');
+  if (contentLength !== null && /^\d+$/.test(contentLength) && Number(contentLength) > maxBytes) {
+    throw new HttpError(
+      502,
+      'DNI_ADAPTER_INVALID_RESPONSE',
+      'La respuesta interna del adaptador DNI excede el tamaño máximo permitido.',
+    );
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return '';
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new HttpError(
+            502,
+            'DNI_ADAPTER_INVALID_RESPONSE',
+            'La respuesta interna del adaptador DNI excede el tamaño máximo permitido.',
+          );
+        }
+        chunks.push(value);
+      }
+    }
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    if (
+      timeoutSignal.aborted ||
+      (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+    ) {
+      throw new HttpError(
+        504,
+        'DNI_ADAPTER_TIMEOUT',
+        'La consulta al adaptador DNI excedió el tiempo límite durante la lectura de respuesta.',
+      );
+    }
+    throw new HttpError(
+      503,
+      'DNI_ADAPTER_UNAVAILABLE',
+      'Se interrumpió la lectura de respuesta del adaptador DNI; continúe con el registro manual.',
+    );
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 export class DniAdapterClient {
@@ -108,6 +174,7 @@ export class DniAdapterClient {
       try {
         response = await fetch(`${this.baseUrl}${INTERNAL_LOOKUP_PATH}`, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
@@ -144,6 +211,7 @@ export class DniAdapterClient {
           : undefined;
 
       if (response.status === 429) {
+        await response.body?.cancel().catch(() => undefined);
         throw new HttpError(
           429,
           'DNI_PROVIDER_QUOTA_EXCEEDED',
@@ -152,6 +220,7 @@ export class DniAdapterClient {
         );
       }
       if (response.status === 504) {
+        await response.body?.cancel().catch(() => undefined);
         throw new HttpError(
           504,
           'DNI_ADAPTER_TIMEOUT',
@@ -159,6 +228,7 @@ export class DniAdapterClient {
         );
       }
       if (response.status === 503) {
+        await response.body?.cancel().catch(() => undefined);
         throw new HttpError(
           503,
           'DNI_ADAPTER_UNAVAILABLE',
@@ -167,6 +237,7 @@ export class DniAdapterClient {
         );
       }
       if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
         throw new HttpError(
           502,
           'DNI_ADAPTER_INVALID_RESPONSE',
@@ -174,9 +245,10 @@ export class DniAdapterClient {
         );
       }
 
+      const textBody = await readBoundedText(response, MAX_INTERNAL_RESPONSE_BYTES, timeoutSignal);
       let parsed: unknown;
       try {
-        parsed = await response.json();
+        parsed = JSON.parse(textBody);
       } catch {
         throw new HttpError(
           502,
@@ -185,7 +257,7 @@ export class DniAdapterClient {
         );
       }
 
-      if (typeof parsed !== 'object' || parsed === null) {
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         throw new HttpError(
           502,
           'DNI_ADAPTER_INVALID_RESPONSE',
@@ -194,49 +266,107 @@ export class DniAdapterClient {
       }
 
       const data = parsed as Record<string, unknown>;
+      for (const key of Object.keys(data)) {
+        if (!ALLOWED_TOP_KEYS.has(key)) {
+          throw new HttpError(
+            502,
+            'DNI_ADAPTER_INVALID_RESPONSE',
+            'Respuesta interna contiene campos no permitidos.',
+          );
+        }
+      }
+
       if (
         (data.status !== 'MATCHED' && data.status !== 'NOT_FOUND') ||
         data.operationalMode !== 'stub' ||
-        typeof data.observedAt !== 'string'
+        typeof data.observedAt !== 'string' ||
+        !ISO_UTC_DATE_RE.test(data.observedAt) ||
+        !Number.isFinite(Date.parse(data.observedAt))
       ) {
         throw new HttpError(
           502,
           'DNI_ADAPTER_INVALID_RESPONSE',
-          'Contrato interno incompatible del adaptador DNI.',
+          'Contrato interno o marca temporal observedAt inválida del adaptador DNI.',
         );
       }
 
-      if (data.status === 'MATCHED') {
-        const idObj = data.normalizedIdentity as Record<string, unknown> | undefined;
-        if (!idObj || typeof idObj.fullName !== 'string' || idObj.fullName.trim().length < 3) {
+      if (data.status === 'NOT_FOUND') {
+        if (data.normalizedIdentity !== undefined) {
           throw new HttpError(
             502,
             'DNI_ADAPTER_INVALID_RESPONSE',
-            'Identidad normalizada ausente o inválida del adaptador DNI.',
+            'Respuesta NOT_FOUND no puede incluir normalizedIdentity.',
           );
         }
-        const normalizedIdentity: InternalNormalizedIdentity = {
-          fullName: idObj.fullName.trim(),
-          ...(typeof idObj.givenNames === 'string' ? { givenNames: idObj.givenNames } : {}),
-          ...(typeof idObj.paternalSurname === 'string'
-            ? { paternalSurname: idObj.paternalSurname }
-            : {}),
-          ...(typeof idObj.maternalSurname === 'string'
-            ? { maternalSurname: idObj.maternalSurname }
-            : {}),
-        };
         return {
-          status: 'MATCHED',
+          status: 'NOT_FOUND',
           operationalMode: 'stub',
           observedAt: data.observedAt,
-          normalizedIdentity,
         };
       }
 
+      const idObj = data.normalizedIdentity;
+      if (typeof idObj !== 'object' || idObj === null || Array.isArray(idObj)) {
+        throw new HttpError(
+          502,
+          'DNI_ADAPTER_INVALID_RESPONSE',
+          'Identidad normalizada ausente o inválida del adaptador DNI.',
+        );
+      }
+      const idRec = idObj as Record<string, unknown>;
+      for (const key of Object.keys(idRec)) {
+        if (!ALLOWED_IDENTITY_KEYS.has(key)) {
+          throw new HttpError(
+            502,
+            'DNI_ADAPTER_INVALID_RESPONSE',
+            'Identidad normalizada contiene campos excedentes no permitidos.',
+          );
+        }
+      }
+
+      if (typeof idRec.fullName !== 'string') {
+        throw new HttpError(
+          502,
+          'DNI_ADAPTER_INVALID_RESPONSE',
+          'Nombre completo ausente en respuesta interna.',
+        );
+      }
+      const fullName = idRec.fullName.trim();
+      if (fullName.length < 3 || fullName.length > 160) {
+        throw new HttpError(
+          502,
+          'DNI_ADAPTER_INVALID_RESPONSE',
+          'Longitud de nombre normalizado fuera de rango (3..160).',
+        );
+      }
+
+      const optionalField = (key: string, maxLen: number): string | undefined => {
+        const val = idRec[key];
+        if (val === undefined) return undefined;
+        if (typeof val !== 'string' || val.trim().length === 0 || val.trim().length > maxLen) {
+          throw new HttpError(
+            502,
+            'DNI_ADAPTER_INVALID_RESPONSE',
+            `Campo ${key} inválido en identidad normalizada.`,
+          );
+        }
+        return val.trim();
+      };
+
+      const givenNames = optionalField('givenNames', 80);
+      const paternalSurname = optionalField('paternalSurname', 60);
+      const maternalSurname = optionalField('maternalSurname', 60);
+
       return {
-        status: 'NOT_FOUND',
+        status: 'MATCHED',
         operationalMode: 'stub',
         observedAt: data.observedAt,
+        normalizedIdentity: {
+          fullName,
+          ...(givenNames ? { givenNames } : {}),
+          ...(paternalSurname ? { paternalSurname } : {}),
+          ...(maternalSurname ? { maternalSurname } : {}),
+        },
       };
     });
   }

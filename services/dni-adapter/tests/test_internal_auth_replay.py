@@ -356,6 +356,71 @@ async def test_replay_guard_capacity_limit_fails_closed_503() -> None:
 
 
 @pytest.mark.asyncio
+async def test_wall_clock_rollback_after_nonce_expiry_rearms_65s_quarantine_and_recovers() -> None:
+    """AUD-011-07: Wall-clock rollback after nonce TTL cannot replay an old signed request."""
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    clock.advance(70.0)
+    body = b'{"dni":"91000001"}'
+    old_ts = int(clock.wall)
+    old_nonce = str(uuid.uuid4())
+    old_headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=old_ts,
+        nonce=old_nonce,
+        correlation_id="corr-wall-rollback-01",
+        raw_body=body,
+    )
+    assert (await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)).ok is True
+
+    # Advance 70s so old_nonce expires from the 65s nonce table
+    clock.advance(70.0)
+    # Now roll back wall clock by 70s while monotonic stays forward -> replay attempt
+    clock.wall -= 70.0
+    rollback_res = await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)
+    assert rollback_res.ok is False
+    assert rollback_res.status_code == 503
+    assert rollback_res.code == "INTERNAL_CLOCK_ANOMALY"
+    assert rollback_res.retry_after is not None and rollback_res.retry_after >= 65
+
+    # During the re-armed 65s quarantine, even a freshly signed request is blocked 503
+    clock.advance(30.0)
+    fresh_during = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-wall-rollback-02",
+        raw_body=body,
+    )
+    during_res = await guard.verify("POST", "/internal/v1/dni/lookup", fresh_during, body)
+    assert during_res.ok is False
+    assert during_res.status_code == 503
+    assert during_res.code == "INTERNAL_STARTUP_QUARANTINE"
+
+    # After full 65s recovery quarantine elapses with stable clocks, fresh requests succeed
+    clock.advance(36.0)
+    fresh_after = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=int(clock.wall),
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-wall-rollback-03",
+        raw_body=body,
+    )
+    after_res = await guard.verify("POST", "/internal/v1/dni/lookup", fresh_after, body)
+    assert after_res.ok is True
+
+
+@pytest.mark.asyncio
 async def test_body_size_limit_rejects_payload_over_1024_bytes() -> None:
     clock = FakeClock()
     clock.advance(70.0)

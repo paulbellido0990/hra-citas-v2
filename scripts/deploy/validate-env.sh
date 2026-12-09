@@ -125,26 +125,20 @@ if [ -n "$DNI_ADAPTER_MODE" ] && [ "$DNI_ADAPTER_MODE" != "stub" ]; then
   fail "DNI_ADAPTER_MODE must be 'stub' (sandbox/live are prohibited in SPEC-011 deliverable)"
 fi
 
-if [ -n "$DNI_ADAPTER_BASE_URL" ] && ! [[ "$DNI_ADAPTER_BASE_URL" =~ ^https?:// ]]; then
-  fail "DNI_ADAPTER_BASE_URL must be a valid http(s):// internal URL"
+if [ -n "$DNI_ADAPTER_BASE_URL" ] && ! [[ "$DNI_ADAPTER_BASE_URL" =~ ^https?://(dni-adapter|127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?/?$ ]]; then
+  fail "DNI_ADAPTER_BASE_URL must target internal dni-adapter or explicit loopback without credentials/query/fragment"
 fi
 
-if [ -n "$DNI_ADAPTER_INTERNAL_SECRET" ]; then
-  if [ "${#DNI_ADAPTER_INTERNAL_SECRET}" -lt 32 ] || has_placeholder "$DNI_ADAPTER_INTERNAL_SECRET"; then
-    fail "DNI_ADAPTER_INTERNAL_SECRET must be at least 32 characters and non-placeholder"
-  fi
-  if [ "$DNI_ADAPTER_INTERNAL_SECRET" = "$CSRF_SECRET" ]; then
-    fail "DNI_ADAPTER_INTERNAL_SECRET must differ from CSRF_SECRET"
-  fi
+if [ -z "$DNI_ADAPTER_INTERNAL_SECRET" ] || [ "${#DNI_ADAPTER_INTERNAL_SECRET}" -lt 32 ] || has_placeholder "$DNI_ADAPTER_INTERNAL_SECRET"; then
+  fail "DNI_ADAPTER_INTERNAL_SECRET is required, must be at least 32 characters and non-placeholder"
+elif [ "$DNI_ADAPTER_INTERNAL_SECRET" = "$CSRF_SECRET" ]; then
+  fail "DNI_ADAPTER_INTERNAL_SECRET must differ from CSRF_SECRET"
 fi
 
-if [ -n "$DNI_PROVENANCE_SEAL_KEY" ]; then
-  if has_placeholder "$DNI_PROVENANCE_SEAL_KEY" || ! [[ "$DNI_PROVENANCE_SEAL_KEY" =~ ^[a-f0-9]{64}$ ]]; then
-    fail "DNI_PROVENANCE_SEAL_KEY must be 64 lowercase hexadecimal characters and non-placeholder"
-  fi
-  if [ "$DNI_PROVENANCE_SEAL_KEY" = "$REPORT_SEAL_KEY" ]; then
-    fail "DNI_PROVENANCE_SEAL_KEY must differ from REPORT_SEAL_KEY"
-  fi
+if [ -z "$DNI_PROVENANCE_SEAL_KEY" ] || has_placeholder "$DNI_PROVENANCE_SEAL_KEY" || ! [[ "$DNI_PROVENANCE_SEAL_KEY" =~ ^[a-f0-9]{64}$ ]]; then
+  fail "DNI_PROVENANCE_SEAL_KEY is required, must be 64 lowercase hexadecimal characters and non-placeholder"
+elif [ "$DNI_PROVENANCE_SEAL_KEY" = "$REPORT_SEAL_KEY" ] || [ "$DNI_PROVENANCE_SEAL_KEY" = "$DNI_ADAPTER_INTERNAL_SECRET" ]; then
+  fail "DNI_PROVENANCE_SEAL_KEY must differ from REPORT_SEAL_KEY and DNI_ADAPTER_INTERNAL_SECRET"
 fi
 
 if [ -n "$DNI_ADAPTER_DAILY_QUOTA" ]; then

@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
 import { DniLookupPanel, type AppliedDniLookupData } from './DniLookupPanel';
+import { dniLookupApi } from './dni-lookup.api';
 import { formatDataSourceLabel } from './portal-status-labels';
 import {
   patientPortalApi,
@@ -85,20 +86,9 @@ export function AdminPatientsPage() {
   const [fullName, setFullName] = useState('');
   const [initialSis, setInitialSis] = useState<SisCoverageDisplayStatus>('SIS_UNVERIFIED');
   const [appliedProvenance, setAppliedProvenance] = useState<AppliedDniLookupData | null>(null);
-
-  const handleApplyDniLookup = useCallback((data: AppliedDniLookupData) => {
-    setDni(data.syntheticDni);
-    setFullName(data.fullName);
-    setAppliedProvenance(data);
-    setStatusMessage(
-      'Datos sintéticos normalizados aplicados al formulario de alta. Si edita el nombre manualmente se registrará como MANUAL_HRA.',
-    );
-    setErrorMessage('');
-  }, []);
-
-  const handleInvalidateApplied = useCallback(() => {
-    setAppliedProvenance(null);
-  }, []);
+  const [appliedCorrectionProvenance, setAppliedCorrectionProvenance] = useState<
+    (AppliedDniLookupData & { recordId: string }) | null
+  >(null);
 
   // Exact lookup state
   const [lookupKind, setLookupKind] = useState<'SYNTHETIC_DNI' | 'HRA_HISTORY_CODE'>(
@@ -114,6 +104,48 @@ export function AdminPatientsPage() {
     useState<HospitalRecordCorrectionReason>('NAME_TYPO_CORRECTION');
   const [corrections, setCorrections] = useState<HospitalRecordCorrectionItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+
+  const handleApplyDniLookup = useCallback((data: AppliedDniLookupData) => {
+    setDni(data.syntheticDni);
+    setFullName(data.fullName);
+    setAppliedProvenance(data);
+    setStatusMessage(
+      'Datos sintéticos normalizados aplicados al formulario de alta. Si edita el nombre manualmente se registrará como MANUAL_HRA.',
+    );
+    setErrorMessage('');
+  }, []);
+
+  const handleApplyToCorrect = useCallback(
+    (data: AppliedDniLookupData & { recordId: string }) => {
+      if (!record || record.id !== data.recordId) return;
+      setEditFullName(data.fullName);
+      setAppliedCorrectionProvenance(data);
+      setStatusMessage(
+        `Nombre normalizado aplicado al formulario de corrección de ${record.hraHistoryCode}. Si edita el nombre manualmente se registrará como MANUAL_HRA.`,
+      );
+      setErrorMessage('');
+    },
+    [record],
+  );
+
+  const handleInvalidateApplied = useCallback(() => {
+    // AUD-011-04: Clear unedited provider-derived values on invalidation/expiration,
+    // while preserving legitimate independent manual edits.
+    setAppliedProvenance((prev) => {
+      if (prev) {
+        setFullName((current) => (current.trim() === prev.fullName ? '' : current));
+      }
+      return null;
+    });
+    setAppliedCorrectionProvenance((prev) => {
+      if (prev && record && prev.recordId === record.id) {
+        setEditFullName((current) =>
+          current.trim() === prev.fullName ? record.fullName : current,
+        );
+      }
+      return null;
+    });
+  }, [record]);
 
   // Feedback
   const [busy, setBusy] = useState(false);
@@ -133,6 +165,7 @@ export function AdminPatientsPage() {
     setRecord(next);
     setEditFullName(next.fullName);
     setEditSis(next.sisCoverage.status);
+    setAppliedCorrectionProvenance((prev) => (prev && prev.recordId === next.id ? prev : null));
   }
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
@@ -141,12 +174,20 @@ export function AdminPatientsPage() {
     setStatusMessage('');
     setErrorMessage('');
     try {
+      if (appliedProvenance && Date.parse(appliedProvenance.expiresAt) <= Date.now()) {
+        // AUD-011-04: Never silently convert expired provider data into MANUAL_HRA
+        handleInvalidateApplied();
+        setErrorMessage(
+          'El resultado del adaptador DNI expiró y fue limpiado; ingrese el nombre manualmente o realice una nueva consulta.',
+        );
+        return;
+      }
       const canAttachProvenance =
         appliedProvenance !== null &&
         appliedProvenance.purposeCode === 'ADMISSION_NEW_RECORD' &&
         appliedProvenance.syntheticDni === dni.trim() &&
         appliedProvenance.fullName === fullName.trim() &&
-        Date.parse(appliedProvenance.expiresAt) > Date.now();
+        Date.now() < Date.parse(appliedProvenance.expiresAt);
       const created = await patientPortalApi.createSyntheticHospitalRecord({
         syntheticDni: dni,
         hraHistoryCode: historyCode,
@@ -202,11 +243,29 @@ export function AdminPatientsPage() {
     setStatusMessage('');
     setErrorMessage('');
     try {
+      if (
+        appliedCorrectionProvenance &&
+        Date.parse(appliedCorrectionProvenance.expiresAt) <= Date.now()
+      ) {
+        handleInvalidateApplied();
+        setErrorMessage(
+          'El resultado del adaptador DNI para corrección expiró y fue limpiado; ingrese el nombre manualmente o realice una nueva consulta.',
+        );
+        return;
+      }
+      const canAttachCorrectionProvenance =
+        appliedCorrectionProvenance !== null &&
+        appliedCorrectionProvenance.recordId === record.id &&
+        appliedCorrectionProvenance.purposeCode === 'ADMISSION_RECORD_CORRECTION' &&
+        appliedCorrectionProvenance.fullName === editFullName.trim() &&
+        Date.now() < Date.parse(appliedCorrectionProvenance.expiresAt);
+
       const payload: {
         expectedVersion: number;
         reasonCode: HospitalRecordCorrectionReason;
         fullName?: string;
         sisCoverageStatus?: SisCoverageDisplayStatus;
+        provenanceReceipt?: string;
       } = {
         expectedVersion: record.version,
         reasonCode,
@@ -220,7 +279,11 @@ export function AdminPatientsPage() {
       if (payload.fullName === undefined && payload.sisCoverageStatus === undefined) {
         payload.fullName = editFullName;
       }
+      if (canAttachCorrectionProvenance && payload.fullName !== undefined) {
+        payload.provenanceReceipt = appliedCorrectionProvenance.provenanceReceipt;
+      }
       const updated = await patientPortalApi.correctSyntheticHospitalRecord(record.id, payload);
+      setAppliedCorrectionProvenance(null);
       applySelectedRecord(updated);
       await loadCorrections(updated.id);
       setStatusMessage(
@@ -321,7 +384,18 @@ export function AdminPatientsPage() {
       )}
 
       <DniLookupPanel
+        selectedRecord={
+          record
+            ? {
+                id: record.id,
+                hraHistoryCode: record.hraHistoryCode,
+                maskedSyntheticDni: record.maskedSyntheticDni,
+                fullName: record.fullName,
+              }
+            : null
+        }
         onApplyToCreate={handleApplyDniLookup}
+        onApplyToCorrect={handleApplyToCorrect}
         onInvalidateApplied={handleInvalidateApplied}
       />
 
@@ -352,7 +426,10 @@ export function AdminPatientsPage() {
               value={dni}
               onChange={(e) => {
                 setDni(e.target.value);
-                setAppliedProvenance(null);
+                if (appliedProvenance) {
+                  setAppliedProvenance(null);
+                  void dniLookupApi.invalidate().catch(() => undefined);
+                }
               }}
               className={inputClass}
               placeholder="90001234"

@@ -77,9 +77,9 @@ from app.main import create_app
 
 port = int(sys.argv[1])
 secret = sys.argv[2]
-initial_mono_offset = float(sys.argv[3])
+initial_boot_ago = float(sys.argv[3])
 
-clock_state = {"mono_offset": initial_mono_offset, "wall_offset": 0.0}
+clock_state = {"mono_offset": -initial_boot_ago, "wall_offset": -initial_boot_ago}
 
 def wall_clock():
     return time.time() + clock_state["wall_offset"]
@@ -89,6 +89,9 @@ def mono_clock():
 
 settings = DniAdapterSettings(mode="stub", internal_secret=secret)
 app = create_app(settings=settings, wall_clock=wall_clock, monotonic_clock=mono_clock)
+if initial_boot_ago > 0:
+    clock_state["mono_offset"] = 0.0
+    clock_state["wall_offset"] = 0.0
 
 # Harness-only clock control endpoint (never present in deliverable app.main)
 @app.post("/__harness/clock")
@@ -99,8 +102,16 @@ async def harness_clock(request: Request):
     if "advance_seconds" in data:
         delta = float(data["advance_seconds"])
         clock_state["mono_offset"] += delta
-    if "advance_wall_seconds" in data:
-        clock_state["wall_offset"] += float(data["advance_wall_seconds"])
+        clock_state["wall_offset"] += delta
+    if "simulate_boot_elapsed_seconds" in data:
+        # Rebuild app with guard booted N seconds ago in lockstep so real Date.now() stays in sync
+        elapsed = float(data["simulate_boot_elapsed_seconds"])
+        clock_state["mono_offset"] = -elapsed
+        clock_state["wall_offset"] = -elapsed
+        new_app = create_app(settings=settings, wall_clock=wall_clock, monotonic_clock=mono_clock)
+        clock_state["mono_offset"] = 0.0
+        clock_state["wall_offset"] = 0.0
+        app.router.routes[:] = [r for r in new_app.router.routes] + [r for r in app.router.routes if getattr(r, "path", "") == "/__harness/clock"]
     return JSONResponse({"ok": True, "mono_offset": clock_state["mono_offset"]})
 
 uvicorn.run(app, host="127.0.0.1", port=port, workers=1, log_level="warning")
@@ -214,10 +225,10 @@ export class Spec011DniLab {
       const fastApiPort = await allocateFreePort();
       const fastApiUrl = `http://127.0.0.1:${fastApiPort}`;
       const pyExe = resolvePythonExecutable();
-      // Start FastAPI with mono_offset=0 first, then advance via harness if requested
+      const initialBootAgo = options.initialQuarantineElapsed === false ? '0' : '70';
       fastApiProc = spawn(
         pyExe,
-        ['-c', HARNESS_FASTAPI_SCRIPT, String(fastApiPort), LAB_INTERNAL_SECRET, '0'],
+        ['-c', HARNESS_FASTAPI_SCRIPT, String(fastApiPort), LAB_INTERNAL_SECRET, initialBootAgo],
         {
           cwd: path.join(REPO_ROOT, 'services/dni-adapter'),
           env: {
@@ -254,14 +265,6 @@ export class Spec011DniLab {
       }
       if (!healthy) {
         throw new Error(`FastAPI health timeout on ${fastApiUrl}: ${stderrBuf}`);
-      }
-
-      if (options.initialQuarantineElapsed !== false) {
-        await fetch(`${fastApiUrl}/__harness/clock`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ advance_seconds: 70 }),
-        });
       }
 
       const makeEnv = (dailyQuota: number): AppEnv =>
@@ -343,7 +346,7 @@ export class Spec011DniLab {
     const res = await fetch(`${this.fastApiUrl}/__harness/clock`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ advance_seconds: seconds }),
+      body: JSON.stringify({ simulate_boot_elapsed_seconds: seconds }),
     });
     if (!res.ok) {
       throw new Error(`Failed to advance FastAPI harness clock: ${res.status}`);

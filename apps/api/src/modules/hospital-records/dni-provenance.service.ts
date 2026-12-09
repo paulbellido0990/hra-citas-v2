@@ -249,7 +249,7 @@ export class DniProvenanceService {
 
     const now = input.now ?? new Date();
     const expiresAtMs = Date.parse(payload.expiresAt);
-    if (!Number.isFinite(expiresAtMs) || now.getTime() > expiresAtMs) {
+    if (!Number.isFinite(expiresAtMs) || now.getTime() >= expiresAtMs) {
       throw new ProvenanceValidationError(
         'PROVENANCE_RECEIPT_INVALID',
         'El recibo de procedencia ha expirado.',

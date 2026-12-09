@@ -199,7 +199,48 @@ const envSchema = z
         }),
       )
       .default('stub'),
-    DNI_ADAPTER_BASE_URL: z.string().url().default('http://127.0.0.1:8000'),
+    DNI_ADAPTER_BASE_URL: z
+      .string()
+      .default('http://127.0.0.1:8000')
+      .superRefine((raw, ctx) => {
+        let parsed: URL;
+        try {
+          parsed = new URL(raw);
+        } catch {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'DNI_ADAPTER_BASE_URL debe ser una URL interna válida.',
+          });
+          return;
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'DNI_ADAPTER_BASE_URL solo admite esquemas http o https.',
+          });
+        }
+        if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+          ctx.addIssue({
+            code: 'custom',
+            message:
+              'DNI_ADAPTER_BASE_URL no puede contener credenciales embebidas, query ni fragmento.',
+          });
+        }
+        if (parsed.pathname !== '/' && parsed.pathname !== '') {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'DNI_ADAPTER_BASE_URL no puede incluir rutas arbitrarias.',
+          });
+        }
+        const allowedHosts = new Set(['dni-adapter', '127.0.0.1', 'localhost', '[::1]']);
+        if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
+          ctx.addIssue({
+            code: 'custom',
+            message:
+              'DNI_ADAPTER_BASE_URL solo permite el servicio interno dni-adapter o loopback explícito de desarrollo/pruebas.',
+          });
+        }
+      }),
     DNI_ADAPTER_INTERNAL_SECRET: z
       .string()
       .min(32, 'DNI_ADAPTER_INTERNAL_SECRET debe tener al menos 32 caracteres.')
@@ -230,6 +271,17 @@ const envSchema = z
         code: 'custom',
         path: ['COOKIE_SECURE'],
         message: 'COOKIE_SECURE=false está prohibido cuando NODE_ENV=production',
+      });
+    }
+    if (
+      data.NODE_ENV === 'production' &&
+      new URL(data.DNI_ADAPTER_BASE_URL).hostname.toLowerCase() !== 'dni-adapter'
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DNI_ADAPTER_BASE_URL'],
+        message:
+          'En NODE_ENV=production, DNI_ADAPTER_BASE_URL solo puede apuntar al servicio interno dni-adapter.',
       });
     }
     if (

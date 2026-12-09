@@ -195,7 +195,14 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
         expect(createPayloads.length).toBeGreaterThanOrEqual(1);
         expect(createPayloads.at(-1)?.provenanceReceipt).toBeUndefined();
 
-        // 4. Changing DNI triggers remote invalidate; if 503, clears local memory and shows explicit warning
+        // 4. AUD-011-05: Checkbox resets after submit, DNI change, and purpose change (truly punctual)
+        await expect(page.getByLabel(/constancia explícita sintética puntual/i)).not.toBeChecked();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(
+          page.getByRole('alert').filter({ hasText: /constancia explícita sintética puntual/i }),
+        ).toBeVisible();
+
+        // Changing DNI triggers remote invalidate; if 503, clears local memory and shows explicit warning
         invalidateStatus = 503;
         await page.getByLabel(/dni sintético puntual/i).fill('91000002');
         await expect(matchedCard).toBeHidden();
@@ -204,13 +211,15 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
           page.getByRole('alert').filter({ hasText: /no se pudo confirmar la invalidación/i }),
         ).toBeVisible();
 
-        // 5. NOT_FOUND and 503 degraded error preserve manual continuity
+        // 5. NOT_FOUND and 503 degraded error preserve manual continuity (re-confirm consent each time!)
         invalidateStatus = 204;
         await page.getByLabel(/dni sintético puntual/i).fill('91999901');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
         await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
         await expect(page.getByText(/sin coincidencia en el adaptador/i)).toBeVisible();
 
         await page.getByLabel(/dni sintético puntual/i).fill('91999951');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
         await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
         await expect(
           page.getByRole('alert').filter({ hasText: /continúe con el registro manual/i }),
@@ -218,6 +227,7 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
 
         // 6. VAL-011-07: Causal late-response discard after changing DNI during in-flight request
         await page.getByLabel(/dni sintético puntual/i).fill('91000005');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
         await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
         await lateRequestObservedPromise;
         // Change DNI while 91000005 is still in-flight -> invalidates and increments requestSeqRef
@@ -227,7 +237,35 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
         await page.waitForTimeout(200);
         await expect(matchedCard).toBeHidden();
         await expect(page.getByText('MARIA ELENA ROJAS CHAVEZ')).toHaveCount(0);
-        expect(lookupCount).toBe(4);
+
+        // 7. AUD-011-04: RF-013 correction integration for selected record (HRA-SYN-9191 / ****0001)
+        const patchPayloads: Array<Record<string, unknown>> = [];
+        await page.route('**/api/v1/admin/hospital-records/*', async (route) => {
+          if (route.request().method() === 'PATCH') {
+            patchPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
+          }
+          await route.fallback();
+        });
+        await page
+          .getByLabel(/finalidad administrativa autorizada/i)
+          .selectOption('ADMISSION_RECORD_CORRECTION');
+        await expect(page.getByLabel(/constancia explícita sintética puntual/i)).not.toBeChecked();
+        await page.getByLabel(/dni sintético puntual/i).fill('91000001');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(matchedCard).toBeVisible();
+        await page
+          .getByRole('button', { name: /usar resultado en formulario de corrección/i })
+          .click();
+        await expect(page.getByLabel('Nuevo nombre completo sintético')).toHaveValue(
+          'ANA MARIA QUISPE HUAMAN',
+        );
+        await page.getByRole('button', { name: 'Guardar corrección controlada' }).click();
+        expect(patchPayloads.length).toBeGreaterThanOrEqual(1);
+        expect(patchPayloads.at(-1)?.provenanceReceipt).toBe(
+          'v1.c3ludGhldGljLXBheWxvYWQtZm9yLWUyZQ.c3ludGhldGljLXNpZ25hdHVyZQ',
+        );
+        expect(lookupCount).toBe(5);
       },
       { abuseRegisterThreshold: 20 },
     );

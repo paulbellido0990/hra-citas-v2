@@ -713,6 +713,14 @@ export class SessionService {
     if (updated.count !== 1) {
       return { revoked: false, sessionId: record.id, accountId: record.accountId };
     }
+    // AUD-011-03: Invalidate open PENDING/ACTIVE DNI lookup attestations on logout/revocation
+    await db.$executeRaw`
+      UPDATE dni_lookup_attestations
+      SET status = 'INVALIDATED',
+          invalidated_at = clock_timestamp()
+      WHERE actor_account_id = ${record.accountId}::uuid
+        AND status IN ('PENDING', 'ACTIVE')
+    `;
     await this.auditRepository.recordSuccessInTransaction(db, {
       action:
         reason === 'USER_LOGOUT' ? AuditAction.SESSION_LOGGED_OUT : AuditAction.SESSIONS_REVOKED,
@@ -806,6 +814,16 @@ export class SessionService {
           revokedReason: input.reason,
         },
       });
+
+      if (updated.count > 0) {
+        await db.$executeRaw`
+          UPDATE dni_lookup_attestations
+          SET status = 'INVALIDATED',
+              invalidated_at = clock_timestamp()
+          WHERE actor_account_id = ${input.accountId}::uuid
+            AND status IN ('PENDING', 'ACTIVE')
+        `;
+      }
 
       if (updated.count > 0 || input.auditWhenZero !== false) {
         await this.auditRepository.recordSuccessInTransaction(db, {

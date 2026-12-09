@@ -23,7 +23,8 @@
 
 ## 2. Contrato de Referencia API Perú (`.pe`, Fuente F03) y Mapeo Defensivo (`OBS-011-05`)
 
-- **Fuente primaria adoptada**: `https://docs.apiperu.pe/` (`POST https://api.apiperu.pe/dni`, verificada el `2026-12-09`). No se mezclan dominios ni códigos de `docs.apiperu.dev`.
+- **Fuente primaria adoptada**: `https://docs.apiperu.pe/` (`POST https://api.apiperu.pe/dni`, referencia D4/F03). No se mezclan dominios ni códigos de `docs.apiperu.dev`.
+- **Incertidumbre documental residual (Auditoría SPEC-011)**: Durante la comprobación independiente del arquitecto, `https://docs.apiperu.pe/` no devolvió contenido documental legible; por tanto, el esquema `.pe` implementado y probado vía `httpx.MockTransport` no constituye verificación externa acreditada del proveedor real y permanece inhabilitado (`stub`-only) hasta verificación contractual/documental primaria y autorización independiente.
 - **Deadline absoluto efectivo en FastAPI**: `asyncio.timeout(3.0)` (máx. `3000 ms` total real) envolviendo `httpx.AsyncClient(timeout=httpx.Timeout(connect=1.5, read=2.5, write=1.5, pool=1.0), limits=httpx.Limits(max_connections=16, max_keepalive_connections=8))`, tamaño máximo de respuesta del proveedor `<= 64 KiB` y `0` reintentos automáticos.
 
 | Respuesta Proveedor (`.pe`) | Condición Estricta | Respuesta Interna FastAPI | Respuesta Pública Express (`no-store`) |

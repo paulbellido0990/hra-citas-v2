@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import {
   AuditAction,
+  AuthLevel,
   MfaStatus,
   RoleCode,
   SessionStatus,
@@ -164,25 +165,24 @@ describe('SPEC-011 US2: Multi-replica anti-abuse, atomic UTC global quota, and m
       dailyQuotaReplica2: 4,
     });
     try {
-      const actor1 = await lab.createActor({
-        localName: 'adm-q1',
-        role: RoleCode.ADMISION_HRA,
-        scopes: ['dni_adapter_lookup'],
-      });
-      const actor2 = await lab.createActor({
-        localName: 'adm-q2',
-        role: RoleCode.ADMISION_HRA,
-        scopes: ['dni_adapter_lookup'],
-      });
+      const actors = await Promise.all(
+        Array.from({ length: 6 }, (_, idx) =>
+          lab.createActor({
+            localName: `adm-q${idx}`,
+            role: RoleCode.ADMISION_HRA,
+            scopes: ['dni_adapter_lookup'],
+          }),
+        ),
+      );
 
       // Fire 6 concurrent requests across api1 and api2 (mix of MATCHED, NOT_FOUND, and 503 error)
       const responses = await Promise.all([
-        postLookup(actor1, makeLookupBody('91000001'), lab.api1Url),
-        postLookup(actor2, makeLookupBody('91999901'), lab.api2Url),
-        postLookup(actor1, makeLookupBody('91999951'), lab.api1Url),
-        postLookup(actor2, makeLookupBody('91000002'), lab.api2Url),
-        postLookup(actor1, makeLookupBody('91000003'), lab.api1Url),
-        postLookup(actor2, makeLookupBody('91000004'), lab.api2Url),
+        postLookup(actors[0]!, makeLookupBody('91000001'), lab.api1Url),
+        postLookup(actors[1]!, makeLookupBody('91999901'), lab.api2Url),
+        postLookup(actors[2]!, makeLookupBody('91999951'), lab.api1Url),
+        postLookup(actors[3]!, makeLookupBody('91000002'), lab.api2Url),
+        postLookup(actors[4]!, makeLookupBody('91000003'), lab.api1Url),
+        postLookup(actors[5]!, makeLookupBody('91000004'), lab.api2Url),
       ]);
 
       const quotaExceeded = [];
@@ -453,8 +453,8 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
         postLookup(actorC, makeLookupBody('91999954'), lab.api1Url),
       ];
 
-      // Sample pg_stat_activity while 91999954 (450ms delay) is actively in FastAPI I/O
-      await delay(150);
+      // Sample pg_stat_activity while 91999954 (450ms delay) is actively in FastAPI I/O (after Phase 1 finishes)
+      await delay(280);
       const openTxRows = await lab.db.prisma.$queryRaw<Array<{ cnt: bigint }>>`
         SELECT COUNT(*)::bigint AS cnt
         FROM pg_stat_activity
@@ -551,7 +551,7 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
           makeLookupBody('91000001'),
           randomUUID(),
         ),
-      ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+      ).rejects.toMatchObject({ statusCode: 403, code: 'HOSPITAL_RECORD_SCOPE_REQUIRED' });
 
       // Restore scope and test forced audit persistence failure -> 503 DNI_AUDIT_UNAVAILABLE
       await lab.db.prisma.hospitalRecordScope.update({
@@ -630,12 +630,30 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
           makeLookupBody('91000001'),
           randomUUID(),
         ),
-      ).rejects.toMatchObject({ statusCode: 401, code: 'UNAUTHORIZED' });
+      ).rejects.toMatchObject({ statusCode: 401, code: 'UNAUTHENTICATED' });
 
-      // Restore session -> (b) MFA lost during FastAPI I/O -> 403 FORBIDDEN
+      // Restore session -> (a2) AUD-011-02: session.authLevel downgraded to MFA_PENDING while mfaStatus stays ENABLED -> 401
       await lab.db.prisma.session.update({
         where: { id: actor.sessionId },
         data: { status: SessionStatus.ACTIVE, revokedAt: null },
+      });
+      await expect(
+        makeBarrierService(async () => {
+          await lab.db.prisma.session.update({
+            where: { id: actor.sessionId },
+            data: { authLevel: AuthLevel.MFA_PENDING },
+          });
+        }).lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          makeLookupBody('91000001'),
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 401 });
+
+      // Restore authLevel -> (b) MFA lost during FastAPI I/O -> 401 MFA_REQUIRED
+      await lab.db.prisma.session.update({
+        where: { id: actor.sessionId },
+        data: { authLevel: AuthLevel.MFA_VERIFIED },
       });
       await expect(
         makeBarrierService(async () => {
@@ -648,9 +666,9 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
           makeLookupBody('91000001'),
           randomUUID(),
         ),
-      ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+      ).rejects.toMatchObject({ statusCode: 401 });
 
-      // Restore MFA -> (c) Permission hospital_record:dni_adapter_lookup revoked during FastAPI I/O -> 403 FORBIDDEN
+      // Restore MFA -> (c) Permission hospital_record:dni_adapter_lookup revoked during FastAPI I/O -> 403
       await lab.db.prisma.digitalAccount.update({
         where: { id: actor.accountId },
         data: { mfaStatus: MfaStatus.ENABLED },
@@ -671,7 +689,96 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
           makeLookupBody('91000001'),
           randomUUID(),
         ),
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      // Restore permission for AUD-011-03 lifecycle tests
+      await lab.db.prisma.rolePermission.create({
+        data: { roleId: admRole.id, permissionId: dniPerm.id },
+      });
+
+      // AUD-011-03 (1): NOT_FOUND invalidated while PENDING must be rejected 403, NOT return 200 NOT_FOUND
+      const nfAttId = newSyntheticAttestationId();
+      await expect(
+        makeBarrierService(async () => {
+          await lab.db.prisma.dniLookupAttestation.update({
+            where: { attestationId: nfAttId },
+            data: { status: 'INVALIDATED', invalidatedAt: new Date() },
+          });
+        }).lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          {
+            syntheticDni: '91999901',
+            purposeCode: 'ADMISSION_NEW_RECORD',
+            consentAttestation: {
+              attested: true,
+              attestationId: nfAttId,
+              basisType: 'SYNTHETIC_EXPLICIT_CONSENT',
+              targetScope: 'SINGLE_DNI_LOOKUP',
+            },
+          },
+          randomUUID(),
+        ),
       ).rejects.toMatchObject({ statusCode: 403, code: 'FORBIDDEN' });
+
+      // AUD-011-03 (2): Audit failure rolls back PENDING->ACTIVE atomically (attestation is NOT left ACTIVE!)
+      const auditRollbackAttId = newSyntheticAttestationId();
+      await expect(
+        serviceWithFailingAudit.lookup(
+          { session: sessionCtx, ipAddress: '127.0.0.1' },
+          {
+            syntheticDni: '91000001',
+            purposeCode: 'ADMISSION_NEW_RECORD',
+            consentAttestation: {
+              attested: true,
+              attestationId: auditRollbackAttId,
+              basisType: 'SYNTHETIC_EXPLICIT_CONSENT',
+              targetScope: 'SINGLE_DNI_LOOKUP',
+            },
+          },
+          randomUUID(),
+        ),
+      ).rejects.toMatchObject({ statusCode: 503, code: 'DNI_AUDIT_UNAVAILABLE' });
+      const attAfterAuditFail = await lab.db.prisma.dniLookupAttestation.findUniqueOrThrow({
+        where: { attestationId: auditRollbackAttId },
+      });
+      expect(attAfterAuditFail.status).toBe('PENDING');
+      expect(attAfterAuditFail.receiptJti).toBeNull();
+
+      // AUD-011-03 (3): Session logout invalidates open ACTIVE attestation in server
+      const freshActor = await lab.createActor({
+        localName: 'adm-logout-inv',
+        role: RoleCode.ADMISION_HRA,
+        scopes: ['dni_adapter_lookup'],
+      });
+      const logoutAttId = newSyntheticAttestationId();
+      const okLookup = await postLookup(
+        freshActor,
+        {
+          syntheticDni: '91000001',
+          purposeCode: 'ADMISSION_NEW_RECORD',
+          consentAttestation: {
+            attested: true,
+            attestationId: logoutAttId,
+            basisType: 'SYNTHETIC_EXPLICIT_CONSENT',
+            targetScope: 'SINGLE_DNI_LOOKUP',
+          },
+        },
+        lab.api1Url,
+      );
+      expect(okLookup.status).toBe(200);
+      const logoutRes = await fetch(`${lab.api1Url}/api/v1/auth/logout`, {
+        method: 'POST',
+        headers: {
+          Origin: LAB_ORIGIN,
+          Cookie: freshActor.cookieHeader,
+          'X-CSRF-Token': freshActor.csrfToken,
+        },
+      });
+      expect(logoutRes.status).toBe(204);
+      const attAfterLogout = await lab.db.prisma.dniLookupAttestation.findUniqueOrThrow({
+        where: { attestationId: logoutAttId },
+      });
+      expect(attAfterLogout.status).toBe('INVALIDATED');
     } finally {
       await lab.stop();
     }
@@ -735,7 +842,7 @@ describe('SPEC-011 US3: Resilience, zero SQL tx during I/O, causal revocation, f
       await fetch(`${lab2.fastApiUrl}/__harness/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ advance_seconds: 70, advance_wall_seconds: 70 }),
+        body: JSON.stringify({ advance_seconds: 70 }),
       });
       const replayAfterQuarantine = await fetch(`${lab2.fastApiUrl}/internal/v1/dni/lookup`, {
         method: 'POST',

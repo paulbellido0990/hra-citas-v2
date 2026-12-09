@@ -2,11 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AppEnv } from '../../config/env.js';
 import {
-  AccountStatus,
   AuditAction,
   AuditOutcome,
-  MfaStatus,
-  SessionStatus,
+  type Prisma,
   type PrismaClient,
 } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
@@ -15,11 +13,12 @@ import {
   deriveOpaqueLimiterKey,
   type AbuseProtectionStore,
 } from '../../shared/security/abuse-protection.js';
-import type { AccessActor } from '../access-control/transactional-authz.js';
-import { HOSPITAL_DNI_ADAPTER_LOOKUP } from '../access-control/rbac-policy.js';
+import { forbiddenAccess, HOSPITAL_DNI_ADAPTER_LOOKUP } from '../access-control/rbac-policy.js';
+import { authorizeInTransaction, type AccessActor } from '../access-control/transactional-authz.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import { DniAdapterClient, type InternalNormalizedIdentity } from './dni-adapter.client.js';
 import {
+  AttestationReuseError,
   DniAttestationRepository,
   type DniLookupPurposeCode,
 } from './dni-attestation.repository.js';
@@ -96,6 +95,7 @@ export interface DniLookupServiceDependencies {
   adapterClient: DniAdapterClient | null;
   clock?: () => Date;
   onBeforePhase3Reauth?: () => Promise<void>;
+  onBeforePhase3FinalCommit?: () => Promise<void>;
 }
 
 export class DniLookupService {
@@ -122,164 +122,53 @@ export class DniLookupService {
     };
   }
 
-  private async resolveActiveEstablishmentId(): Promise<string> {
-    const est = await this.deps.prisma.hraEstablishment.findFirst({
-      select: { id: true },
+  private async assertAdmissionRoleAndScopeInTx(
+    tx: Prisma.TransactionClient,
+    actor: AccessActor,
+  ): Promise<string> {
+    // Reuses authorizeInTransaction: validates active session, authLevel=MFA_VERIFIED,
+    // account ACTIVE, mfaStatus=ENABLED, and hospital_record:dni_adapter_lookup permission (FOR SHARE).
+    await authorizeInTransaction(tx, actor, HOSPITAL_DNI_ADAPTER_LOOKUP, this.clock, {
+      requireMfa: true,
     });
-    if (!est) {
+
+    const roles = await tx.$queryRaw<Array<{ code: string }>>`
+      SELECT r.code::text AS code
+      FROM account_roles ar
+      JOIN roles r ON r.id = ar.role_id
+      WHERE ar.account_id = ${actor.session.accountId}::uuid
+        AND r.code = 'ADMISION_HRA'::"RoleCode"
+      FOR SHARE OF ar, r
+    `;
+    if (roles.length === 0) {
+      throw forbiddenAccess();
+    }
+
+    const [establishment] = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM hra_establishment WHERE singleton_key = 1
+    `;
+    if (!establishment) {
       throw new HttpError(
         503,
         'ESTABLISHMENT_UNAVAILABLE',
         'No se encontró el establecimiento HRA configurado.',
       );
     }
-    return est.id;
-  }
 
-  private async assertScopeGranted(accountId: string, establishmentId: string): Promise<void> {
-    const scope = await this.deps.prisma.hospitalRecordScope.findUnique({
-      where: {
-        accountId_establishmentId_action: {
-          accountId,
-          establishmentId,
-          action: 'dni_adapter_lookup',
-        },
-      },
-      select: { revokedAt: true },
-    });
-    if (!scope || scope.revokedAt !== null) {
-      throw new HttpError(
-        403,
-        'FORBIDDEN',
-        'No cuenta con concesión individual vigente para consultar el adaptador DNI.',
-      );
-    }
-  }
-
-  private async reauthorizeBeforeDelivery(params: {
-    sessionId: string;
-    accountId: string;
-    establishmentId: string;
-    correlationId: string;
-    ipAddress?: string | null;
-  }): Promise<void> {
-    const now = this.clock();
-    const session = await this.deps.prisma.session.findUnique({
-      where: { id: params.sessionId },
-      include: {
-        account: {
-          include: {
-            accountRoles: {
-              include: {
-                role: {
-                  include: {
-                    rolePermissions: {
-                      include: { permission: true },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    if (
-      !session ||
-      session.status !== SessionStatus.ACTIVE ||
-      session.revokedAt !== null ||
-      session.absoluteExpiresAt <= now ||
-      session.idleExpiresAt <= now
-    ) {
-      await this.recordAuditBestEffort({
-        action: AuditAction.AUTHORIZATION_DENIED,
-        outcome: AuditOutcome.DENIED,
-        actorAccountId: params.accountId,
-        targetResource: 'dni_adapter_lookup',
-        ipAddress: params.ipAddress ?? null,
-        correlationId: params.correlationId,
-        metadata: { phase: 'phase3_reauth', reason: 'SESSION_INVALID' },
-      });
-      throw new HttpError(
-        401,
-        'UNAUTHORIZED',
-        'Sesión expirada o revocada antes de entregar el resultado.',
-      );
+    const scopes = await tx.$queryRaw<Array<{ action: string }>>`
+      SELECT action
+      FROM hospital_record_scopes
+      WHERE account_id = ${actor.session.accountId}::uuid
+        AND establishment_id = ${establishment.id}::uuid
+        AND action = 'dni_adapter_lookup'
+        AND revoked_at IS NULL
+      FOR SHARE
+    `;
+    if (scopes.length === 0) {
+      throw forbiddenAccess('HOSPITAL_RECORD_SCOPE_REQUIRED');
     }
 
-    const account = session.account;
-    const hasPerm = account.accountRoles.some((ar) =>
-      ar.role.rolePermissions.some(
-        (rp) =>
-          rp.permission.resource === HOSPITAL_DNI_ADAPTER_LOOKUP.resource &&
-          rp.permission.action === HOSPITAL_DNI_ADAPTER_LOOKUP.action,
-      ),
-    );
-    const scope = await this.deps.prisma.hospitalRecordScope.findUnique({
-      where: {
-        accountId_establishmentId_action: {
-          accountId: params.accountId,
-          establishmentId: params.establishmentId,
-          action: 'dni_adapter_lookup',
-        },
-      },
-      select: { revokedAt: true },
-    });
-
-    if (
-      account.status !== AccountStatus.ACTIVE ||
-      account.mfaStatus !== MfaStatus.ENABLED ||
-      !hasPerm ||
-      !scope ||
-      scope.revokedAt !== null
-    ) {
-      await this.recordAuditBestEffort({
-        action: AuditAction.AUTHORIZATION_DENIED,
-        outcome: AuditOutcome.DENIED,
-        actorAccountId: params.accountId,
-        targetResource: 'dni_adapter_lookup',
-        ipAddress: params.ipAddress ?? null,
-        correlationId: params.correlationId,
-        metadata: { phase: 'phase3_reauth', reason: 'PRIVILEGE_OR_SCOPE_REVOKED' },
-      });
-      throw new HttpError(
-        403,
-        'FORBIDDEN',
-        'Sus permisos, MFA o concesión fueron revocados antes de entregar el resultado.',
-      );
-    }
-  }
-
-  private async recordAuditStrict(entry: {
-    action: AuditAction;
-    outcome: typeof AuditOutcome.SUCCESS;
-    actorAccountId: string;
-    targetResource: string;
-    targetId?: string | null;
-    ipAddress?: string | null;
-    correlationId: string;
-    metadata: Record<string, string | number | boolean>;
-  }): Promise<void> {
-    try {
-      await this.deps.prisma.$transaction(async (tx) => {
-        await this.deps.auditRepository.recordSuccessInTransaction(tx, {
-          action: entry.action,
-          actorAccountId: entry.actorAccountId,
-          targetResource: entry.targetResource,
-          targetId: entry.targetId ?? null,
-          ipAddress: entry.ipAddress ?? null,
-          correlationId: entry.correlationId,
-          metadata: entry.metadata,
-        });
-      });
-    } catch {
-      throw new HttpError(
-        503,
-        'DNI_AUDIT_UNAVAILABLE',
-        'No fue posible registrar la evidencia de auditoría obligatoria; no se entregan resultados.',
-      );
-    }
+    return establishment.id;
   }
 
   private async recordAuditBestEffort(entry: {
@@ -288,6 +177,7 @@ export class DniLookupService {
     actorAccountId: string;
     targetResource: string;
     targetId?: string | null;
+    reasonCode?: string | null;
     ipAddress?: string | null;
     correlationId: string;
     metadata: Record<string, string | number | boolean>;
@@ -299,12 +189,13 @@ export class DniLookupService {
         actorAccountId: entry.actorAccountId,
         targetResource: entry.targetResource,
         targetId: entry.targetId ?? null,
+        reasonCode: entry.reasonCode ?? null,
         ipAddress: entry.ipAddress ?? null,
         correlationId: entry.correlationId,
         metadata: entry.metadata,
       });
     } catch {
-      // Best effort on already-failing paths so we preserve the primary error code
+      // Best effort on already-failing paths so the primary error code is preserved
     }
   }
 
@@ -327,19 +218,22 @@ export class DniLookupService {
     }
     const input = parsed.data;
 
-    // 2. Scope authorization check (before quota/abuse consumption)
-    const establishmentId = await this.resolveActiveEstablishmentId();
+    // 2. Phase 1 pre-authorization (before quota/abuse consumption)
+    let establishmentId: string;
     try {
-      await this.assertScopeGranted(actor.session.accountId, establishmentId);
+      establishmentId = await this.deps.prisma.$transaction((tx) =>
+        this.assertAdmissionRoleAndScopeInTx(tx, actor),
+      );
     } catch (error) {
       await this.recordAuditBestEffort({
         action: AuditAction.AUTHORIZATION_DENIED,
         outcome: AuditOutcome.DENIED,
         actorAccountId: actor.session.accountId,
         targetResource: 'dni_adapter_lookup',
+        reasonCode: error instanceof HttpError ? error.code : 'FORBIDDEN',
         ipAddress: actor.ipAddress ?? null,
         correlationId,
-        metadata: { phase: 'phase1_scope', purposeCode: input.purposeCode },
+        metadata: { purposeCode: input.purposeCode },
       });
       throw error;
     }
@@ -368,24 +262,47 @@ export class DniLookupService {
       );
     }
 
-    // 4. Register punctual server-validated attestation (PENDING), invalidating prior PENDING/ACTIVE
+    // 4. Register punctual server-validated attestation (PENDING); audit reuse attempts (AUD-011-03)
     const sessionIdHash = provenance.hashSessionBind(actor.session.sessionId);
     const dniHash = provenance.hashDni(input.syntheticDni);
-    const attestation = await this.deps.attestationRepository.createPending({
-      attestationId: input.consentAttestation.attestationId,
-      actorAccountId: actor.session.accountId,
-      sessionIdHash,
-      establishmentId,
-      purposeCode: input.purposeCode as DniLookupPurposeCode,
-      dniHash,
-    });
+    let attestation;
+    try {
+      attestation = await this.deps.attestationRepository.createPending({
+        attestationId: input.consentAttestation.attestationId,
+        actorAccountId: actor.session.accountId,
+        sessionIdHash,
+        establishmentId,
+        purposeCode: input.purposeCode as DniLookupPurposeCode,
+        dniHash,
+      });
+    } catch (error) {
+      if (error instanceof AttestationReuseError) {
+        await this.recordAuditBestEffort({
+          action: AuditAction.DNI_LOOKUP_FAILED,
+          outcome: AuditOutcome.DENIED,
+          actorAccountId: actor.session.accountId,
+          targetResource: 'dni_adapter_lookup',
+          reasonCode: 'ATTESTATION_REUSE_FORBIDDEN',
+          ipAddress: actor.ipAddress ?? null,
+          correlationId,
+          metadata: {
+            purposeCode: input.purposeCode,
+            operationalMode: 'stub',
+            errorCode: 'ATTESTATION_REUSE_FORBIDDEN',
+          },
+        });
+      }
+      throw error;
+    }
 
     // 5. Reserve authoritative global daily UTC quota and COMMIT BEFORE HTTP I/O
     try {
       await this.deps.quotaRepository.reserveInvocation(this.deps.env.DNI_ADAPTER_DAILY_QUOTA);
     } catch (error) {
+      // AUD-011-03: Invalidate ONLY this failed PENDING attestation, never newer session lookups
       await this.deps.attestationRepository
-        .invalidateOpenForSession({
+        .invalidatePendingById({
+          attestationId: attestation.attestationId,
           actorAccountId: actor.session.accountId,
           sessionIdHash,
         })
@@ -401,6 +318,7 @@ export class DniLookupService {
         actorAccountId: actor.session.accountId,
         targetResource: 'dni_adapter_lookup',
         targetId: attestation.attestationId,
+        reasonCode: error instanceof HttpError ? error.code : 'UNKNOWN',
         ipAddress: actor.ipAddress ?? null,
         correlationId,
         metadata: {
@@ -417,8 +335,10 @@ export class DniLookupService {
     try {
       adapterResult = await client.lookup(input.syntheticDni, correlationId, signal);
     } catch (error) {
+      // AUD-011-03: Invalidate ONLY this failed PENDING attestation, never newer session lookups
       await this.deps.attestationRepository
-        .invalidateOpenForSession({
+        .invalidatePendingById({
+          attestationId: attestation.attestationId,
           actorAccountId: actor.session.accountId,
           sessionIdHash,
         })
@@ -434,6 +354,7 @@ export class DniLookupService {
         actorAccountId: actor.session.accountId,
         targetResource: 'dni_adapter_lookup',
         targetId: attestation.attestationId,
+        reasonCode: error instanceof HttpError ? error.code : 'DNI_ADAPTER_UNAVAILABLE',
         ipAddress: actor.ipAddress ?? null,
         correlationId,
         metadata: {
@@ -445,130 +366,171 @@ export class DniLookupService {
       throw error;
     }
 
-    // Optional test-only causal barrier hook before Phase 3 re-authorization
+    // Strict observedAt validation (AUD-011-06: never substitute clock() on invalid observedAt)
+    const observedAtDate = new Date(adapterResult.observedAt);
+    if (!Number.isFinite(observedAtDate.getTime())) {
+      await this.deps.attestationRepository
+        .invalidatePendingById({
+          attestationId: attestation.attestationId,
+          actorAccountId: actor.session.accountId,
+          sessionIdHash,
+        })
+        .catch(() => undefined);
+      throw new HttpError(
+        502,
+        'DNI_ADAPTER_INVALID_RESPONSE',
+        'Marca temporal observedAt inválida del adaptador DNI.',
+      );
+    }
+
+    // Optional test-only causal barrier hook after HTTP I/O and before Phase 3 final decision tx
     if (this.deps.onBeforePhase3Reauth) {
       await this.deps.onBeforePhase3Reauth();
     }
 
-    // 7. Phase 3: Re-authorization before exposing any result
-    await this.reauthorizeBeforeDelivery({
-      sessionId: actor.session.sessionId,
-      accountId: actor.session.accountId,
-      establishmentId,
-      correlationId,
-      ipAddress: actor.ipAddress ?? null,
-    });
+    // 7. Phase 3: Single atomic final-decision transaction (AUD-011-02, AUD-011-03)
+    // Coordinates: authorizeInTransaction (session + authLevel=MFA_VERIFIED + MFA + permission)
+    // + ADMISION_HRA role + hospital_record_scopes + conditional attestation transition
+    // + mandatory audit persistence. Zero HTTP I/O inside this transaction.
+    try {
+      return await this.deps.prisma.$transaction(async (tx) => {
+        const finalEstId = await this.assertAdmissionRoleAndScopeInTx(tx, actor);
 
-    const observedAtDate = new Date(adapterResult.observedAt);
-    const safeObservedAt = Number.isFinite(observedAtDate.getTime())
-      ? observedAtDate
-      : this.clock();
+        if (this.deps.onBeforePhase3FinalCommit) {
+          await this.deps.onBeforePhase3FinalCommit();
+        }
 
-    if (adapterResult.status === 'NOT_FOUND') {
-      await this.deps.attestationRepository.closeNoMatch({
-        attestationId: attestation.attestationId,
-        actorAccountId: actor.session.accountId,
-        sessionIdHash,
-      });
+        if (adapterResult.status === 'NOT_FOUND') {
+          const closed = await this.deps.attestationRepository.closeNoMatchInTx(tx, {
+            attestationId: attestation.attestationId,
+            actorAccountId: actor.session.accountId,
+            sessionIdHash,
+          });
+          if (!closed) {
+            throw new HttpError(
+              403,
+              'FORBIDDEN',
+              'La constancia puntual fue invalidada o expiró antes de confirmar la respuesta.',
+            );
+          }
 
-      await this.recordAuditStrict({
-        action: AuditAction.DNI_LOOKUP_NOT_FOUND,
-        outcome: AuditOutcome.SUCCESS,
-        actorAccountId: actor.session.accountId,
-        targetResource: 'dni_adapter_lookup',
-        targetId: attestation.attestationId,
-        ipAddress: actor.ipAddress ?? null,
-        correlationId,
-        metadata: {
-          purposeCode: input.purposeCode,
-          operationalMode: 'stub',
+          try {
+            await this.deps.auditRepository.recordSuccessInTransaction(tx, {
+              action: AuditAction.DNI_LOOKUP_NOT_FOUND,
+              actorAccountId: actor.session.accountId,
+              targetResource: 'dni_adapter_lookup',
+              targetId: attestation.attestationId,
+              ipAddress: actor.ipAddress ?? null,
+              correlationId,
+              metadata: {
+                purposeCode: input.purposeCode,
+                operationalMode: 'stub',
+                dataSource: 'DNI_ADAPTER_STUB',
+                resultStatus: 'NOT_FOUND',
+              },
+            });
+          } catch {
+            throw new HttpError(
+              503,
+              'DNI_AUDIT_UNAVAILABLE',
+              'No fue posible registrar la evidencia de auditoría obligatoria; no se entregan resultados.',
+            );
+          }
+
+          return {
+            status: 'NOT_FOUND' as const,
+            operationalMode: 'stub' as const,
+            dataSource: 'DNI_ADAPTER_STUB' as const,
+            observedAt: observedAtDate.toISOString(),
+            manualFallbackAllowed: true as const,
+            institutionalNotice: INSTITUTIONAL_STUB_NOTICE,
+          };
+        }
+
+        const receiptJti = randomUUID();
+        const activation = await this.deps.attestationRepository.activateOnMatchInTx(tx, {
+          attestationId: attestation.attestationId,
+          actorAccountId: actor.session.accountId,
+          sessionIdHash,
+          receiptJti,
+        });
+        if (!activation.activated || !activation.expiresAt) {
+          throw new HttpError(
+            403,
+            'FORBIDDEN',
+            'La constancia puntual fue invalidada o expiró antes de entregar el resultado.',
+          );
+        }
+
+        const issued = provenance.issueReceipt({
+          jti: receiptJti,
+          actorAccountId: actor.session.accountId,
+          sessionId: actor.session.sessionId,
+          establishmentId: finalEstId,
+          attestationId: attestation.attestationId,
+          purposeCode: input.purposeCode as DniLookupPurposeCode,
           dataSource: 'DNI_ADAPTER_STUB',
-          resultStatus: 'NOT_FOUND',
-        },
+          operationalMode: 'stub',
+          syntheticDni: input.syntheticDni,
+          fullName: adapterResult.normalizedIdentity!.fullName,
+          issuedAt: attestation.issuedAt,
+          observedAt: observedAtDate,
+          attestationExpiresAt: activation.expiresAt,
+        });
+
+        try {
+          await this.deps.auditRepository.recordSuccessInTransaction(tx, {
+            action: AuditAction.DNI_LOOKUP_SUCCEEDED,
+            actorAccountId: actor.session.accountId,
+            targetResource: 'dni_adapter_lookup',
+            targetId: attestation.attestationId,
+            ipAddress: actor.ipAddress ?? null,
+            correlationId,
+            metadata: {
+              purposeCode: input.purposeCode,
+              operationalMode: 'stub',
+              dataSource: 'DNI_ADAPTER_STUB',
+              resultStatus: 'MATCHED',
+              receiptJti,
+            },
+          });
+        } catch {
+          throw new HttpError(
+            503,
+            'DNI_AUDIT_UNAVAILABLE',
+            'No fue posible registrar la evidencia de auditoría obligatoria; no se entregan resultados.',
+          );
+        }
+
+        return {
+          status: 'MATCHED' as const,
+          operationalMode: 'stub' as const,
+          dataSource: 'DNI_ADAPTER_STUB' as const,
+          observedAt: observedAtDate.toISOString(),
+          expiresAt: issued.expiresAt.toISOString(),
+          freshnessWindowSeconds: PROVENANCE_FRESHNESS_WINDOW_SECONDS,
+          manualFallbackAllowed: true as const,
+          institutionalNotice: INSTITUTIONAL_STUB_NOTICE,
+          normalizedIdentity: adapterResult.normalizedIdentity!,
+          provenanceReceipt: issued.receipt,
+        };
       });
-
-      return {
-        status: 'NOT_FOUND',
-        operationalMode: 'stub',
-        dataSource: 'DNI_ADAPTER_STUB',
-        observedAt: safeObservedAt.toISOString(),
-        manualFallbackAllowed: true,
-        institutionalNotice: INSTITUTIONAL_STUB_NOTICE,
-      };
+    } catch (error) {
+      if (error instanceof HttpError && (error.statusCode === 401 || error.statusCode === 403)) {
+        await this.recordAuditBestEffort({
+          action: AuditAction.AUTHORIZATION_DENIED,
+          outcome: AuditOutcome.DENIED,
+          actorAccountId: actor.session.accountId,
+          targetResource: 'dni_adapter_lookup',
+          targetId: attestation.attestationId,
+          reasonCode: error.code,
+          ipAddress: actor.ipAddress ?? null,
+          correlationId,
+          metadata: { purposeCode: input.purposeCode },
+        });
+      }
+      throw error;
     }
-
-    // MATCHED: Issue ProvenanceReceipt & conditionally transition PENDING -> ACTIVE
-    const receiptJti = randomUUID();
-    const activation = await this.deps.attestationRepository.activateOnMatch({
-      attestationId: attestation.attestationId,
-      actorAccountId: actor.session.accountId,
-      sessionIdHash,
-      receiptJti,
-    });
-    if (!activation.activated || !activation.expiresAt) {
-      await this.recordAuditBestEffort({
-        action: AuditAction.AUTHORIZATION_DENIED,
-        outcome: AuditOutcome.DENIED,
-        actorAccountId: actor.session.accountId,
-        targetResource: 'dni_adapter_lookup',
-        targetId: attestation.attestationId,
-        ipAddress: actor.ipAddress ?? null,
-        correlationId,
-        metadata: { phase: 'phase3_activation', reason: 'ATTESTATION_INVALIDATED_OR_EXPIRED' },
-      });
-      throw new HttpError(
-        403,
-        'FORBIDDEN',
-        'La constancia puntual fue invalidada o expiró antes de entregar el resultado.',
-      );
-    }
-
-    const issued = provenance.issueReceipt({
-      jti: receiptJti,
-      actorAccountId: actor.session.accountId,
-      sessionId: actor.session.sessionId,
-      establishmentId,
-      attestationId: attestation.attestationId,
-      purposeCode: input.purposeCode as DniLookupPurposeCode,
-      dataSource: 'DNI_ADAPTER_STUB',
-      operationalMode: 'stub',
-      syntheticDni: input.syntheticDni,
-      fullName: adapterResult.normalizedIdentity!.fullName,
-      issuedAt: attestation.issuedAt,
-      observedAt: safeObservedAt,
-      attestationExpiresAt: activation.expiresAt,
-    });
-
-    // Mandatory fail-closed audit BEFORE returning normalizedIdentity
-    await this.recordAuditStrict({
-      action: AuditAction.DNI_LOOKUP_SUCCEEDED,
-      outcome: AuditOutcome.SUCCESS,
-      actorAccountId: actor.session.accountId,
-      targetResource: 'dni_adapter_lookup',
-      targetId: attestation.attestationId,
-      ipAddress: actor.ipAddress ?? null,
-      correlationId,
-      metadata: {
-        purposeCode: input.purposeCode,
-        operationalMode: 'stub',
-        dataSource: 'DNI_ADAPTER_STUB',
-        resultStatus: 'MATCHED',
-        receiptJti,
-      },
-    });
-
-    return {
-      status: 'MATCHED',
-      operationalMode: 'stub',
-      dataSource: 'DNI_ADAPTER_STUB',
-      observedAt: safeObservedAt.toISOString(),
-      expiresAt: issued.expiresAt.toISOString(),
-      freshnessWindowSeconds: PROVENANCE_FRESHNESS_WINDOW_SECONDS,
-      manualFallbackAllowed: true,
-      institutionalNotice: INSTITUTIONAL_STUB_NOTICE,
-      normalizedIdentity: adapterResult.normalizedIdentity!,
-      provenanceReceipt: issued.receipt,
-    };
   }
 
   async invalidateSessionAttestations(actor: DniLookupActor): Promise<void> {

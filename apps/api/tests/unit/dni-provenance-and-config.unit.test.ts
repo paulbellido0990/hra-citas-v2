@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import http from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from '../../src/config/env.js';
+import { DniAdapterClient } from '../../src/modules/hospital-records/dni-adapter.client.js';
 import {
   DniProvenanceService,
   ProvenanceValidationError,
@@ -93,6 +95,38 @@ describe('SPEC-011 env fail-closed configuration', () => {
     expect(() => parseEnv({ ...BASE_ENV, DNI_ADAPTER_MAX_CONCURRENCY: '0' })).toThrow();
     expect(() => parseEnv({ ...BASE_ENV, DNI_ADAPTER_ABUSE_THRESHOLD: '10' })).toThrow();
     expect(() => parseEnv({ ...BASE_ENV, DNI_ADAPTER_DAILY_QUOTA: '0' })).toThrow();
+  });
+
+  it('AUD-011-06: rejects external, credentialed, query/fragment, or non-root DNI_ADAPTER_BASE_URL and requires dni-adapter in production', () => {
+    for (const badUrl of [
+      'https://api.apiperu.pe',
+      'http://169.254.169.254',
+      'http://user:pass@dni-adapter:8000',
+      'http://dni-adapter:8000?foo=bar',
+      'http://dni-adapter:8000#frag',
+      'http://dni-adapter:8000/extra/path',
+      'ftp://dni-adapter:8000',
+    ]) {
+      expect(() => parseEnv({ ...BASE_ENV, DNI_ADAPTER_BASE_URL: badUrl })).toThrow();
+    }
+    // Production rejects loopback
+    expect(() =>
+      parseEnv({
+        ...BASE_ENV,
+        NODE_ENV: 'production',
+        COOKIE_SECURE: 'true',
+        DNI_ADAPTER_BASE_URL: 'http://127.0.0.1:8000',
+      }),
+    ).toThrow();
+    // Production accepts http://dni-adapter:8000
+    expect(
+      parseEnv({
+        ...BASE_ENV,
+        NODE_ENV: 'production',
+        COOKIE_SECURE: 'true',
+        DNI_ADAPTER_BASE_URL: 'http://dni-adapter:8000',
+      }).DNI_ADAPTER_BASE_URL,
+    ).toBe('http://dni-adapter:8000');
   });
 });
 
@@ -297,6 +331,101 @@ describe('SPEC-011 ProvenanceReceipt signing and validation (A-01, A-04)', () =>
       } catch (err) {
         expect((err as ProvenanceValidationError).code).toBe('PROVENANCE_PURPOSE_MISMATCH');
       }
+    }
+
+    // AUD-011-03: Strict expiry at exact expiresAt boundary (now === expiresAt -> rejected)
+    expect(() =>
+      service.verifyForOperation({
+        receipt,
+        targetOperation: 'RF-009',
+        actorAccountId,
+        sessionId,
+        establishmentId,
+        syntheticDni: '91000001',
+        fullName: 'ANA MARIA QUISPE HUAMAN',
+        now: new Date('2026-12-09T12:05:00.000Z'),
+      }),
+    ).toThrowError(ProvenanceValidationError);
+  });
+});
+
+describe('AUD-011-06: DniAdapterClient redirect:error, bounded body, strict observedAt, and permit release', () => {
+  it('rejects redirects, invalid observedAt, NOT_FOUND with identity, oversized bodies, and releases permits in finally', async () => {
+    let mode: 'redirect' | 'bad_ts' | 'nf_with_id' | 'oversized' = 'redirect';
+    const server = http.createServer((_req, res) => {
+      if (mode === 'redirect') {
+        res.statusCode = 302;
+        res.setHeader('Location', 'http://127.0.0.1:9999/steal');
+        res.end();
+        return;
+      }
+      if (mode === 'bad_ts') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            status: 'NOT_FOUND',
+            operationalMode: 'stub',
+            observedAt: 'not-a-valid-date',
+          }),
+        );
+        return;
+      }
+      if (mode === 'nf_with_id') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            status: 'NOT_FOUND',
+            operationalMode: 'stub',
+            observedAt: '2026-12-09T12:00:00.000Z',
+            normalizedIdentity: { fullName: 'SHOULD NOT EXIST' },
+          }),
+        );
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ status: 'NOT_FOUND', pad: 'x'.repeat(20_000) }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const client = new DniAdapterClient({
+        baseUrl: `http://127.0.0.1:${port}`,
+        internalSecret: 'd'.repeat(48),
+        timeoutMs: 1500,
+        maxConcurrency: 2,
+      });
+
+      mode = 'redirect';
+      await expect(client.lookup('91000001', randomUUID())).rejects.toMatchObject({
+        statusCode: 503,
+        code: 'DNI_ADAPTER_UNAVAILABLE',
+      });
+      expect(client.concurrencyGate.inFlight).toBe(0);
+
+      mode = 'bad_ts';
+      await expect(client.lookup('91000001', randomUUID())).rejects.toMatchObject({
+        statusCode: 502,
+        code: 'DNI_ADAPTER_INVALID_RESPONSE',
+      });
+      expect(client.concurrencyGate.inFlight).toBe(0);
+
+      mode = 'nf_with_id';
+      await expect(client.lookup('91000001', randomUUID())).rejects.toMatchObject({
+        statusCode: 502,
+        code: 'DNI_ADAPTER_INVALID_RESPONSE',
+      });
+      expect(client.concurrencyGate.inFlight).toBe(0);
+
+      mode = 'oversized';
+      await expect(client.lookup('91000001', randomUUID())).rejects.toMatchObject({
+        statusCode: 502,
+        code: 'DNI_ADAPTER_INVALID_RESPONSE',
+      });
+      expect(client.concurrencyGate.inFlight).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

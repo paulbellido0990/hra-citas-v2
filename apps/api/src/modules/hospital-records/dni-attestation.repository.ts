@@ -177,38 +177,69 @@ export class DniAttestationRepository {
   }
 
   /**
-   * Conditional PENDING -> ACTIVE transition serialized per session (OBS-011-15).
-   * Never reactivates INVALIDATED, CONSUMED, CLOSED_NO_MATCH, or expired attestations.
+   * Conditional PENDING -> ACTIVE transition inside caller's final-decision transaction (AUD-011-02, AUD-011-03).
+   * Strictly enforces clock_timestamp() < expires_at and never reactivates closed/invalidated rows.
    */
-  async activateOnMatch(params: {
-    attestationId: string;
-    actorAccountId: string;
-    sessionIdHash: string;
-    receiptJti: string;
-  }): Promise<{ activated: boolean; expiresAt: Date | null }> {
-    return this.prisma.$transaction(async (tx) => {
-      await this.acquireSessionLock(tx, params.actorAccountId, params.sessionIdHash);
+  async activateOnMatchInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      attestationId: string;
+      actorAccountId: string;
+      sessionIdHash: string;
+      receiptJti: string;
+    },
+  ): Promise<{ activated: boolean; expiresAt: Date | null }> {
+    await this.acquireSessionLock(tx, params.actorAccountId, params.sessionIdHash);
 
-      const rows = await tx.$queryRaw<Array<{ expires_at: Date }>>`
-        UPDATE dni_lookup_attestations
-        SET status = 'ACTIVE',
-            receipt_jti = ${params.receiptJti}::uuid
-        WHERE attestation_id = ${params.attestationId}::uuid
-          AND actor_account_id = ${params.actorAccountId}::uuid
-          AND session_id_hash = ${params.sessionIdHash}
-          AND status = 'PENDING'
-          AND clock_timestamp() <= expires_at
-        RETURNING expires_at
-      `;
+    const rows = await tx.$queryRaw<Array<{ expires_at: Date }>>`
+      UPDATE dni_lookup_attestations
+      SET status = 'ACTIVE',
+          receipt_jti = ${params.receiptJti}::uuid
+      WHERE attestation_id = ${params.attestationId}::uuid
+        AND actor_account_id = ${params.actorAccountId}::uuid
+        AND session_id_hash = ${params.sessionIdHash}
+        AND status = 'PENDING'
+        AND clock_timestamp() < expires_at
+      RETURNING expires_at
+    `;
 
-      if (rows.length === 0) {
-        return { activated: false, expiresAt: null };
-      }
-      return { activated: true, expiresAt: new Date(rows[0]!.expires_at) };
-    });
+    if (rows.length === 0) {
+      return { activated: false, expiresAt: null };
+    }
+    return { activated: true, expiresAt: new Date(rows[0]!.expires_at) };
   }
 
-  async closeNoMatch(params: {
+  /**
+   * Conditional PENDING -> CLOSED_NO_MATCH transition inside caller's final-decision transaction (AUD-011-03).
+   * Strictly checks status = 'PENDING' and clock_timestamp() < expires_at.
+   */
+  async closeNoMatchInTx(
+    tx: Prisma.TransactionClient,
+    params: {
+      attestationId: string;
+      actorAccountId: string;
+      sessionIdHash: string;
+    },
+  ): Promise<boolean> {
+    await this.acquireSessionLock(tx, params.actorAccountId, params.sessionIdHash);
+
+    const updated = await tx.$executeRaw`
+      UPDATE dni_lookup_attestations
+      SET status = 'CLOSED_NO_MATCH'
+      WHERE attestation_id = ${params.attestationId}::uuid
+        AND actor_account_id = ${params.actorAccountId}::uuid
+        AND session_id_hash = ${params.sessionIdHash}
+        AND status = 'PENDING'
+        AND clock_timestamp() < expires_at
+    `;
+    return Number(updated) > 0;
+  }
+
+  /**
+   * Invalidates ONLY a single failed PENDING attestation by ID without touching newer
+   * attestations in the same session (AUD-011-03).
+   */
+  async invalidatePendingById(params: {
     attestationId: string;
     actorAccountId: string;
     sessionIdHash: string;
@@ -218,14 +249,32 @@ export class DniAttestationRepository {
 
       const updated = await tx.$executeRaw`
         UPDATE dni_lookup_attestations
-        SET status = 'CLOSED_NO_MATCH'
+        SET status = 'INVALIDATED',
+            invalidated_at = clock_timestamp()
         WHERE attestation_id = ${params.attestationId}::uuid
           AND actor_account_id = ${params.actorAccountId}::uuid
           AND session_id_hash = ${params.sessionIdHash}
           AND status = 'PENDING'
       `;
-      return updated > 0;
+      return Number(updated) > 0;
     });
+  }
+
+  async activateOnMatch(params: {
+    attestationId: string;
+    actorAccountId: string;
+    sessionIdHash: string;
+    receiptJti: string;
+  }): Promise<{ activated: boolean; expiresAt: Date | null }> {
+    return this.prisma.$transaction((tx) => this.activateOnMatchInTx(tx, params));
+  }
+
+  async closeNoMatch(params: {
+    attestationId: string;
+    actorAccountId: string;
+    sessionIdHash: string;
+  }): Promise<boolean> {
+    return this.prisma.$transaction((tx) => this.closeNoMatchInTx(tx, params));
   }
 
   /**
@@ -318,7 +367,7 @@ export class DniAttestationRepository {
       SELECT
         status,
         receipt_jti,
-        (clock_timestamp() <= LEAST(expires_at, ${params.receiptExpiresAt}::timestamptz)) AS is_valid_time
+        (clock_timestamp() < LEAST(expires_at, ${params.receiptExpiresAt}::timestamptz)) AS is_valid_time
       FROM dni_lookup_attestations
       WHERE attestation_id = ${params.attestationId}::uuid
         AND actor_account_id = ${params.actorAccountId}::uuid
