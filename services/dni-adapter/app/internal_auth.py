@@ -67,7 +67,22 @@ def compute_internal_signature(
 
 
 class InternalAuthGuard:
-    """Atomic single-process HMAC + anti-replay + 65s quarantine + wall-clock drift guard."""
+    """Atomic single-process HMAC + anti-replay + 65s quarantine + wall-clock drift guard.
+
+    Anti-replay retention invariant (AUD-011-07-R1):
+    A previously accepted nonce with timestamp `ts_int` is NEVER evicted while its signature
+    remains temporally acceptable (`abs(now_wall - ts_int) <= TIMESTAMP_TOLERANCE_SECONDS`)
+    or could become acceptable again within the allowed wall-vs-monotonic drift budget
+    (`±max_wall_drift_seconds`). Eviction requires BOTH `now_mono > exp_mono` (strict) AND
+    `now_wall > ts_int + TIMESTAMP_TOLERANCE_SECONDS` (strict).
+
+    Post-restart assumption:
+    In-memory nonces do not survive process restart. The 65s monotonic startup quarantine
+    exceeds the 60s (`±30s`) signature acceptance window by 5s, preventing cross-restart
+    replay assuming host wall-clock does not roll back or lag by >=5s across a restart.
+    Any runtime wall-clock rollback or excessive drift fails closed (`503 INTERNAL_CLOCK_ANOMALY`),
+    re-arms full 65s quarantine, and preserves nonces whose timestamps could still be replayed.
+    """
 
     def __init__(
         self,
@@ -93,8 +108,26 @@ class InternalAuthGuard:
         self._anchor_mono = self._started_mono
         self._anchor_wall = self._wall_clock()
         self._last_wall = self._anchor_wall
-        self._nonces: dict[str, float] = {}
+        self._nonces: dict[str, tuple[float, int]] = {}
         self._lock = asyncio.Lock()
+
+    def _compute_nonce_exp_mono(self, *, now_mono: float, ts_int: int) -> float:
+        """Compute monotonic expiry that covers both base TTL and worst-case drift + future ts."""
+        wall_window_end = ts_int + TIMESTAMP_TOLERANCE_SECONDS
+        drift_safe_mono = self._anchor_mono + (
+            wall_window_end + self._max_wall_drift_seconds - self._anchor_wall
+        )
+        return max(now_mono + self._nonce_ttl_seconds, drift_safe_mono)
+
+    def _evict_expired_nonces(self, *, now_mono: float, now_wall: float) -> None:
+        """Evict nonces strictly past BOTH monotonic drift-safe TTL and wall window."""
+        expired = [
+            nonce
+            for nonce, (exp_mono, ts_int) in self._nonces.items()
+            if now_mono > exp_mono and now_wall > (ts_int + TIMESTAMP_TOLERANCE_SECONDS)
+        ]
+        for nonce in expired:
+            del self._nonces[nonce]
 
     async def verify(
         self,
@@ -136,13 +169,23 @@ class InternalAuthGuard:
             wall_drift = abs(now_wall - expected_wall)
             wall_rollback = now_wall < (self._last_wall - 1.0)
             if wall_rollback or wall_drift > self._max_wall_drift_seconds:
-                # Re-anchor, purge nonces, and re-arm full 65s monotonic quarantine so old signed
-                # requests cannot be replayed after a wall-clock jump/rollback.
+                # Re-anchor and re-arm full 65s monotonic quarantine, while preserving any stored
+                # nonces whose timestamps could still fall inside ±30s under the new wall clock.
                 self._anchor_mono = now_mono
                 self._anchor_wall = now_wall
                 self._last_mono = now_mono
                 self._last_wall = now_wall
-                self._nonces.clear()
+                self._nonces = {
+                    nonce: (
+                        max(
+                            old_exp_mono,
+                            self._compute_nonce_exp_mono(now_mono=now_mono, ts_int=ts_int),
+                        ),
+                        ts_int,
+                    )
+                    for nonce, (old_exp_mono, ts_int) in self._nonces.items()
+                }
+                self._evict_expired_nonces(now_mono=now_mono, now_wall=now_wall)
                 self._quarantine_until_mono = now_mono + self._quarantine_seconds
                 return InternalAuthResult(
                     ok=False,
@@ -232,9 +275,7 @@ class InternalAuthGuard:
                 )
 
             # Evict expired nonces before checking replay or capacity.
-            expired = [k for k, exp_mono in self._nonces.items() if exp_mono <= now_mono]
-            for k in expired:
-                del self._nonces[k]
+            self._evict_expired_nonces(now_mono=now_mono, now_wall=now_wall)
 
             if raw_nonce in self._nonces:
                 return InternalAuthResult(
@@ -255,5 +296,8 @@ class InternalAuthGuard:
                     correlation_id=correlation_id,
                 )
 
-            self._nonces[raw_nonce] = now_mono + self._nonce_ttl_seconds
+            self._nonces[raw_nonce] = (
+                self._compute_nonce_exp_mono(now_mono=now_mono, ts_int=ts_int),
+                ts_int,
+            )
             return InternalAuthResult(ok=True, correlation_id=correlation_id)

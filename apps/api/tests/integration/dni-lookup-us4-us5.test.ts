@@ -13,6 +13,10 @@ import { DniProvenanceService } from '../../src/modules/hospital-records/dni-pro
 import { DniQuotaRepository } from '../../src/modules/hospital-records/dni-quota.repository.js';
 import { createPostgresAbuseProtectionStore } from '../../src/shared/security/abuse-protection.js';
 import {
+  assertEffectiveHttpHeaders,
+  getSpec011EffectiveContractValidators,
+} from '../support/spec011-effective-contract.js';
+import {
   LAB_INTERNAL_SECRET,
   LAB_ORIGIN,
   LAB_PROVENANCE_KEY,
@@ -75,6 +79,7 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
       });
 
       const countBefore = await lab.db.prisma.hospitalRecord.count();
+      const contract = getSpec011EffectiveContractValidators();
 
       // 1. Lookup 91000001 -> MATCHED, 0 automatic records created
       const sharedAttId = newSyntheticAttestationId();
@@ -84,10 +89,12 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         lab.api1Url,
       );
       expect(lookup1.status).toBe(200);
+      assertEffectiveHttpHeaders(lookup1);
       const body1 = (await lookup1.json()) as {
         normalizedIdentity: { fullName: string };
         provenanceReceipt: string;
       };
+      expect(contract.validateDniLookupMatched(body1)).toBe(true);
       expect(await lab.db.prisma.hospitalRecord.count()).toBe(countBefore);
 
       // 2. Attestation reuse -> 409 ATTESTATION_REUSE_FORBIDDEN
@@ -97,14 +104,15 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         lab.api2Url,
       );
       expect(reuseRes.status).toBe(409);
-      expect(((await reuseRes.json()) as { code: string }).code).toBe(
-        'ATTESTATION_REUSE_FORBIDDEN',
-      );
+      assertEffectiveHttpHeaders(reuseRes);
+      const reuseBody = (await reuseRes.json()) as { code: string };
+      expect(contract.validateErrorResponse(reuseBody)).toBe(true);
+      expect(reuseBody.code).toBe('ATTESTATION_REUSE_FORBIDDEN');
 
       // 3. Explicit server-side invalidation -> 204 no-store, invalidating receipt1
       const invRes = await postInvalidate(actor, lab.api2Url);
       expect(invRes.status).toBe(204);
-      expect(invRes.headers.get('cache-control')).toBe('no-store');
+      assertEffectiveHttpHeaders(invRes);
 
       const useInvalidated = await fetch(`${lab.api1Url}/api/v1/admin/hospital-records`, {
         method: 'POST',
@@ -124,9 +132,10 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         }),
       });
       expect(useInvalidated.status).toBe(400);
-      expect(((await useInvalidated.json()) as { code: string }).code).toBe(
-        'PROVENANCE_RECEIPT_INVALID',
-      );
+      assertEffectiveHttpHeaders(useInvalidated);
+      const useInvalidatedBody = (await useInvalidated.json()) as { code: string };
+      expect(contract.validateErrorResponse(useInvalidatedBody)).toBe(true);
+      expect(useInvalidatedBody.code).toBe('PROVENANCE_RECEIPT_INVALID');
 
       // 4. Fresh lookup for RF-009 -> test NAME_MISMATCH, PURPOSE_MISMATCH, then valid RF-009 consumption + idempotent replay + 409 ALREADY_CONSUMED
       const lookup2 = await postLookup(
@@ -202,11 +211,13 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         body: JSON.stringify(createPayload),
       });
       expect(createdRes.status).toBe(201);
+      assertEffectiveHttpHeaders(createdRes);
       const created = (await createdRes.json()) as {
         id: string;
         dataSource: string;
         version: number;
       };
+      expect(contract.validateAdminHospitalRecord(created)).toBe(true);
       expect(created.dataSource).toBe('DNI_ADAPTER_STUB');
 
       // Authorized idempotent replay with SAME Idempotency-Key returns 201 + Idempotency-Replayed
@@ -222,7 +233,9 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         body: JSON.stringify(createPayload),
       });
       expect(replayedRes.status).toBe(201);
+      assertEffectiveHttpHeaders(replayedRes);
       expect(replayedRes.headers.get('idempotency-replayed')).toBe('true');
+      expect(contract.validateAdminHospitalRecord(await replayedRes.json())).toBe(true);
 
       // Different Idempotency-Key with same consumed receipt -> 409 PROVENANCE_RECEIPT_ALREADY_CONSUMED
       const crossReuse = await fetch(`${lab.api2Url}/api/v1/admin/hospital-records`, {
@@ -237,9 +250,10 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         body: JSON.stringify(createPayload),
       });
       expect(crossReuse.status).toBe(409);
-      expect(((await crossReuse.json()) as { code: string }).code).toBe(
-        'PROVENANCE_RECEIPT_ALREADY_CONSUMED',
-      );
+      assertEffectiveHttpHeaders(crossReuse);
+      const crossReuseBody = (await crossReuse.json()) as { code: string };
+      expect(contract.validateErrorResponse(crossReuseBody)).toBe(true);
+      expect(crossReuseBody.code).toBe('PROVENANCE_RECEIPT_ALREADY_CONSUMED');
 
       // 5. Create a MANUAL_HRA record for 91000002, then correct it via RF-013 with provenanceReceipt
       const manualRes = await fetch(`${lab.api1Url}/api/v1/admin/hospital-records`, {
@@ -259,11 +273,13 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         }),
       });
       expect(manualRes.status).toBe(201);
+      assertEffectiveHttpHeaders(manualRes);
       const manualRec = (await manualRes.json()) as {
         id: string;
         dataSource: string;
         version: number;
       };
+      expect(contract.validateAdminHospitalRecord(manualRec)).toBe(true);
       expect(manualRec.dataSource).toBe('MANUAL_HRA');
 
       // Lookup 91000002 with ADMISSION_RECORD_CORRECTION
@@ -316,11 +332,13 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         }),
       });
       expect(patchRes.status).toBe(200);
+      assertEffectiveHttpHeaders(patchRes);
       const patched = (await patchRes.json()) as {
         dataSource: string;
         lastCorrectionSource: string;
         fullName: string;
       };
+      expect(contract.validateAdminHospitalRecord(patched)).toBe(true);
       expect(patched.dataSource).toBe('MANUAL_HRA');
       expect(patched.lastCorrectionSource).toBe('DNI_ADAPTER_STUB');
       expect(patched.fullName).toBe(corrLookupBody.normalizedIdentity.fullName);
@@ -333,7 +351,9 @@ describe('SPEC-011 US4: Invalidation, single-use provenance consumption, RF-009/
         },
       );
       expect(histRes.status).toBe(200);
+      assertEffectiveHttpHeaders(histRes);
       const hist = (await histRes.json()) as { items: Array<{ dataSource: string }> };
+      expect(contract.validateCorrectionPage(hist)).toBe(true);
       expect(hist.items[0]?.dataSource).toBe('DNI_ADAPTER_STUB');
     } finally {
       await lab.stop();

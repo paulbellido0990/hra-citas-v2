@@ -206,10 +206,10 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
         invalidateStatus = 503;
         await page.getByLabel(/dni sintético puntual/i).fill('91000002');
         await expect(matchedCard).toBeHidden();
-        expect(invalidateCalls).toBeGreaterThanOrEqual(1);
         await expect(
           page.getByRole('alert').filter({ hasText: /no se pudo confirmar la invalidación/i }),
         ).toBeVisible();
+        expect(invalidateCalls).toBeGreaterThanOrEqual(1);
 
         // 5. NOT_FOUND and 503 degraded error preserve manual continuity (re-confirm consent each time!)
         invalidateStatus = 204;
@@ -268,6 +268,167 @@ test.describe('SPEC-011 US6: Accessible DNI lookup panel inside AdminPatientsPag
         expect(lookupCount).toBe(5);
       },
       { abuseRegisterThreshold: 20 },
+    );
+  });
+
+  test('AUD-011-04-R1: clears unedited provider-derived names on form DNI change, new lookup/NOT_FOUND, expiration, and record switch while preserving manual edits and surfacing remote invalidate failure', async ({
+    page,
+  }) => {
+    await withPortalBrowser(
+      page,
+      async (f) => {
+        await signInPortalBrowser(page, f.admission.cookie);
+
+        let invalidateStatus = 204;
+        let nextExpiresOffsetMs = 300_000;
+
+        await page.route('**/api/v1/admin/hospital-records/dni-lookup', async (route) => {
+          const body = route.request().postDataJSON() as { syntheticDni: string };
+          if (body.syntheticDni === '91999901') {
+            await route.fulfill({
+              status: 200,
+              headers: { 'Cache-Control': 'no-store' },
+              contentType: 'application/json',
+              body: JSON.stringify({
+                status: 'NOT_FOUND',
+                operationalMode: 'stub',
+                dataSource: 'DNI_ADAPTER_STUB',
+                observedAt: new Date().toISOString(),
+                manualFallbackAllowed: true,
+                institutionalNotice: 'Modo stub sintético. No equivale a RENIEC ni SIS.',
+              }),
+            });
+            return;
+          }
+          await route.fulfill({
+            status: 200,
+            headers: { 'Cache-Control': 'no-store' },
+            contentType: 'application/json',
+            body: JSON.stringify({
+              status: 'MATCHED',
+              operationalMode: 'stub',
+              dataSource: 'DNI_ADAPTER_STUB',
+              observedAt: new Date().toISOString(),
+              expiresAt: new Date(Date.now() + nextExpiresOffsetMs).toISOString(),
+              freshnessWindowSeconds: 300,
+              manualFallbackAllowed: true,
+              institutionalNotice: 'Modo stub sintético. No equivale a RENIEC ni SIS.',
+              normalizedIdentity: { fullName: 'ANA MARIA QUISPE HUAMAN' },
+              provenanceReceipt: 'v1.c3ludGhldGljLXBheWxvYWQtZm9yLWUyZQ.c3ludGhldGljLXNpZ25hdHVyZQ',
+            }),
+          });
+        });
+
+        await page.route(
+          '**/api/v1/admin/hospital-records/dni-lookup/invalidate',
+          async (route) => {
+            await route.fulfill({
+              status: invalidateStatus,
+              headers: { 'Cache-Control': 'no-store' },
+              body: '',
+            });
+          },
+        );
+
+        await page.goto('/admin/pacientes');
+        const matchedCard = page.getByTestId('dni-lookup-matched-card');
+
+        // 1. Apply MATCHED -> change create-dni with remote invalidate 503 -> clears unedited create-name AND surfaces explicit alert
+        await page.getByLabel(/dni sintético puntual/i).fill('91000001');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(matchedCard).toBeVisible();
+        await page.getByRole('button', { name: 'Usar resultado en formulario de alta' }).click();
+        await expect(page.getByLabel('Nombre completo sintético')).toHaveValue(
+          'ANA MARIA QUISPE HUAMAN',
+        );
+
+        invalidateStatus = 503;
+        await page.locator('#create-dni').fill('91000099');
+        await expect(page.getByLabel('Nombre completo sintético')).toHaveValue('');
+        await expect(
+          page
+            .getByRole('alert')
+            .filter({ hasText: /no se pudo confirmar la invalidación en el servidor/i }),
+        ).toBeVisible();
+
+        // 2. Apply MATCHED -> submit new lookup returning NOT_FOUND -> clears unedited provider name (no orphan name without provenance)
+        invalidateStatus = 204;
+        await page.getByLabel(/dni sintético puntual/i).fill('91000001');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(matchedCard).toBeVisible();
+        await page.getByRole('button', { name: 'Usar resultado en formulario de alta' }).click();
+        await expect(page.getByLabel('Nombre completo sintético')).toHaveValue(
+          'ANA MARIA QUISPE HUAMAN',
+        );
+
+        await page.getByLabel(/dni sintético puntual/i).fill('91999901');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(page.getByText(/sin coincidencia en el adaptador/i)).toBeVisible();
+        await expect(page.getByLabel('Nombre completo sintético')).toHaveValue('');
+
+        // 3. Apply MATCHED -> independent manual edit -> new NOT_FOUND lookup preserves legitimate manual edit
+        await page.getByLabel(/dni sintético puntual/i).fill('91000001');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(matchedCard).toBeVisible();
+        await page.getByRole('button', { name: 'Usar resultado en formulario de alta' }).click();
+        await page.getByLabel('Nombre completo sintético').fill('NOMBRE MANUAL INDEPENDIENTE');
+        await page.getByLabel(/dni sintético puntual/i).fill('91999901');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(page.getByText(/sin coincidencia en el adaptador/i)).toBeVisible();
+        await expect(page.getByLabel('Nombre completo sintético')).toHaveValue(
+          'NOMBRE MANUAL INDEPENDIENTE',
+        );
+
+        // 4. Short-lived expiresAt -> automatic expiration clears unedited provider-derived name (never silently becomes MANUAL_HRA)
+        nextExpiresOffsetMs = 450;
+        await page.getByLabel(/dni sintético puntual/i).fill('91000001');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(matchedCard).toBeVisible();
+        await page.getByRole('button', { name: 'Usar resultado en formulario de alta' }).click();
+        await expect(page.getByLabel('Nombre completo sintético')).toHaveValue(
+          'ANA MARIA QUISPE HUAMAN',
+        );
+        await expect(matchedCard).toBeHidden({ timeout: 3000 });
+        await expect(page.getByLabel('Nombre completo sintético')).toHaveValue('');
+
+        // 5. Switching selected record invalidates pending ADMISSION_RECORD_CORRECTION matched card (no cross-record apply)
+        nextExpiresOffsetMs = 300_000;
+        // Create two synthetic records manually so we can switch between them
+        await page.locator('#create-dni').fill('91000001');
+        await page.getByLabel('Código de historia HRA sintético').fill('HRA-SYN-9201');
+        await page.getByLabel('Nombre completo sintético').fill('PACIENTE UNO SINTETICO');
+        await page.getByRole('button', { name: 'Registrar paciente sintético' }).click();
+        await expect(page.getByRole('status').filter({ hasText: /HRA-SYN-9201/i })).toBeVisible();
+
+        await page
+          .getByLabel(/finalidad administrativa autorizada/i)
+          .selectOption('ADMISSION_RECORD_CORRECTION');
+        await page.getByLabel(/dni sintético puntual/i).fill('91000001');
+        await page.getByLabel(/constancia explícita sintética puntual/i).check();
+        await page.getByRole('button', { name: 'Consultar DNI sintético' }).click();
+        await expect(matchedCard).toBeVisible();
+        await expect(
+          page.getByRole('button', { name: /usar resultado en formulario de corrección/i }),
+        ).toBeVisible();
+
+        // Register a second record (switches selected record to HRA-SYN-9202) -> correction card must be invalidated
+        await page.locator('#create-dni').fill('91000002');
+        await page.getByLabel('Código de historia HRA sintético').fill('HRA-SYN-9202');
+        await page.locator('#create-name').fill('PACIENTE DOS SINTETICO');
+        await page.getByRole('button', { name: 'Registrar paciente sintético' }).click();
+        await expect(page.getByRole('status').filter({ hasText: /HRA-SYN-9202/i })).toBeVisible();
+        await expect(matchedCard).toBeHidden();
+        await expect(
+          page.getByRole('button', { name: /usar resultado en formulario de corrección/i }),
+        ).toHaveCount(0);
+      },
+      { abuseRegisterThreshold: 30 },
     );
   });
 });

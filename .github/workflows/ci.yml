@@ -115,18 +115,6 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/dni-adapter/requirements.lock
-
-      - name: Install Python DNI adapter locked dependencies
-        run: |
-          python -m venv services/dni-adapter/.venv
-          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
-
       - name: Install dependencies reproducibly
         run: npm ci
 
@@ -316,18 +304,6 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/dni-adapter/requirements.lock
-
-      - name: Install Python DNI adapter locked dependencies
-        run: |
-          python -m venv services/dni-adapter/.venv
-          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
-
       - name: Install dependencies reproducibly
         run: npm ci
 
@@ -439,18 +415,6 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/dni-adapter/requirements.lock
-
-      - name: Install Python DNI adapter locked dependencies
-        run: |
-          python -m venv services/dni-adapter/.venv
-          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
-
       - name: Install dependencies reproducibly
         run: npm ci
 
@@ -508,18 +472,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-
-      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/dni-adapter/requirements.lock
-
-      - name: Install Python DNI adapter locked dependencies
-        run: |
-          python -m venv services/dni-adapter/.venv
-          services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
 
       - name: Install dependencies reproducibly
         run: npm ci

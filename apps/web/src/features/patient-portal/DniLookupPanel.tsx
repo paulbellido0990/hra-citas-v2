@@ -100,6 +100,24 @@ export function DniLookupPanel({
 
   // Strictly in-memory sequence counter to discard late/stale responses (OBS-011-15)
   const requestSeqRef = useRef(0);
+  const prevSelectedRecordIdRef = useRef<string | null>(selectedRecord?.id ?? null);
+
+  // AUD-011-04-R1: Prevent cross-record application when the selected hospital record changes
+  useEffect(() => {
+    const nextId = selectedRecord?.id ?? null;
+    if (prevSelectedRecordIdRef.current !== nextId) {
+      prevSelectedRecordIdRef.current = nextId;
+      if (
+        (viewState.kind === 'MATCHED' && viewState.purposeCode === 'ADMISSION_RECORD_CORRECTION') ||
+        (viewState.kind === 'LOADING' && purposeCode === 'ADMISSION_RECORD_CORRECTION')
+      ) {
+        void triggerRemoteInvalidation(
+          'El resultado previo de corrección fue invalidado al cambiar el registro hospitalario seleccionado.',
+        );
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRecord?.id]);
 
   // Automatic in-memory expiration when effective expiresAt elapses (<= 5 min)
   useEffect(() => {
@@ -185,6 +203,9 @@ export function DniLookupPanel({
       return;
     }
 
+    // AUD-011-04-R1: Always clear any previously applied transient lookup data before a new lookup
+    // so a subsequent NOT_FOUND or error cannot leave prior provider-derived names in the forms.
+    onInvalidateApplied();
     // AUD-011-05: Consume punctual confirmation immediately upon submission (even if lookup fails)
     setConsentAttested(false);
     const seq = ++requestSeqRef.current;
@@ -231,6 +252,8 @@ export function DniLookupPanel({
     }
   }
 
+  // Preliminary UI guard only: masked last-4 match does NOT prove full DNI equality.
+  // Backend authoritatively verifies exact immutable synthetic DNI match before accepting receipt.
   const canApplyToSelectedCorrection =
     viewState.kind === 'MATCHED' &&
     viewState.purposeCode === 'ADMISSION_RECORD_CORRECTION' &&

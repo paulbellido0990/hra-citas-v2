@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
@@ -152,6 +152,37 @@ export function AdminPatientsPage() {
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
+  // AUD-011-04-R1: Expire applied provenance in forms even if panel state changed independently
+  useEffect(() => {
+    if (!appliedProvenance) return;
+    const expiresMs = Date.parse(appliedProvenance.expiresAt);
+    if (!Number.isFinite(expiresMs)) return;
+    const remaining = expiresMs - Date.now();
+    if (remaining <= 0) {
+      handleInvalidateApplied();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleInvalidateApplied();
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [appliedProvenance, handleInvalidateApplied]);
+
+  useEffect(() => {
+    if (!appliedCorrectionProvenance) return;
+    const expiresMs = Date.parse(appliedCorrectionProvenance.expiresAt);
+    if (!Number.isFinite(expiresMs)) return;
+    const remaining = expiresMs - Date.now();
+    if (remaining <= 0) {
+      handleInvalidateApplied();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleInvalidateApplied();
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [appliedCorrectionProvenance, handleInvalidateApplied]);
+
   async function loadCorrections(recordId: string, cursor?: string) {
     const page = await patientPortalApi.listHospitalRecordCorrections(recordId, {
       cursor,
@@ -228,6 +259,7 @@ export function AdminPatientsPage() {
       setStatusMessage(`Registro puntual ${found.hraHistoryCode} consultado correctamente.`);
     } catch (cause) {
       setRecord(null);
+      setAppliedCorrectionProvenance(null);
       setCorrections([]);
       setNextCursor(null);
       setErrorMessage(mapAdminError(cause));
@@ -427,8 +459,16 @@ export function AdminPatientsPage() {
               onChange={(e) => {
                 setDni(e.target.value);
                 if (appliedProvenance) {
+                  // AUD-011-04-R1: Clear unedited provider-derived name + receipt when DNI changes,
+                  // preserving legitimate independent manual edits, and surface remote 503 failure.
+                  const prevFullName = appliedProvenance.fullName;
                   setAppliedProvenance(null);
-                  void dniLookupApi.invalidate().catch(() => undefined);
+                  setFullName((current) => (current.trim() === prevFullName ? '' : current));
+                  void dniLookupApi.invalidate().catch(() => {
+                    setErrorMessage(
+                      'Los datos derivados del adaptador DNI fueron limpiados localmente al cambiar el DNI, pero no se pudo confirmar la invalidación en el servidor.',
+                    );
+                  });
                 }
               }}
               className={inputClass}
@@ -641,7 +681,10 @@ export function AdminPatientsPage() {
                   minLength={3}
                   maxLength={160}
                   value={editFullName}
-                  onChange={(e) => setEditFullName(e.target.value)}
+                  onChange={(e) => {
+                    setEditFullName(e.target.value);
+                    setAppliedCorrectionProvenance(null);
+                  }}
                   className={inputClass}
                 />
               </div>

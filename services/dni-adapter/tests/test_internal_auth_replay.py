@@ -421,6 +421,131 @@ async def test_wall_clock_rollback_after_nonce_expiry_rearms_65s_quarantine_and_
 
 
 @pytest.mark.asyncio
+async def test_future_timestamp_with_allowed_wall_drift_cannot_be_replayed_after_65s() -> None:
+    """AUD-011-07-R1: Nonce must not be evicted while its signature is still acceptable."""
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    clock.advance(70.0)
+    body = b'{"dni":"91000001"}'
+
+    # Request signed with future timestamp at upper tolerance edge (+30s)
+    future_ts = int(clock.wall) + 30
+    nonce = str(uuid.uuid4())
+    headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=future_ts,
+        nonce=nonce,
+        correlation_id="corr-drift-replay-01",
+        raw_body=body,
+    )
+    first = await guard.verify("POST", "/internal/v1/dni/lookup", headers, body)
+    assert first.ok is True
+
+    # Monotonic advances 65s while wall clock lags by 15s (within MAX_WALL_CLOCK_DRIFT_SECONDS=15):
+    # signature is still within ±30s (abs(wall - future_ts) == 20 <= 30). Replay MUST be rejected.
+    clock.mono += 65.0
+    clock.wall += 50.0
+    second = await guard.verify("POST", "/internal/v1/dni/lookup", headers, body)
+    assert second.ok is False
+    assert second.status_code == 401
+    assert second.code == "INTERNAL_REPLAY_DETECTED"
+
+    # At exact upper expiration boundary (now_wall == future_ts + 30), replay MUST be rejected
+    clock.mono += 10.0
+    clock.wall += 10.0
+    at_boundary = await guard.verify("POST", "/internal/v1/dni/lookup", headers, body)
+    assert at_boundary.ok is False
+    assert at_boundary.status_code == 401
+    assert at_boundary.code == "INTERNAL_REPLAY_DETECTED"
+
+    # Once strictly past acceptance window (now_wall == future_ts + 31), timestamp is rejected
+    clock.mono += 1.0
+    clock.wall += 1.0
+    after_window = await guard.verify("POST", "/internal/v1/dni/lookup", headers, body)
+    assert after_window.ok is False
+    assert after_window.status_code == 401
+    assert after_window.code == "INTERNAL_TIMESTAMP_OUT_OF_WINDOW"
+
+
+@pytest.mark.asyncio
+async def test_two_sided_wall_drift_from_plus_15_to_minus_15_cannot_evict_nonce_early() -> None:
+    """AUD-011-07-R1: +15s drift at first acceptance then -15s drift later (90s total span)."""
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    # Start at +15s positive drift (still allowed)
+    clock.mono += 70.0
+    clock.wall += 85.0
+    body = b'{"dni":"91000001"}'
+    future_ts = int(clock.wall) + 30
+    headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=future_ts,
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-two-sided-drift",
+        raw_body=body,
+    )
+    assert (await guard.verify("POST", "/internal/v1/dni/lookup", headers, body)).ok is True
+
+    # Monotonic advances 89s while wall advances 59s -> drift shifts from +15s to -15s (no rollback)
+    # Signature is at wall == future_ts + 29 (within ±30s) -> MUST be rejected as replay
+    clock.mono += 89.0
+    clock.wall += 59.0
+    replay = await guard.verify("POST", "/internal/v1/dni/lookup", headers, body)
+    assert replay.ok is False
+    assert replay.status_code == 401
+    assert replay.code == "INTERNAL_REPLAY_DETECTED"
+
+
+@pytest.mark.asyncio
+async def test_wall_clock_rollback_preserves_nonces_when_wall_returns_to_old_ts() -> None:
+    """AUD-011-07-R1: Large wall rollback cannot clear nonces to allow replay post-quarantine."""
+    clock = FakeClock()
+    guard = InternalAuthGuard(
+        secret=VALID_SECRET,
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    clock.advance(70.0)
+    body = b'{"dni":"91000001"}'
+    old_ts = int(clock.wall)
+    old_headers = sign_request(
+        secret=VALID_SECRET,
+        method="POST",
+        path="/internal/v1/dni/lookup",
+        ts=old_ts,
+        nonce=str(uuid.uuid4()),
+        correlation_id="corr-deep-rollback-01",
+        raw_body=body,
+    )
+    assert (await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)).ok is True
+
+    # Roll back wall clock by 65s so that after the 65s quarantine, wall == old_ts again
+    clock.mono += 10.0
+    clock.wall -= 65.0
+    anom = await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)
+    assert anom.ok is False and anom.code == "INTERNAL_CLOCK_ANOMALY"
+
+    # Wait out the full 65s re-armed quarantine; wall is now back to old_ts!
+    clock.advance(65.0)
+    replay_after = await guard.verify("POST", "/internal/v1/dni/lookup", old_headers, body)
+    assert replay_after.ok is False
+    assert replay_after.status_code == 401
+    assert replay_after.code == "INTERNAL_REPLAY_DETECTED"
+
+
+@pytest.mark.asyncio
 async def test_body_size_limit_rejects_payload_over_1024_bytes() -> None:
     clock = FakeClock()
     clock.advance(70.0)
