@@ -468,17 +468,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   apiRouter.use(createMfaRouter(mfa, authzDeps, csrf.cookieNames, env.COOKIE_SECURE));
   apiRouter.use(createAdminMfaRouter(mfa, authzDeps));
 
-  const hospitalRecords = new HospitalRecordsService(db.prisma, auditRepository, clock);
-  const hospitalRecordAdmin = new HospitalRecordAdminService(
-    db.prisma,
-    auditRepository,
-    abuseProtection,
-    env.CSRF_SECRET,
-    options.clock,
-  );
-  const accounts = new AccountAdminService(auditRepository, sessionService);
-  apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
-  apiRouter.use(createHospitalRecordAdminRouter(hospitalRecordAdmin, authzDeps));
   const dniQuotaRepository = new DniQuotaRepository(db.prisma);
   const dniAttestationRepository = new DniAttestationRepository(db.prisma);
   const dniProvenanceService = env.DNI_PROVENANCE_SEAL_KEY
@@ -492,6 +481,19 @@ export function createApp(options: CreateAppOptions): CreatedApp {
         maxConcurrency: env.DNI_ADAPTER_MAX_CONCURRENCY,
       })
     : null;
+  const hospitalRecords = new HospitalRecordsService(db.prisma, auditRepository, clock);
+  const hospitalRecordAdmin = new HospitalRecordAdminService(
+    db.prisma,
+    auditRepository,
+    abuseProtection,
+    env.CSRF_SECRET,
+    options.clock,
+    dniProvenanceService,
+    dniAttestationRepository,
+  );
+  const accounts = new AccountAdminService(auditRepository, sessionService);
+  apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
+  apiRouter.use(createHospitalRecordAdminRouter(hospitalRecordAdmin, authzDeps));
   const dniLookupService = new DniLookupService({
     prisma: db.prisma,
     env,

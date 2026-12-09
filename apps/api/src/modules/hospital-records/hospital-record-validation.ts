@@ -54,6 +54,7 @@ const CreateSchema = z
     hraHistoryCode: z.string(),
     fullName: z.string(),
     sisCoverageStatus: SisCoverageStatusSchema.optional(),
+    provenanceReceipt: z.string().min(20).max(4096).optional(),
   })
   .strict();
 
@@ -62,6 +63,7 @@ export interface ValidatedCreateHospitalRecordInput {
   hraHistoryCode: string;
   fullName: string;
   sisCoverageStatus: SisCoverageDisplayStatus;
+  provenanceReceipt?: string;
 }
 
 export function validateCreateHospitalRecordInput(
@@ -97,6 +99,9 @@ export function validateCreateHospitalRecordInput(
     hraHistoryCode,
     fullName,
     sisCoverageStatus: parsed.data.sisCoverageStatus ?? 'SIS_UNVERIFIED',
+    ...(parsed.data.provenanceReceipt !== undefined
+      ? { provenanceReceipt: parsed.data.provenanceReceipt }
+      : {}),
   };
 }
 
@@ -151,6 +156,7 @@ const CorrectSchema = z
     reasonCode: CorrectionReasonSchema,
     fullName: z.string().optional(),
     sisCoverageStatus: SisCoverageStatusSchema.optional(),
+    provenanceReceipt: z.string().min(20).max(4096).optional(),
   })
   .strict();
 
@@ -159,6 +165,7 @@ export interface ValidatedCorrectHospitalRecordInput {
   reasonCode: HospitalRecordCorrectionReason;
   fullName?: string;
   sisCoverageStatus?: SisCoverageDisplayStatus;
+  provenanceReceipt?: string;
 }
 
 export function validateCorrectHospitalRecordInput(
@@ -185,6 +192,9 @@ export function validateCorrectHospitalRecordInput(
     fullName:
       parsed.data.fullName !== undefined ? assertValidFullName(parsed.data.fullName) : undefined,
     sisCoverageStatus: parsed.data.sisCoverageStatus,
+    ...(parsed.data.provenanceReceipt !== undefined
+      ? { provenanceReceipt: parsed.data.provenanceReceipt }
+      : {}),
   };
 }
 

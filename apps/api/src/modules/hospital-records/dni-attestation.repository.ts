@@ -168,7 +168,14 @@ export class DniAttestationRepository {
         typeof (error as { meta?: { code?: unknown } }).meta?.code === 'string'
           ? (error as { meta: { code: string } }).meta.code
           : '';
-      if (code === '23505' || code === 'P2002' || metaCode === '23505') {
+      const msg = error instanceof Error ? error.message : '';
+      if (
+        code === '23505' ||
+        code === 'P2002' ||
+        metaCode === '23505' ||
+        msg.includes('23505') ||
+        msg.includes('duplicate key value violates unique constraint')
+      ) {
         throw new AttestationReuseError();
       }
       throw error;

@@ -21,9 +21,16 @@ import {
   forbiddenAccess,
   HOSPITAL_CORRECT,
   HOSPITAL_CREATE_MANUAL,
+  HOSPITAL_DNI_ADAPTER_LOOKUP,
   HOSPITAL_LOOKUP,
   type PermissionPair,
 } from '../access-control/rbac-policy.js';
+import { DniAttestationRepository } from './dni-attestation.repository.js';
+import {
+  DniProvenanceService,
+  ProvenanceValidationError,
+  type ProvenancePayloadV1,
+} from './dni-provenance.service.js';
 import { authorizeInTransaction, type AccessActor } from '../access-control/transactional-authz.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import { lockSchedulingEstablishment } from '../medical-schedules/scheduling-transaction.js';
@@ -40,7 +47,7 @@ import {
 
 type Tx = Prisma.TransactionClient;
 
-type ScopeAction = 'create_manual' | 'lookup' | 'correct';
+type ScopeAction = 'create_manual' | 'lookup' | 'correct' | 'dni_adapter_lookup';
 type LookupKind = 'SYNTHETIC_DNI' | 'HRA_HISTORY_CODE' | 'RECORD_ID' | 'CORRECTIONS';
 
 export interface AdminHospitalRecordView {
@@ -177,7 +184,61 @@ export class HospitalRecordAdminService {
     private readonly abuseProtection: AbuseProtectionStore,
     private readonly cursorSecret: string,
     private readonly clock?: () => Date,
+    private readonly dniProvenance?: DniProvenanceService | null,
+    private readonly dniAttestations?: DniAttestationRepository | null,
   ) {}
+
+  private async validateProvenanceForTx(
+    tx: Tx,
+    params: {
+      receipt: string;
+      targetOperation: 'RF-009' | 'RF-013';
+      actor: AccessActor;
+      establishmentId: string;
+      syntheticDni: string;
+      fullName: string;
+      now: Date;
+    },
+  ): Promise<ProvenancePayloadV1> {
+    if (!this.dniProvenance || !this.dniAttestations) {
+      throw new ProvenanceValidationError(
+        'PROVENANCE_RECEIPT_INVALID',
+        'El servicio de verificación de procedencia DNI no está disponible.',
+      );
+    }
+    const payload = this.dniProvenance.verifyForOperation({
+      receipt: params.receipt,
+      targetOperation: params.targetOperation,
+      actorAccountId: params.actor.session.accountId,
+      sessionId: params.actor.session.sessionId,
+      establishmentId: params.establishmentId,
+      syntheticDni: params.syntheticDni,
+      fullName: params.fullName,
+      now: params.now,
+    });
+    const sessionIdHash = this.dniProvenance.hashSessionBind(params.actor.session.sessionId);
+    const inspection = await this.dniAttestations.lockAndInspectForConsumption(tx, {
+      attestationId: payload.attestationId,
+      receiptJti: payload.jti,
+      actorAccountId: params.actor.session.accountId,
+      sessionIdHash,
+      receiptExpiresAt: new Date(payload.expiresAt),
+    });
+    if (inspection.state === 'ALREADY_CONSUMED') {
+      throw new ProvenanceValidationError(
+        'PROVENANCE_RECEIPT_ALREADY_CONSUMED',
+        'El recibo de procedencia ya fue consumido en otra operación.',
+        409,
+      );
+    }
+    if (inspection.state === 'INVALID') {
+      throw new ProvenanceValidationError(
+        'PROVENANCE_RECEIPT_INVALID',
+        'La constancia puntual asociada al recibo fue invalidada o expiró.',
+      );
+    }
+    return payload;
+  }
 
   private async consumeLookupQuota(actor: AccessActor): Promise<void> {
     const result = await this.abuseProtection.consumeAttempt({
@@ -259,13 +320,22 @@ export class HospitalRecordAdminService {
           );
           await lockSchedulingEstablishment(tx);
           const now = await resolveAuthoritativeNow(tx, this.clock);
-          await assertAdmissionRoleAndScope(
+          const establishmentId = await assertAdmissionRoleAndScope(
             tx,
             actor,
             HOSPITAL_CREATE_MANUAL,
             'create_manual',
             () => now,
           );
+          if (input.provenanceReceipt) {
+            await assertAdmissionRoleAndScope(
+              tx,
+              actor,
+              HOSPITAL_DNI_ADAPTER_LOOKUP,
+              'dni_adapter_lookup',
+              () => now,
+            );
+          }
 
           const prior = await tx.idempotencyRecord.findUnique({
             where: {
@@ -313,6 +383,21 @@ export class HospitalRecordAdminService {
             });
           }
 
+          let provenancePayload: ProvenancePayloadV1 | null = null;
+          if (input.provenanceReceipt) {
+            provenancePayload = await this.validateProvenanceForTx(tx, {
+              receipt: input.provenanceReceipt,
+              targetOperation: 'RF-009',
+              actor,
+              establishmentId,
+              syntheticDni: input.syntheticDni,
+              fullName: input.fullName,
+              now,
+            });
+          }
+          const effectiveDataSource: HospitalRecordDataSource =
+            provenancePayload?.dataSource ?? 'MANUAL_HRA';
+
           const recordId = randomUUID();
           let inserted: HospitalRecordRow;
           try {
@@ -337,7 +422,7 @@ export class HospitalRecordAdminService {
                 ${input.fullName},
                 true,
                 ${now},
-                'MANUAL_HRA'::"HospitalRecordDataSource",
+                ${effectiveDataSource}::"HospitalRecordDataSource",
                 ${now},
                 ${actor.session.accountId}::uuid,
                 ${now},
@@ -358,6 +443,18 @@ export class HospitalRecordAdminService {
                 version
             `;
             inserted = rows[0]!;
+            if (provenancePayload && this.dniAttestations) {
+              await this.dniAttestations.recordConsumptionInTx(tx, {
+                receiptJti: provenancePayload.jti,
+                attestationId: provenancePayload.attestationId,
+                actorAccountId: actor.session.accountId,
+                idempotencyKey,
+                targetOperation: 'RF-009',
+                hospitalRecordId: inserted.id,
+                dataSource: effectiveDataSource,
+                observedAt: new Date(provenancePayload.observedAt),
+              });
+            }
           } catch (error) {
             const dup = isUniqueViolation(error);
             if (dup) {
@@ -572,7 +669,22 @@ export class HospitalRecordAdminService {
           await assertAdmissionRoleAndScope(tx, actor, HOSPITAL_CORRECT, 'correct', fallbackClock);
           await lockSchedulingEstablishment(tx);
           const now = await resolveAuthoritativeNow(tx, this.clock);
-          await assertAdmissionRoleAndScope(tx, actor, HOSPITAL_CORRECT, 'correct', () => now);
+          const establishmentId = await assertAdmissionRoleAndScope(
+            tx,
+            actor,
+            HOSPITAL_CORRECT,
+            'correct',
+            () => now,
+          );
+          if (input.provenanceReceipt) {
+            await assertAdmissionRoleAndScope(
+              tx,
+              actor,
+              HOSPITAL_DNI_ADAPTER_LOOKUP,
+              'dni_adapter_lookup',
+              () => now,
+            );
+          }
 
           const prior = await tx.idempotencyRecord.findUnique({
             where: {
@@ -668,10 +780,31 @@ export class HospitalRecordAdminService {
           }
 
           const nextFullName = nameChanged ? input.fullName! : record.full_name;
+          let provenancePayload: ProvenancePayloadV1 | null = null;
+          if (input.provenanceReceipt) {
+            if (input.fullName === undefined) {
+              throw new ProvenanceValidationError(
+                'PROVENANCE_NAME_MISMATCH',
+                'Para adjuntar provenanceReceipt en una corrección debe incluir fullName coincidente.',
+              );
+            }
+            provenancePayload = await this.validateProvenanceForTx(tx, {
+              receipt: input.provenanceReceipt,
+              targetOperation: 'RF-013',
+              actor,
+              establishmentId,
+              syntheticDni: record.synthetic_dni,
+              fullName: nextFullName,
+              now,
+            });
+          }
+          const effectiveCorrectionSource: HospitalRecordDataSource =
+            provenancePayload?.dataSource ?? 'MANUAL_HRA';
+
           const updatedRows = await tx.$queryRaw<HospitalRecordRow[]>`
             UPDATE hospital_records
             SET full_name = ${nextFullName},
-                last_correction_source = 'MANUAL_HRA'::"HospitalRecordDataSource",
+                last_correction_source = ${effectiveCorrectionSource}::"HospitalRecordDataSource",
                 last_corrected_at = ${now},
                 updated_at = ${now},
                 version = version + 1
@@ -691,6 +824,18 @@ export class HospitalRecordAdminService {
               version
           `;
           const updated = updatedRows[0]!;
+          if (provenancePayload && this.dniAttestations) {
+            await this.dniAttestations.recordConsumptionInTx(tx, {
+              receiptJti: provenancePayload.jti,
+              attestationId: provenancePayload.attestationId,
+              actorAccountId: actor.session.accountId,
+              idempotencyKey,
+              targetOperation: 'RF-013',
+              hospitalRecordId: record.id,
+              dataSource: effectiveCorrectionSource,
+              observedAt: new Date(provenancePayload.observedAt),
+            });
+          }
 
           const [seqRow] = await tx.$queryRaw<[{ next_seq: number }]>`
             SELECT COALESCE(MAX(sequence), 0)::int + 1 AS next_seq
@@ -713,7 +858,7 @@ export class HospitalRecordAdminService {
               newFullName: nameChanged ? nextFullName : null,
               sisStatusBefore,
               sisStatusAfter,
-              dataSource: 'MANUAL_HRA',
+              dataSource: effectiveCorrectionSource,
               occurredAt: now,
               correlationId: resolveCorrelationId(),
             },
