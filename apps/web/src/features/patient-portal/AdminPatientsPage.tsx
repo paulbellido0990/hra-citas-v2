@@ -1,13 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
+import { DniLookupPanel, type AppliedDniLookupData } from './DniLookupPanel';
+import { formatDataSourceLabel } from './portal-status-labels';
 import {
   patientPortalApi,
   type AdminHospitalRecordResponse,
   type HospitalRecordCorrectionItem,
   type HospitalRecordCorrectionReason,
-  type HospitalRecordDataSource,
   type SisCoverageDisplayStatus,
 } from './patient-portal.api';
 
@@ -15,12 +16,6 @@ const DATE_TIME_FMT = new Intl.DateTimeFormat('es-PE', {
   dateStyle: 'medium',
   timeStyle: 'short',
 });
-
-const SOURCE_LABELS: Record<HospitalRecordDataSource, string> = {
-  MANUAL_HRA: 'Registro manual Admisión HRA',
-  DEMO_SEED: 'Semilla sintética DEMO',
-  LEGACY_PRE_SPEC006: 'Registro sintético previo a SPEC-006',
-};
 
 const SIS_OPTIONS: ReadonlyArray<{ value: SisCoverageDisplayStatus; label: string }> = [
   { value: 'SIS_UNVERIFIED', label: 'Estado SIS no verificado' },
@@ -89,6 +84,21 @@ export function AdminPatientsPage() {
   const [historyCode, setHistoryCode] = useState('');
   const [fullName, setFullName] = useState('');
   const [initialSis, setInitialSis] = useState<SisCoverageDisplayStatus>('SIS_UNVERIFIED');
+  const [appliedProvenance, setAppliedProvenance] = useState<AppliedDniLookupData | null>(null);
+
+  const handleApplyDniLookup = useCallback((data: AppliedDniLookupData) => {
+    setDni(data.syntheticDni);
+    setFullName(data.fullName);
+    setAppliedProvenance(data);
+    setStatusMessage(
+      'Datos sintéticos normalizados aplicados al formulario de alta. Si edita el nombre manualmente se registrará como MANUAL_HRA.',
+    );
+    setErrorMessage('');
+  }, []);
+
+  const handleInvalidateApplied = useCallback(() => {
+    setAppliedProvenance(null);
+  }, []);
 
   // Exact lookup state
   const [lookupKind, setLookupKind] = useState<'SYNTHETIC_DNI' | 'HRA_HISTORY_CODE'>(
@@ -131,11 +141,18 @@ export function AdminPatientsPage() {
     setStatusMessage('');
     setErrorMessage('');
     try {
+      const canAttachProvenance =
+        appliedProvenance !== null &&
+        appliedProvenance.purposeCode === 'ADMISSION_NEW_RECORD' &&
+        appliedProvenance.syntheticDni === dni.trim() &&
+        appliedProvenance.fullName === fullName.trim() &&
+        Date.parse(appliedProvenance.expiresAt) > Date.now();
       const created = await patientPortalApi.createSyntheticHospitalRecord({
         syntheticDni: dni,
         hraHistoryCode: historyCode,
         fullName,
         sisCoverageStatus: initialSis,
+        ...(canAttachProvenance ? { provenanceReceipt: appliedProvenance.provenanceReceipt } : {}),
       });
       applySelectedRecord(created);
       setCorrections([]);
@@ -144,6 +161,7 @@ export function AdminPatientsPage() {
       setHistoryCode('');
       setFullName('');
       setInitialSis('SIS_UNVERIFIED');
+      setAppliedProvenance(null);
       setStatusMessage(
         `Paciente sintético registrado correctamente con código ${created.hraHistoryCode}.`,
       );
@@ -302,6 +320,11 @@ export function AdminPatientsPage() {
         </div>
       )}
 
+      <DniLookupPanel
+        onApplyToCreate={handleApplyDniLookup}
+        onInvalidateApplied={handleInvalidateApplied}
+      />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <form
           onSubmit={handleCreate}
@@ -327,7 +350,10 @@ export function AdminPatientsPage() {
               pattern="^9[0-9]{7}$"
               maxLength={8}
               value={dni}
-              onChange={(e) => setDni(e.target.value)}
+              onChange={(e) => {
+                setDni(e.target.value);
+                setAppliedProvenance(null);
+              }}
               className={inputClass}
               placeholder="90001234"
             />
@@ -362,7 +388,10 @@ export function AdminPatientsPage() {
               minLength={3}
               maxLength={160}
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setAppliedProvenance(null);
+              }}
               className={inputClass}
               placeholder="Persona Sintética Ejemplo HRA"
             />
@@ -491,7 +520,7 @@ export function AdminPatientsPage() {
                   Procedencia y captura original
                 </dt>
                 <dd className="mt-1 text-sm text-slate-900">
-                  {SOURCE_LABELS[record.dataSource]} ·{' '}
+                  {formatDataSourceLabel(record.dataSource)} ·{' '}
                   {DATE_TIME_FMT.format(new Date(record.dataRecordedAt))}
                 </dd>
               </div>
@@ -600,7 +629,7 @@ export function AdminPatientsPage() {
                     </p>
                     <p className="mt-1 text-xs text-slate-700">
                       Fecha: {DATE_TIME_FMT.format(new Date(item.occurredAt))} · Procedencia:{' '}
-                      {SOURCE_LABELS[item.dataSource]}
+                      {formatDataSourceLabel(item.dataSource)}
                       {item.sisStatusAfter ? ` · SIS → ${item.sisStatusAfter}` : ''}
                     </p>
                   </li>

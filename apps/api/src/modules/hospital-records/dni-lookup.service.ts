@@ -15,7 +15,7 @@ import {
   deriveOpaqueLimiterKey,
   type AbuseProtectionStore,
 } from '../../shared/security/abuse-protection.js';
-import type { ActiveSessionContext } from '../access-control/authz.middleware.js';
+import type { AccessActor } from '../access-control/transactional-authz.js';
 import { HOSPITAL_DNI_ADAPTER_LOOKUP } from '../access-control/rbac-policy.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import { DniAdapterClient, type InternalNormalizedIdentity } from './dni-adapter.client.js';
@@ -59,10 +59,7 @@ const dniLookupRequestSchema = z
   })
   .strict();
 
-export interface DniLookupActor {
-  session: ActiveSessionContext;
-  ipAddress?: string | null;
-}
+export type DniLookupActor = AccessActor;
 
 export interface DniLookupMatchedResponse {
   status: 'MATCHED';
@@ -192,7 +189,7 @@ export class DniLookupService {
       !session ||
       session.status !== SessionStatus.ACTIVE ||
       session.revokedAt !== null ||
-      session.expiresAt <= now ||
+      session.absoluteExpiresAt <= now ||
       session.idleExpiresAt <= now
     ) {
       await this.recordAuditBestEffort({

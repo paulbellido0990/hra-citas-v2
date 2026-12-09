@@ -40,7 +40,7 @@ export function createDniLookupRouter(
       const result = await service.lookup(
         actor,
         req.body,
-        authReq.correlationId,
+        req.header('x-correlation-id') ?? undefined,
         controller.signal,
       );
       res.set('Cache-Control', 'no-store').status(200).json(result);
