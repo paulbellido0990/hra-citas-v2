@@ -9,9 +9,11 @@ info:
     ('dni_adapter_lookup'), finalidad controlada y constancia sintética puntual validada por Express.
     Aplica Cache-Control: no-store en TODAS las respuestas (éxito y error) y el envelope de error
     plano vigente de Express ({ code, message, correlationId }).
-    Las extensiones aditivas a RF-009 (POST /api/v1/admin/hospital-records) y RF-013
-    (PATCH /api/v1/admin/hospital-records/{hospitalRecordId}) se incorporarán en sus contratos
-    autoritativos existentes de SPEC-006 añadiendo únicamente el campo opcional provenanceReceipt.
+    Extensión contractual aditiva (A-05): este documento define además la extensión aditiva
+    opcional provenanceReceipt para POST /admin/hospital-records (RF-009) y
+    PATCH /admin/hospital-records/{recordId} (RF-013) preservando intacto el artefacto histórico
+    cerrado specs/006-patient-portal/contracts/patient-portal-openapi.yaml (x-extends-contract).
+  x-extends-contract: specs/006-patient-portal/contracts/patient-portal-openapi.yaml
 servers:
   - url: /api/v1
 security:
@@ -81,11 +83,13 @@ paths:
           $ref: '#/components/responses/Error504'
   /admin/hospital-records/dni-lookup/invalidate:
     post:
-      operationId: invalidateActiveDniLookupAttestations
-      summary: Invalida en servidor constancias/resultados transitorios ACTIVE de la sesión actual
+      operationId: invalidateOpenDniLookupAttestations
+      summary: Invalida atómicamente en servidor constancias PENDING y ACTIVE de la sesión actual
       description: >
         Invocado explícitamente cuando el operador limpia o cambia el DNI en la interfaz
         (complementando la invalidación automática por expiración, nueva consulta o cierre de sesión).
+        Serializado por sesión mediante pg_advisory_xact_lock; afecta estados PENDING y ACTIVE
+        impidiendo que respuestas tardías reactiven constancias invalidadas (OBS-011-15, A-03).
       parameters:
         - name: X-CSRF-Token
           in: header
@@ -94,7 +98,7 @@ paths:
             type: string
       responses:
         '204':
-          description: Constancias activas de la sesión actual invalidadas en servidor
+          description: Constancias PENDING y ACTIVE de la sesión actual invalidadas atómicamente en servidor
           headers:
             Cache-Control:
               required: true
@@ -109,6 +113,74 @@ paths:
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /admin/hospital-records:
+    post:
+      operationId: createHospitalRecordManualWithOptionalProvenance
+      x-extends-operation: specs/006-patient-portal/contracts/patient-portal-openapi.yaml#/paths/~1admin~1hospital-records/post
+      summary: Extensión aditiva SPEC-011 a RF-009 (campo opcional provenanceReceipt)
+      description: >
+        Compatible 100% hacia atrás con SPEC-006. Si se omite provenanceReceipt, conserva dataSource=MANUAL_HRA.
+        Si se adjunta provenanceReceipt, exige purposeCode=ADMISSION_NEW_RECORD, reautorización dual,
+        constancia ACTIVE vigente, coincidencia exacta de DNI y fullName y consumo único transaccional
+        (con replay idempotente autorizado). Nunca acepta dataSource ni observedAt enviados por cliente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HospitalRecordProvenanceExtension'
+      responses:
+        '201':
+          description: Registro creado (proyección incluye HospitalRecordDataSource extendido; Cache-Control no-store)
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /admin/hospital-records/{recordId}:
+    patch:
+      operationId: correctHospitalRecordWithOptionalProvenance
+      x-extends-operation: specs/006-patient-portal/contracts/patient-portal-openapi.yaml#/paths/~1admin~1hospital-records~1{recordId}/patch
+      summary: Extensión aditiva SPEC-011 a RF-013 (campo opcional provenanceReceipt)
+      description: >
+        Compatible 100% hacia atrás con SPEC-006. Si se omite provenanceReceipt, conserva
+        lastCorrectionSource=MANUAL_HRA. Si se adjunta provenanceReceipt, exige
+        purposeCode=ADMISSION_RECORD_CORRECTION, reautorización dual, constancia ACTIVE vigente,
+        coincidencia exacta del DNI inmutable del registro y fullName, y consumo único transaccional
+        preservando data_source original e historial append-only en hospital_record_corrections.
+      parameters:
+        - name: recordId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HospitalRecordProvenanceExtension'
+      responses:
+        '200':
+          description: Corrección consolidada (lastCorrectionSource y correction.dataSource con procedencia verificada; no-store)
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '503':
+          $ref: '#/components/responses/Error503'
 components:
   securitySchemes:
     sessionCookie:
@@ -364,10 +436,13 @@ components:
             expiresAt:
               type: string
               format: date-time
-              description: Exactamente observedAt + 5 minutos (tiempo autoritativo del servidor).
+              description: >
+                Menor vencimiento autoritativo entre la constancia puntual y el recibo:
+                min(attestation.expires_at, receipt.expires_at), sin superar nunca 5 minutos desde issued_at (A-04).
             freshnessWindowSeconds:
               type: integer
               const: 300
+              description: Ventana máxima normativa (300 s); no representa necesariamente el tiempo restante respecto a expiresAt.
             manualFallbackAllowed:
               type: boolean
               const: true
@@ -429,6 +504,17 @@ components:
               const: true
             institutionalNotice:
               type: string
+    HospitalRecordProvenanceExtension:
+      type: object
+      description: >
+        Delta aditivo opcional sobre los cuerpos existentes de RF-009 y RF-013 (SPEC-006).
+        Los campos base permanecen definidos en specs/006-patient-portal/contracts/patient-portal-openapi.yaml.
+      properties:
+        provenanceReceipt:
+          type: string
+          description: >
+            Token HMAC-SHA256 opcional de un solo uso emitido por POST /admin/hospital-records/dni-lookup.
+            Omitir si el operador editó manualmente fullName (para consolidar como MANUAL_HRA).
     ApiErrorBody:
       type: object
       additionalProperties: false
@@ -445,6 +531,10 @@ components:
             - UNAUTHORIZED
             - FORBIDDEN
             - ATTESTATION_REUSE_FORBIDDEN
+            - PROVENANCE_NAME_MISMATCH
+            - PROVENANCE_PURPOSE_MISMATCH
+            - PROVENANCE_RECEIPT_INVALID
+            - PROVENANCE_RECEIPT_ALREADY_CONSUMED
             - DNI_ABUSE_BLOCKED
             - DNI_GLOBAL_QUOTA_EXCEEDED
             - DNI_PROVIDER_QUOTA_EXCEEDED

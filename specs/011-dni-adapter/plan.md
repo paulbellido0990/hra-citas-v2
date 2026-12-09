@@ -81,6 +81,7 @@ apps/api/
 │   └── hospital-record-admin.service.ts    # Consumo único idempotente de provenanceReceipt en RF-009/RF-013
 ├── src/shared/security/abuse-protection.ts # Política 'dni_adapter_lookup' (threshold=11 -> 1..10 admitidos, 11 bloquea 15m)
 └── tests/
+    ├── support/spec011-dni-lab.ts          # Harness aislado (FastAPI + 2 Express + PG efímero + reloj/fallos solo en test)
     ├── unit/dni-provenance-and-config.unit.test.ts
     ├── integration/dni-lookup-express-fastapi.test.ts
     └── topology/spec011-dni-topology.test.ts
@@ -102,7 +103,9 @@ services/dni-adapter/                       # Python 3.12 + FastAPI (uvicorn --w
     └── test_apiperu_mock_transport.py      # httpx.MockTransport (.pe 200, 404 ambiguo->502, 401/403, 429, 5xx, timeout)
 
 apps/web/
-└── src/features/admission/                 # Panel accesible WCAG 2.2 AA + limpieza en memoria + POST .../invalidate
+└── src/features/patient-portal/            # Integración en AdminPatientsPage.tsx, patient-portal.api.ts y portal-status-labels.ts (sin duplicar SOURCE_LABELS ni crear otra vista de Admisión)
+    ├── dni-lookup.api.ts                   # Cliente lookup + invalidate con secuencia contra respuestas tardías
+    └── DniLookupPanel.tsx                  # Panel accesible WCAG 2.2 AA con estado solo en memoria React
 ```
 
 ---
