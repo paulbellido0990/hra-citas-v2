@@ -15,8 +15,7 @@
   - Cadena canónica:
     `HRA_DNI_INTERNAL_V1\nPOST\n/internal/v1/dni/lookup\n<ts>\n<nonce>\n<correlationId>\n<sha256_hex(rawBody)>`
   - Verificación en tiempo constante (`hmac.compare_digest`) con `DNI_ADAPTER_INTERNAL_SECRET`.
-  - **Registro anti-replay atómico en memoria**: protegido por `asyncio.Lock` en proceso único (`--workers 1`), TTL `65 s` medido con `time.monotonic()`, capacidad máxima `4096` entradas; si tras purgar expirados sigue lleno, rechaza fail-closed con `503 INTERNAL_REPLAY_GUARD_FULL`; si el nonce ya existe, rechaza con `401 INTERNAL_REPLAY_DETECTED`.
-  - **Límite documentado ante reinicio**: al no tener persistencia externa (por aislamiento de red), un reinicio de `dni-adapter` reinicia la tabla en memoria dentro de la ventana residual `<= 30 s`; mitigado por `identity_net` aislada y sin prometer inmunidad inter-reinicio no demostrada.
+  - **Registro anti-replay atómico y cuarentena monotónica de arranque (`OBS-011-07`, `OBS-011-14`)**: protegido por `asyncio.Lock` en proceso único (`--workers 1`), TTL `65 s` medido con `time.monotonic()`, capacidad máxima `4096` entradas (fail-closed `503 INTERNAL_REPLAY_GUARD_FULL`). Al arrancar, `POST /internal/v1/dni/lookup` aplica una **cuarentena monotónica de `65 s`** (> ventana de `±30 s` = `60 s`) devolviendo `503 INTERNAL_STARTUP_QUARANTINE` con `Retry-After` restante (y rechazo ante anomalías de reloj), cerrando el replay tras reinicio sin dependencias de DB/Redis y manteniendo `/internal/v1/health`, `/ready` de Express y el flujo manual `RF-009`/`RF-013` independientes. En pruebas se inyecta reloj monotónico controlado sin esperas reales de `65 s`.
 - **Payload interno solicitud**: `{"dni": "<^9[0-9]{7}$ en stub>"}` (sin datos de actor ni sesión).
 - **Payload interno respuesta (`200 OK`)**: `{"status": "MATCHED", "operationalMode": "stub|sandbox|live", "observedAt": "...", "normalizedIdentity": {"fullName": "...", ...}}` o `{"status": "NOT_FOUND", "operationalMode": "stub|sandbox|live", "observedAt": "..."}`. Nunca `rawPayload` ni tokens.
 
@@ -29,7 +28,7 @@
 
 | Respuesta Proveedor (`.pe`) | Condición Estricta | Respuesta Interna FastAPI | Respuesta Pública Express (`no-store`) |
 |---|---|---|---|
-| `200` JSON válido con `data` | Documento devuelto `=== dniSolicitado` y nombre normalizable (`3..160` chars) | `200 status=MATCHED` (proyección mínima) | `200 MATCHED` + `ProvenanceReceipt` |
+| `200` JSON válido con `success === true` y `data.numero === dniSolicitado` (`OBS-011-13`) | Exige `success === true`, `data.numero === dniSolicitado` (sin alternativas `data.dni`) y nombre normalizable (`3..160` chars) | `200 status=MATCHED` (proyección mínima) | `200 MATCHED` + `ProvenanceReceipt` |
 | `200` con documento distinto, campos faltantes o respuesta > `64 KiB` | Inconsistencia de documento o esquema | `502 PROVIDER_INVALID_RESPONSE` | `502 DNI_ADAPTER_INVALID_RESPONSE` |
 | `404` con evidencia estructurada inequívoca respaldada por el contrato `.pe` adoptado | Solo si el contrato `.pe` verificado define código estructurado inequívoco de no encontrado (nunca texto libre) | `200 status=NOT_FOUND` | `200 NOT_FOUND` |
 | `404` ambiguo (HTML, vacío, sin código estructurado inequívoco o error de token/ruta) | Política fail-closed (`OBS-011-05`) | `502 PROVIDER_AUTH_OR_CONFIG_ERROR` | `502 DNI_ADAPTER_INVALID_RESPONSE` |
@@ -60,7 +59,7 @@
 
 | Variable | Servicio | Regla de Validación Fail-Closed |
 |---|---|---|
-| `DNI_ADAPTER_MODE` | Express + FastAPI | `stub \| sandbox \| live` (default `stub`). Si `NODE_ENV=test\|development` o `SYNTHETIC_DATA_ONLY=true`, solo se admite `stub`. |
+| `DNI_ADAPTER_MODE` | Express + FastAPI | En la versión entregable de `SPEC-011` solo se admite `stub` en **todos** los entornos ejecutables (`sandbox` y `live` rechazados al arranque sin excepción por `NODE_ENV` o `SYNTHETIC_DATA_ONLY`; `OBS-011-18`). |
 | `DNI_ADAPTER_BASE_URL` | Express | URL interna válida sobre `identity_net` (ej. `http://dni-adapter:8000`). |
 | `DNI_ADAPTER_INTERNAL_SECRET` | Express + FastAPI | `>= 32` caracteres, sin placeholders, distinto de otros secretos. |
 | `DNI_PROVENANCE_SEAL_KEY` | Express | Exactamente 64 hex minúscula (32 bytes), distinto de `REPORT_SEAL_KEY` y demás claves. |
@@ -75,5 +74,5 @@
 ## 5. Contrato UI Administrativa y Accesibilidad (`WCAG 2.2 AA`)
 
 - Estados accesibles (`role="status"` / `aria-live="polite"` o `role="alert"`): `IDLE`, `LOADING`, `MATCHED` (muestra proyección mínima sin eco innecesario de DNI, procedencia, hora, vigencia `<= 5 min`, rótulo textual de modo `stub` y aviso de no equivalencia con RENIEC/autenticación/SIS), `NOT_FOUND`, `DEGRADED_ERROR`, `ABUSE_BLOCKED`, `GLOBAL_QUOTA_EXCEEDED`, `PROVIDER_QUOTA_EXCEEDED`, `INVALIDATED`.
-- Limpieza de estado en memoria React al expirar `5 min`, cambiar DNI (disparando además `POST .../dni-lookup/invalidate` en servidor), cerrar sesión o perder autorización; prohibido `localStorage`/`sessionStorage`/URLs; sin prometer borrar datos ya leídos visualmente.
+- Limpieza de estado en memoria React al expirar `5 min`, cambiar DNI (disparando `POST .../dni-lookup/invalidate` en servidor), cerrar sesión o perder autorización; secuencia cliente para descartar respuestas tardías; ante fallo de invalidación remota la UI limpia memoria local e informa que la invalidación en servidor no pudo confirmarse (`OBS-011-15`); prohibido `localStorage`/`sessionStorage`/URLs; sin prometer borrar datos ya leídos visualmente.
 - Verificación: `0` infracciones automatizadas WCAG 2.2 AA aplicables + teclado completo en escritorio, `360 CSS px` y reflujo `320 CSS px`.

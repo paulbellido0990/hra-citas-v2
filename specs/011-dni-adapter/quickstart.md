@@ -36,8 +36,8 @@ services/dni-adapter/.venv/bin/pytest services/dni-adapter/tests -v
 
 **Resultados esperados**:
 - Rechazo `401` ante firma HMAC inválida, timestamp fuera de `±30 s` y replay concurrente de `X-Hra-Internal-Nonce`; fallo cerrado `503` al alcanzar capacidad `4096`.
-- `ApiPeruDniClient` con `httpx.MockTransport` (contrato `.pe`): `200` con validación `data.numero/dni === solicitado`, `HTTP 404` ambiguo → `502 PROVIDER_AUTH_OR_CONFIG_ERROR`, `429` → `429 PROVIDER_QUOTA_EXCEEDED`, timeout absoluto `> 3.0 s` → `504 PROVIDER_TIMEOUT` (`0` reintentos).
-- Modo `sandbox`/`live` rechazado al arranque en entornos sintéticos.
+- `ApiPeruDniClient` con `httpx.MockTransport` (contrato `.pe` exacto `OBS-011-13`): `200` con `success === true` y `data.numero === solicitado`, `HTTP 404` ambiguo → `502 PROVIDER_AUTH_OR_CONFIG_ERROR`, `429` → `429 PROVIDER_QUOTA_EXCEEDED`, timeout absoluto `> 3.0 s` → `504 PROVIDER_TIMEOUT` (`0` reintentos).
+- Cuarentena monotónica de arranque `65 s` (`503 INTERNAL_STARTUP_QUARANTINE`) verificada con reloj inyectado sin esperas reales; `sandbox`/`live` rechazados al arranque en **todos** los entornos ejecutables (`OBS-011-18`).
 
 ### 2.2 Migraciones Aditivas (`0023` y `0024`) e Integración Real Express ↔ FastAPI
 

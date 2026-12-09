@@ -38,9 +38,12 @@ Verificados directamente en `apps/api/prisma/migrations/0017_patient_portal_reco
    - Actualizado para aceptar `last_correction_source IS NULL OR last_correction_source IN ('MANUAL_HRA', 'DNI_ADAPTER_STUB', 'DNI_ADAPTER_SANDBOX', 'DNI_ADAPTER_API_PERU')`.
 3. **`hospital_record_scopes` (`action` CHECK)**:
    - Actualizado de `('create_manual', 'lookup', 'correct')` a `('create_manual', 'lookup', 'correct', 'dni_adapter_lookup')`.
-4. **Triggers preservados intactos**:
+4. **`hospital_record_corrections` (`data_source` CHECK — `OBS-011-16`)**:
+   - Verificado en `0017_patient_portal_records_and_consent/migration.sql:135`: actualmente `CHECK (data_source = 'MANUAL_HRA'::"HospitalRecordDataSource")`.
+   - Extendido controladamente a `CHECK (data_source IN ('MANUAL_HRA', 'DNI_ADAPTER_STUB', 'DNI_ADAPTER_SANDBOX', 'DNI_ADAPTER_API_PERU'))`, preservando `trg_hospital_record_corrections_append_only`, el orden `sequence`, `changed_fields`, `occurred_at` y la compatibilidad de proyecciones/validadores del historial.
+5. **Triggers preservados intactos**:
    - `trg_hospital_records_immutable_identity` sigue impidiendo modificar `id`, `synthetic_dni`, `hra_history_code`, `is_synthetic`, `created_at`, `data_source` (origen original inmutable), `data_recorded_at` y `created_by_account_id`.
-   - `trg_hospital_records_no_delete` sigue impidiendo el borrado físico.
+   - `trg_hospital_records_no_delete` y `trg_hospital_record_corrections_append_only` permanecen sin cambios.
 
 ### 2.2 `dni_adapter_daily_quota` (Cuota Global Diaria Autoritativa UTC — `OBS-011-10`)
 
@@ -52,12 +55,13 @@ Verificados directamente en `apps/api/prisma/migrations/0017_patient_portal_reco
 | `updated_at` | `TIMESTAMPTZ(6)` | `NOT NULL DEFAULT clock_timestamp()` | Marca temporal de última reserva atómica. |
 | *(Tabla)* | `CHECK` | `CHECK (consumed_count <= daily_limit)` | Garantía estructural de no sobrepasar el presupuesto diario. |
 
-- **Reserva atómica sin sobrescritura silenciosa de `daily_limit`**:
-  1. `INSERT INTO dni_adapter_daily_quota (quota_date_utc, consumed_count, daily_limit, updated_at) VALUES ((clock_timestamp() AT TIME ZONE 'UTC')::date, 0, $1, clock_timestamp()) ON CONFLICT (quota_date_utc) DO NOTHING;`
-  2. `SELECT daily_limit, consumed_count FROM dni_adapter_daily_quota WHERE quota_date_utc = (clock_timestamp() AT TIME ZONE 'UTC')::date FOR UPDATE;`
-  3. Si `daily_limit <> $1` → `ROLLBACK` y fallo cerrado `503 DNI_QUOTA_CONFIG_MISMATCH` (ninguna réplica puede ampliar el presupuesto silenciosamente).
-  4. Si `consumed_count >= daily_limit` → `ROLLBACK` y rechazo `429 DNI_GLOBAL_QUOTA_EXCEEDED`.
-  5. `UPDATE dni_adapter_daily_quota SET consumed_count = consumed_count + 1, updated_at = clock_timestamp() WHERE quota_date_utc = ...;` → `COMMIT` **antes** de invocar a FastAPI.
+- **Algoritmo único autoritativo de reserva con corte UTC coherente (`OBS-011-17`)** (una sola evaluación de `clock_timestamp()` por transacción, reutilizada en todas las sentencias para evitar cruzar medianoche UTC entre pasos):
+  1. `SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date AS quota_date_utc;` → fijado en `v_quota_date`.
+  2. `INSERT INTO dni_adapter_daily_quota (quota_date_utc, consumed_count, daily_limit, updated_at) VALUES ($v_quota_date, 0, $limit, clock_timestamp()) ON CONFLICT (quota_date_utc) DO NOTHING;`
+  3. `SELECT daily_limit, consumed_count FROM dni_adapter_daily_quota WHERE quota_date_utc = $v_quota_date FOR UPDATE;`
+  4. Si `daily_limit <> $limit` → `ROLLBACK` y fallo cerrado `503 DNI_QUOTA_CONFIG_MISMATCH`.
+  5. Si `consumed_count >= daily_limit` → `ROLLBACK` y rechazo `429 DNI_GLOBAL_QUOTA_EXCEEDED`.
+  6. `UPDATE dni_adapter_daily_quota SET consumed_count = consumed_count + 1, updated_at = clock_timestamp() WHERE quota_date_utc = $v_quota_date;` → `COMMIT` **antes** de despachar a FastAPI (sin retry ni devolución ante timeout/commit incierto).
 
 ### 2.3 `dni_lookup_attestations` (Constancia Puntual Validada e Invalidación en Servidor — `OBS-011-08`, `OBS-011-09`)
 
@@ -78,7 +82,10 @@ Almacena evidencia durable minimizada **sin DNI ni nombres en claro** (únicamen
 | `expires_at` | `TIMESTAMPTZ(6)` | `NOT NULL CHECK (expires_at > issued_at)` | Vigencia máxima (`issued_at + 5 min`). |
 | `invalidated_at` | `TIMESTAMPTZ(6)` | nullable | Instante de invalidación en servidor (cambio de DNI, cierre de sesión, revocación o consumo). |
 
-- **Índice**: `idx_dni_attestations_actor_session_active` sobre `(actor_account_id, session_id_hash)` `WHERE status = 'ACTIVE'` para invalidar eficientemente constancias/resultados previos de la misma sesión cuando cambia el DNI o se cierra la sesión.
+- **Índice y serialización concurrente (`OBS-011-15`)**:
+  - `idx_dni_attestations_actor_session_open` sobre `(actor_account_id, session_id_hash)` `WHERE status IN ('PENDING', 'ACTIVE')` para invalidar tanto consultas en vuelo (`PENDING`) como resultados vigentes (`ACTIVE`) al cambiar de DNI o cerrar sesión.
+  - Todas las transiciones de estado (`PENDING → ACTIVE`, `PENDING/ACTIVE → INVALIDATED`, `ACTIVE → CONSUMED`) adquieren `pg_advisory_xact_lock(hashtextextended(actor_account_id || ':' || session_id_hash, 0))` solo dentro de la transacción corta (jamás durante I/O HTTP) y la transición `PENDING → ACTIVE` exige `WHERE status = 'PENDING' AND clock_timestamp() <= expires_at` sin reactivar constancias cerradas.
+  - Expiración efectiva: `LEAST(attestation.expires_at, receipt.expires_at)` (`<= 5 min` desde `issued_at`).
 
 ### 2.4 `dni_provenance_consumptions` (Consumo Único e Idempotencia — `OBS-011-08`)
 
