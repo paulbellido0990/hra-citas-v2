@@ -459,6 +459,7 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
     expect(ci).toContain('docker-compose.deploy.yml');
     expect(ci).toContain('docker-compose.tls.yml');
     expect(ci).toContain('needs.spec010-topology.result');
+    expect(ci).toMatch(/spec010-topology:[\s\S]*DATABASE_URL:\s*postgresql:\/\/hra_ci:/);
     expect(ci).toMatch(/spec010-topology:[\s\S]*if:\s*always\(\)/);
   });
 });

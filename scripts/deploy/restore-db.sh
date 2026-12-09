@@ -121,6 +121,16 @@ wait_apis_ready() {
   return 1
 }
 
+wait_nginx_ready() {
+  for attempt in $(seq 1 15); do
+    if docker compose "${COMPOSE_ARGS[@]}" exec -T nginx wget -qO- http://127.0.0.1:8080/edge-health 2>/dev/null | grep -Fq ok; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 # Verify target active DB is synthetic-only before any staging/swap work
 ACTIVE_NON_SYN="$(psql_db "$PG_DB" "SELECT count(*)::int FROM digital_accounts WHERE email NOT LIKE '%@synthetic.hra.local';" | tr -d '\r')"
 if [ "${ACTIVE_NON_SYN:-1}" != "0" ]; then
@@ -196,6 +206,10 @@ recover_rollback() {
     echo "RESTORE_ROLLBACK_UNPROVEN: nginx failed to restart after rollback" >&2
     exit 8
   }
+  if ! wait_nginx_ready; then
+    echo "RESTORE_ROLLBACK_UNPROVEN: nginx failed /edge-health after rollback" >&2
+    exit 8
+  fi
   psql_admin "DROP DATABASE IF EXISTS \"${FAILED_DB}\";" >/dev/null 2>&1 || true
   echo "RESTORE_ROLLED_BACK: active database, Redis cache, APIs (/ready 200), and NGINX recovered" >&2
   exit 7
@@ -227,5 +241,6 @@ fi
 
 # Lift write quiescence only after verified readiness + integrity + Redis invalidation
 docker compose "${COMPOSE_ARGS[@]}" start nginx >/dev/null || recover_rollback
+wait_nginx_ready || recover_rollback
 psql_admin "DROP DATABASE IF EXISTS \"${ROLLBACK_DB}\";" >/dev/null 2>&1 || true
 echo "RESTORE_VERIFIED_PASS: database=${PG_DB} migration=${STG_LATEST_MIG} appointments=${STG_APPT} redisFlushed=true"

@@ -421,6 +421,9 @@ jobs:
     needs: [detect-changes, fast-checks]
     if: needs.detect-changes.outputs.code_changed == 'true'
     runs-on: ubuntu-latest
+    env:
+      # Explicit synthetic non-connecting URL required by apps/api/prisma.config.ts under NODE_ENV=test.
+      DATABASE_URL: postgresql://hra_ci:hra_ci_synthetic_password@127.0.0.1:15432/hra_citas_v2_ci
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -505,8 +508,8 @@ jobs:
           trap 'docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" down -v --remove-orphans || true; rm -f "$EDGE_ENV"' EXIT
           docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" up -d --wait
           node --input-type=module -e '
-            import { chromium } from "./node_modules/playwright/index.mjs";
-            import AxeBuilder from "./node_modules/@axe-core/playwright/dist/index.mjs";
+            import { chromium } from "playwright";
+            import AxeBuilder from "@axe-core/playwright";
             const browser = await chromium.launch();
             try {
               const page = await browser.newPage();
