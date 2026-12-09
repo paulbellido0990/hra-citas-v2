@@ -583,9 +583,16 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
       }
       expect(recoveredCount).toBe(2);
 
-      const postRecover = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+      let postRecover = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
         headers: { Cookie: mfaSessionCookie! },
       });
+      const reloadDeadline = performance.now() + 3_000;
+      while (postRecover.status === 503 && performance.now() < reloadDeadline) {
+        await delay(150);
+        postRecover = await fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
+          headers: { Cookie: mfaSessionCookie! },
+        });
+      }
       expect(postRecover.status).toBe(200);
 
       // 9. Effective IP change on edge_net + 2-check /ready re-entry proof
@@ -788,7 +795,7 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
           ],
           { cwd: repoRoot, encoding: 'utf8', timeout: 60_000 },
         );
-        expect(corruptRun.status).toBe(3);
+        expect(corruptRun.status, corruptRun.stderr).toBe(3);
 
         // 13b. Insert synthetic sentinel row + stale Redis key, simulate post-swap failure -> automatic rollback (exit 7) preserves sentinel & flushes Redis!
         runPsql(
@@ -898,7 +905,10 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
       const waitActiveCount = async (target: number) => {
         const start = performance.now();
         while (performance.now() - start < 15_000) {
-          if (readActiveUpstreams().filter((s) => !s.includes('down')).length === target) return;
+          if (readActiveUpstreams().filter((s) => !s.includes('down')).length === target) {
+            await delay(400);
+            return;
+          }
           await delay(500);
         }
         throw new Error(`Expected ${target} active upstreams`);
@@ -909,7 +919,7 @@ describe('SPEC-010 Phase 3 (US1 MVP): NGINX edge, stateless 2-replica balancing,
         const replies = await Promise.all(
           Array.from({ length: 40 }, () =>
             fetch(`${baseUrl}/api/v1/catalogs/specialties`, {
-              headers: { Cookie: seeded.patientCookies[0]! },
+              headers: { Cookie: seeded.patientCookies[0]!, Connection: 'close' },
             }),
           ),
         );

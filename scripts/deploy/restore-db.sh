@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export MSYS_NO_PATHCONV=1
+export MSYS2_ARG_CONV_EXCL="*"
 
 COMPOSE_FILE=""
 ENV_FILE=""
@@ -75,7 +77,7 @@ if ! [[ "$MAN_SHA256" =~ ^[0-9a-f]{64}$ ]] || ! [[ "$MAN_MIG_COUNT" =~ ^[0-9]+$ 
   exit 5
 fi
 
-ACTUAL_SHA256="$(sha256sum "$BACKUP_FILE" | awk '{print $1}')"
+ACTUAL_SHA256="$(sha256sum < "$BACKUP_FILE" | awk '{print $1}')"
 if [ "$ACTUAL_SHA256" != "$MAN_SHA256" ]; then
   echo "RESTORE_REJECTED_CORRUPT: SHA-256 mismatch (expected $MAN_SHA256, got $ACTUAL_SHA256)" >&2
   exit 3

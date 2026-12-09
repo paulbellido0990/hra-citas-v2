@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export MSYS_NO_PATHCONV=1
+export MSYS2_ARG_CONV_EXCL="*"
 
 COMPOSE_FILE=""
 ENV_FILE=""
@@ -61,10 +63,10 @@ CREATED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 IN_CONTAINER_TMP="/tmp/${BACKUP_ID}"
 META_LINE="$(docker compose "${COMPOSE_ARGS[@]}" exec -T postgres sh -eu -c "
   rm -rf '${IN_CONTAINER_TMP}' && mkdir -p '${IN_CONTAINER_TMP}'
-  psql -U '${PG_USER}' -d '${PG_DB}' -v ON_ERROR_STOP=1 -tA <<SQL
+  psql -U '${PG_USER}' -d '${PG_DB}' -v ON_ERROR_STOP=1 -tA <<'SQL'
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
-SELECT pg_export_snapshot() \g ${IN_CONTAINER_TMP}/snap.id
-\\! pg_dump -U '${PG_USER}' -d '${PG_DB}' --snapshot=\"\$(tr -d ' \r\n' < ${IN_CONTAINER_TMP}/snap.id)\" --format=custom --no-owner --no-privileges --lock-wait-timeout=15000 -f '${IN_CONTAINER_TMP}/snapshot.dump'
+SELECT pg_export_snapshot() \\g ${IN_CONTAINER_TMP}/snap.id
+\\! test -s '${IN_CONTAINER_TMP}/snap.id' && pg_dump -U '${PG_USER}' -d '${PG_DB}' --snapshot=\"\$(tr -d ' \r\n' < ${IN_CONTAINER_TMP}/snap.id)\" --format=custom --no-owner --no-privileges --lock-wait-timeout=15000 -f '${IN_CONTAINER_TMP}/snapshot.dump'
 SELECT 'META:' ||
   (SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, migration_name DESC LIMIT 1)
   || '|' || (SELECT count(*)::int FROM _prisma_migrations WHERE finished_at IS NOT NULL)
@@ -86,7 +88,7 @@ docker compose "${COMPOSE_ARGS[@]}" exec -T postgres pg_restore --list < "$DUMP_
 
 IFS='|' read -r LATEST_MIGRATION MIGRATION_COUNT CNT_ACCOUNTS CNT_APPOINTMENTS CNT_SCHEDULES CNT_REFERRALS CNT_AUDIT <<< "$META_LINE"
 
-DUMP_SHA256="$(sha256sum "$DUMP_PATH" | awk '{print $1}')"
+DUMP_SHA256="$(sha256sum < "$DUMP_PATH" | awk '{print $1}')"
 DUMP_BYTES="$(wc -c < "$DUMP_PATH" | tr -d ' ')"
 
 cat > "$MANIFEST_PATH" <<JSON
