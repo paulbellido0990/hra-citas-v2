@@ -12,6 +12,12 @@ export function formatDataSourceLabel(source: HospitalRecordDataSource): string 
       return 'Semilla sintética de demostración';
     case 'LEGACY_PRE_SPEC006':
       return 'Registro sintético previo migrado';
+    case 'DNI_ADAPTER_STUB':
+      return 'Adaptador DNI sintético (modo stub)';
+    case 'DNI_ADAPTER_SANDBOX':
+      return 'Adaptador DNI (sandbox autorizado)';
+    case 'DNI_ADAPTER_API_PERU':
+      return 'Adaptador DNI (API Perú)';
   }
 }
 

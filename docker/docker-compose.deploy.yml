@@ -13,6 +13,14 @@ x-api-env: &api-env
   MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?MFA_ENCRYPTION_KEY is required}
   REPORT_SEAL_KEY: ${REPORT_SEAL_KEY:?REPORT_SEAL_KEY is required}
   SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
+  DNI_ADAPTER_MODE: ${DNI_ADAPTER_MODE:-stub}
+  DNI_ADAPTER_BASE_URL: ${DNI_ADAPTER_BASE_URL:-http://dni-adapter:8000}
+  DNI_ADAPTER_INTERNAL_SECRET: ${DNI_ADAPTER_INTERNAL_SECRET:?DNI_ADAPTER_INTERNAL_SECRET is required}
+  DNI_PROVENANCE_SEAL_KEY: ${DNI_PROVENANCE_SEAL_KEY:?DNI_PROVENANCE_SEAL_KEY is required}
+  DNI_ADAPTER_DAILY_QUOTA: ${DNI_ADAPTER_DAILY_QUOTA:-100}
+  DNI_ADAPTER_ABUSE_THRESHOLD: ${DNI_ADAPTER_ABUSE_THRESHOLD:-11}
+  DNI_ADAPTER_MAX_CONCURRENCY: ${DNI_ADAPTER_MAX_CONCURRENCY:-8}
+  DNI_ADAPTER_TIMEOUT_MS: ${DNI_ADAPTER_TIMEOUT_MS:-3500}
 
 x-api-healthcheck: &api-healthcheck
   test:
@@ -104,6 +112,7 @@ services:
     networks:
       - edge_net
       - data_net
+      - identity_net
     healthcheck:
       <<: *api-healthcheck
 
@@ -125,8 +134,32 @@ services:
     networks:
       - edge_net
       - data_net
+      - identity_net
     healthcheck:
       <<: *api-healthcheck
+
+  dni-adapter:
+    build:
+      context: ..
+      dockerfile: services/dni-adapter/Dockerfile
+    restart: unless-stopped
+    environment:
+      DNI_ADAPTER_MODE: ${DNI_ADAPTER_MODE:-stub}
+      DNI_ADAPTER_INTERNAL_SECRET: ${DNI_ADAPTER_INTERNAL_SECRET:?DNI_ADAPTER_INTERNAL_SECRET is required}
+    networks:
+      - identity_net
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/internal/v1/health', timeout=2).status == 200 else 1)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
 
   nginx:
     build:
@@ -160,6 +193,9 @@ networks:
       config:
         - subnet: ${EDGE_SUBNET:-172.28.10.0/24}
   data_net:
+    driver: bridge
+    internal: true
+  identity_net:
     driver: bridge
     internal: true
 

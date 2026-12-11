@@ -1,13 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
+import {
+  DniLookupPanel,
+  type AppliedDniLookupData,
+  type CoordinatedInvalidationSignal,
+} from './DniLookupPanel';
+import { formatDataSourceLabel } from './portal-status-labels';
 import {
   patientPortalApi,
   type AdminHospitalRecordResponse,
   type HospitalRecordCorrectionItem,
   type HospitalRecordCorrectionReason,
-  type HospitalRecordDataSource,
   type SisCoverageDisplayStatus,
 } from './patient-portal.api';
 
@@ -15,12 +20,6 @@ const DATE_TIME_FMT = new Intl.DateTimeFormat('es-PE', {
   dateStyle: 'medium',
   timeStyle: 'short',
 });
-
-const SOURCE_LABELS: Record<HospitalRecordDataSource, string> = {
-  MANUAL_HRA: 'Registro manual Admisión HRA',
-  DEMO_SEED: 'Semilla sintética DEMO',
-  LEGACY_PRE_SPEC006: 'Registro sintético previo a SPEC-006',
-};
 
 const SIS_OPTIONS: ReadonlyArray<{ value: SisCoverageDisplayStatus; label: string }> = [
   { value: 'SIS_UNVERIFIED', label: 'Estado SIS no verificado' },
@@ -89,6 +88,12 @@ export function AdminPatientsPage() {
   const [historyCode, setHistoryCode] = useState('');
   const [fullName, setFullName] = useState('');
   const [initialSis, setInitialSis] = useState<SisCoverageDisplayStatus>('SIS_UNVERIFIED');
+  const [appliedProvenance, setAppliedProvenance] = useState<AppliedDniLookupData | null>(null);
+  const [appliedCorrectionProvenance, setAppliedCorrectionProvenance] = useState<
+    (AppliedDniLookupData & { recordId: string }) | null
+  >(null);
+  const [invalidationSignal, setInvalidationSignal] =
+    useState<CoordinatedInvalidationSignal | null>(null);
 
   // Exact lookup state
   const [lookupKind, setLookupKind] = useState<'SYNTHETIC_DNI' | 'HRA_HISTORY_CODE'>(
@@ -105,10 +110,91 @@ export function AdminPatientsPage() {
   const [corrections, setCorrections] = useState<HospitalRecordCorrectionItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
 
+  const handleApplyDniLookup = useCallback((data: AppliedDniLookupData) => {
+    setDni(data.syntheticDni);
+    setFullName(data.fullName);
+    setAppliedProvenance(data);
+    setStatusMessage(
+      'Datos sintéticos normalizados aplicados al formulario de alta. Si edita el nombre manualmente se registrará como MANUAL_HRA.',
+    );
+    setErrorMessage('');
+  }, []);
+
+  const handleApplyToCorrect = useCallback(
+    (data: AppliedDniLookupData & { recordId: string }) => {
+      if (!record || record.id !== data.recordId) return;
+      setEditFullName(data.fullName);
+      setAppliedCorrectionProvenance(data);
+      setStatusMessage(
+        `Nombre normalizado aplicado al formulario de corrección de ${record.hraHistoryCode}. Si edita el nombre manualmente se registrará como MANUAL_HRA.`,
+      );
+      setErrorMessage('');
+    },
+    [record],
+  );
+
+  const handleInvalidateApplied = useCallback(() => {
+    // AUD-011-04 / AUD-011-04-R2: Clear unedited provider-derived values on invalidation/expiration,
+    // while preserving legitimate independent manual edits.
+    setAppliedProvenance((prev) => {
+      if (prev) {
+        setFullName((current) => (current.trim() === prev.fullName ? '' : current));
+      }
+      return null;
+    });
+    setAppliedCorrectionProvenance((prev) => {
+      if (prev && record && prev.recordId === record.id) {
+        setEditFullName((current) =>
+          current.trim() === prev.fullName ? record.fullName : current,
+        );
+      }
+      return null;
+    });
+  }, [record]);
+
+  const requestCoordinatedInvalidation = useCallback(
+    (reason: string) => {
+      handleInvalidateApplied();
+      setInvalidationSignal((prev) => ({ epoch: (prev?.epoch ?? 0) + 1, reason }));
+    },
+    [handleInvalidateApplied],
+  );
+
   // Feedback
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+
+  // AUD-011-04-R1: Expire applied provenance in forms even if panel state changed independently
+  useEffect(() => {
+    if (!appliedProvenance) return;
+    const expiresMs = Date.parse(appliedProvenance.expiresAt);
+    if (!Number.isFinite(expiresMs)) return;
+    const remaining = expiresMs - Date.now();
+    if (remaining <= 0) {
+      handleInvalidateApplied();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleInvalidateApplied();
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [appliedProvenance, handleInvalidateApplied]);
+
+  useEffect(() => {
+    if (!appliedCorrectionProvenance) return;
+    const expiresMs = Date.parse(appliedCorrectionProvenance.expiresAt);
+    if (!Number.isFinite(expiresMs)) return;
+    const remaining = expiresMs - Date.now();
+    if (remaining <= 0) {
+      handleInvalidateApplied();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleInvalidateApplied();
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [appliedCorrectionProvenance, handleInvalidateApplied]);
 
   async function loadCorrections(recordId: string, cursor?: string) {
     const page = await patientPortalApi.listHospitalRecordCorrections(recordId, {
@@ -123,6 +209,7 @@ export function AdminPatientsPage() {
     setRecord(next);
     setEditFullName(next.fullName);
     setEditSis(next.sisCoverage.status);
+    setAppliedCorrectionProvenance((prev) => (prev && prev.recordId === next.id ? prev : null));
   }
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
@@ -131,11 +218,28 @@ export function AdminPatientsPage() {
     setStatusMessage('');
     setErrorMessage('');
     try {
+      if (appliedProvenance && Date.parse(appliedProvenance.expiresAt) <= Date.now()) {
+        // AUD-011-04: Never silently convert expired provider data into MANUAL_HRA
+        requestCoordinatedInvalidation(
+          'El resultado del adaptador DNI expiró y fue limpiado del panel y formulario.',
+        );
+        setErrorMessage(
+          'El resultado del adaptador DNI expiró y fue limpiado; ingrese el nombre manualmente o realice una nueva consulta.',
+        );
+        return;
+      }
+      const canAttachProvenance =
+        appliedProvenance !== null &&
+        appliedProvenance.purposeCode === 'ADMISSION_NEW_RECORD' &&
+        appliedProvenance.syntheticDni === dni.trim() &&
+        appliedProvenance.fullName === fullName.trim() &&
+        Date.now() < Date.parse(appliedProvenance.expiresAt);
       const created = await patientPortalApi.createSyntheticHospitalRecord({
         syntheticDni: dni,
         hraHistoryCode: historyCode,
         fullName,
         sisCoverageStatus: initialSis,
+        ...(canAttachProvenance ? { provenanceReceipt: appliedProvenance.provenanceReceipt } : {}),
       });
       applySelectedRecord(created);
       setCorrections([]);
@@ -144,6 +248,7 @@ export function AdminPatientsPage() {
       setHistoryCode('');
       setFullName('');
       setInitialSis('SIS_UNVERIFIED');
+      setAppliedProvenance(null);
       setStatusMessage(
         `Paciente sintético registrado correctamente con código ${created.hraHistoryCode}.`,
       );
@@ -169,6 +274,7 @@ export function AdminPatientsPage() {
       setStatusMessage(`Registro puntual ${found.hraHistoryCode} consultado correctamente.`);
     } catch (cause) {
       setRecord(null);
+      setAppliedCorrectionProvenance(null);
       setCorrections([]);
       setNextCursor(null);
       setErrorMessage(mapAdminError(cause));
@@ -184,11 +290,31 @@ export function AdminPatientsPage() {
     setStatusMessage('');
     setErrorMessage('');
     try {
+      if (
+        appliedCorrectionProvenance &&
+        Date.parse(appliedCorrectionProvenance.expiresAt) <= Date.now()
+      ) {
+        requestCoordinatedInvalidation(
+          'El resultado del adaptador DNI para corrección expiró y fue limpiado del panel y formulario.',
+        );
+        setErrorMessage(
+          'El resultado del adaptador DNI para corrección expiró y fue limpiado; ingrese el nombre manualmente o realice una nueva consulta.',
+        );
+        return;
+      }
+      const canAttachCorrectionProvenance =
+        appliedCorrectionProvenance !== null &&
+        appliedCorrectionProvenance.recordId === record.id &&
+        appliedCorrectionProvenance.purposeCode === 'ADMISSION_RECORD_CORRECTION' &&
+        appliedCorrectionProvenance.fullName === editFullName.trim() &&
+        Date.now() < Date.parse(appliedCorrectionProvenance.expiresAt);
+
       const payload: {
         expectedVersion: number;
         reasonCode: HospitalRecordCorrectionReason;
         fullName?: string;
         sisCoverageStatus?: SisCoverageDisplayStatus;
+        provenanceReceipt?: string;
       } = {
         expectedVersion: record.version,
         reasonCode,
@@ -202,7 +328,11 @@ export function AdminPatientsPage() {
       if (payload.fullName === undefined && payload.sisCoverageStatus === undefined) {
         payload.fullName = editFullName;
       }
+      if (canAttachCorrectionProvenance && payload.fullName !== undefined) {
+        payload.provenanceReceipt = appliedCorrectionProvenance.provenanceReceipt;
+      }
       const updated = await patientPortalApi.correctSyntheticHospitalRecord(record.id, payload);
+      setAppliedCorrectionProvenance(null);
       applySelectedRecord(updated);
       await loadCorrections(updated.id);
       setStatusMessage(
@@ -302,6 +432,23 @@ export function AdminPatientsPage() {
         </div>
       )}
 
+      <DniLookupPanel
+        selectedRecord={
+          record
+            ? {
+                id: record.id,
+                hraHistoryCode: record.hraHistoryCode,
+                maskedSyntheticDni: record.maskedSyntheticDni,
+                fullName: record.fullName,
+              }
+            : null
+        }
+        externalInvalidation={invalidationSignal}
+        onApplyToCreate={handleApplyDniLookup}
+        onApplyToCorrect={handleApplyToCorrect}
+        onInvalidateApplied={handleInvalidateApplied}
+      />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <form
           onSubmit={handleCreate}
@@ -327,7 +474,17 @@ export function AdminPatientsPage() {
               pattern="^9[0-9]{7}$"
               maxLength={8}
               value={dni}
-              onChange={(e) => setDni(e.target.value)}
+              onChange={(e) => {
+                setDni(e.target.value);
+                if (appliedProvenance) {
+                  // AUD-011-04-R2: Coordinated invalidation across create form, DniLookupPanel,
+                  // and server (clears unedited name, hides MATCHED card, blocks re-apply,
+                  // preserves manual edits, and surfaces remote invalidate failures).
+                  requestCoordinatedInvalidation(
+                    'El resultado del adaptador DNI fue invalidado al modificar el DNI en el formulario de alta.',
+                  );
+                }
+              }}
               className={inputClass}
               placeholder="90001234"
             />
@@ -362,7 +519,10 @@ export function AdminPatientsPage() {
               minLength={3}
               maxLength={160}
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setAppliedProvenance(null);
+              }}
               className={inputClass}
               placeholder="Persona Sintética Ejemplo HRA"
             />
@@ -491,7 +651,7 @@ export function AdminPatientsPage() {
                   Procedencia y captura original
                 </dt>
                 <dd className="mt-1 text-sm text-slate-900">
-                  {SOURCE_LABELS[record.dataSource]} ·{' '}
+                  {formatDataSourceLabel(record.dataSource)} ·{' '}
                   {DATE_TIME_FMT.format(new Date(record.dataRecordedAt))}
                 </dd>
               </div>
@@ -535,7 +695,10 @@ export function AdminPatientsPage() {
                   minLength={3}
                   maxLength={160}
                   value={editFullName}
-                  onChange={(e) => setEditFullName(e.target.value)}
+                  onChange={(e) => {
+                    setEditFullName(e.target.value);
+                    setAppliedCorrectionProvenance(null);
+                  }}
                   className={inputClass}
                 />
               </div>
@@ -600,7 +763,7 @@ export function AdminPatientsPage() {
                     </p>
                     <p className="mt-1 text-xs text-slate-700">
                       Fecha: {DATE_TIME_FMT.format(new Date(item.occurredAt))} · Procedencia:{' '}
-                      {SOURCE_LABELS[item.dataSource]}
+                      {formatDataSourceLabel(item.dataSource)}
                       {item.sisStatusAfter ? ` · SIS → ${item.sisStatusAfter}` : ''}
                     </p>
                   </li>

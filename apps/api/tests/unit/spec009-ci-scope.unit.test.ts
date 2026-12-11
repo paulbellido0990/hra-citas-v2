@@ -16,11 +16,41 @@ describe('T113/T114 SPEC-009 CI change classification and lane separation', () =
     expect(ci).toContain('docs-checks:');
     expect(ci).toContain("if: needs.detect-changes.outputs.docs_changed == 'true'");
     expect(ci).toContain("if: needs.detect-changes.outputs.code_changed == 'true'");
-    // Doc-only regex covers specs/, .specify/, AGENTS.md, *.md; code regex does not include specs/
-    expect(ci).toMatch(/grep -Eq '\^\(specs\/\|\\\.specify\/\|AGENTS\\\.md\|\.\*\\\.md\$\)'/);
-    const codeLine = ci.split(/\r?\n/).find((l) => l.includes('^(apps/|docker/|scripts/'));
-    expect(codeLine).toBeDefined();
-    expect(codeLine).not.toContain('specs/');
+
+    const grepMatches = [...ci.matchAll(/grep -Eq '([^']+)'/g)].map((m) => m[1]!);
+    const codePattern = grepMatches.find((p) => p.includes('apps/'));
+    const docsPattern = grepMatches.find((p) => p.includes('.specify/'));
+    expect(codePattern).toBeDefined();
+    expect(docsPattern).toBeDefined();
+
+    const codeRegex = new RegExp(codePattern!);
+    const docsRegex = new RegExp(docsPattern!);
+
+    // Ordinary documentation: docs_changed=true, code_changed=false
+    for (const docPath of [
+      'specs/011-dni-adapter/spec.md',
+      'specs/011-dni-adapter/tasks.md',
+      'specs/009-performance/plan.md',
+      '.specify/memory/constitution.md',
+      'AGENTS.md',
+      'README.md',
+    ]) {
+      expect(docsRegex.test(docPath), `docsRegex should match ${docPath}`).toBe(true);
+      expect(codeRegex.test(docPath), `codeRegex must NOT match ordinary doc ${docPath}`).toBe(
+        false,
+      );
+    }
+
+    // Code paths across apps/, services/, docker/, scripts/ and executable SPEC-011 contracts: code_changed=true
+    for (const codePath of [
+      'apps/api/src/index.ts',
+      'services/dni-adapter/app/internal_auth.py',
+      'docker/docker-compose.deploy.yml',
+      'scripts/deploy/validate-env.sh',
+      'specs/011-dni-adapter/contracts/dni-lookup-openapi.yaml',
+    ]) {
+      expect(codeRegex.test(codePath), `codeRegex should match ${codePath}`).toBe(true);
+    }
   });
 
   it('pins Redis TEST by exact version and digest in both ordinary CI lane and spec009 compose', () => {

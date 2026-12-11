@@ -414,6 +414,8 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
     };
 
     const secretMarker = 'super_secret_synthetic_token_9876543210_never_echo';
+    const dniInternalSecretMarker = 'unit_test_dni_internal_secret_9876543210_never_echo';
+    const dniSealKeyMarker = '11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff';
     const validHttp = [
       'DEPLOY_PROFILE=http',
       'NGINX_HTTP_PORT=8080',
@@ -429,12 +431,18 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
       `CSRF_SECRET=${secretMarker}`,
       'MFA_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
       'REPORT_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+      'DNI_ADAPTER_MODE=stub',
+      'DNI_ADAPTER_BASE_URL=http://dni-adapter:8000',
+      `DNI_ADAPTER_INTERNAL_SECRET=${dniInternalSecretMarker}`,
+      `DNI_PROVENANCE_SEAL_KEY=${dniSealKeyMarker}`,
       'SYNTHETIC_DATA_ONLY=true',
     ].join('\n');
 
     const ok = runValidator(validHttp);
     expect(ok.status, ok.stderr).toBe(0);
     expect(ok.stdout + ok.stderr).not.toContain(secretMarker);
+    expect(ok.stdout + ok.stderr).not.toContain(dniInternalSecretMarker);
+    expect(ok.stdout + ok.stderr).not.toContain(dniSealKeyMarker);
 
     const bad = runValidator(
       validHttp
@@ -445,9 +453,43 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
     );
     expect(bad.status).toBe(2);
     expect(bad.stdout + bad.stderr).not.toContain(secretMarker);
+    expect(bad.stdout + bad.stderr).not.toContain(dniInternalSecretMarker);
+    expect(bad.stdout + bad.stderr).not.toContain(dniSealKeyMarker);
     expect(bad.stderr).toContain('TRUST_PROXY');
     expect(bad.stderr).toContain('COOKIE_SECURE');
     expect(bad.stderr).toContain('SYNTHETIC_DATA_ONLY');
+
+    // Missing DNI secrets must fail closed without exposing other secrets
+    const missingDni = runValidator(
+      validHttp
+        .replace(`DNI_ADAPTER_INTERNAL_SECRET=${dniInternalSecretMarker}`, '')
+        .replace(`DNI_PROVENANCE_SEAL_KEY=${dniSealKeyMarker}`, ''),
+    );
+    expect(missingDni.status).toBe(2);
+    expect(missingDni.stderr).toContain('DNI_ADAPTER_INTERNAL_SECRET');
+    expect(missingDni.stderr).toContain('DNI_PROVENANCE_SEAL_KEY');
+    expect(missingDni.stdout + missingDni.stderr).not.toContain(secretMarker);
+
+    // Invalid/placeholder or reused DNI secrets must fail closed without echoing values
+    const placeholderSecret = 'replace_with_32_char_placeholder_secret_never_echo';
+    const invalidOrReusedDni = runValidator(
+      validHttp
+        .replace(
+          `DNI_ADAPTER_INTERNAL_SECRET=${dniInternalSecretMarker}`,
+          `DNI_ADAPTER_INTERNAL_SECRET=${placeholderSecret}`,
+        )
+        .replace(
+          `DNI_PROVENANCE_SEAL_KEY=${dniSealKeyMarker}`,
+          'DNI_PROVENANCE_SEAL_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+        ),
+    );
+    expect(invalidOrReusedDni.status).toBe(2);
+    expect(invalidOrReusedDni.stderr).toContain('DNI_ADAPTER_INTERNAL_SECRET');
+    expect(invalidOrReusedDni.stderr).toContain('DNI_PROVENANCE_SEAL_KEY');
+    expect(invalidOrReusedDni.stdout + invalidOrReusedDni.stderr).not.toContain(placeholderSecret);
+    expect(invalidOrReusedDni.stdout + invalidOrReusedDni.stderr).not.toContain(
+      'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+    );
     // Keep execFileSync reference unused warning avoided
     expect(typeof execFileSync).toBe('function');
   });

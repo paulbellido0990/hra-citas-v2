@@ -127,12 +127,19 @@ enum AuditAction {
   REPORT_EXPORTED
   REPORT_SCOPE_CHANGED
   OBSERVABILITY_QUERIED
+  DNI_LOOKUP_SUCCEEDED
+  DNI_LOOKUP_NOT_FOUND
+  DNI_LOOKUP_FAILED
+  DNI_LOOKUP_QUOTA_EXCEEDED
 }
 
 enum HospitalRecordDataSource {
   MANUAL_HRA
   DEMO_SEED
   LEGACY_PRE_SPEC006
+  DNI_ADAPTER_STUB
+  DNI_ADAPTER_SANDBOX
+  DNI_ADAPTER_API_PERU
 }
 
 enum HospitalRecordCorrectionReason {
@@ -195,6 +202,8 @@ model DigitalAccount {
   hospitalRecordCorrections HospitalRecordCorrection[]
   notificationConsent       PatientNotificationConsent?
   notificationConsentEvents PatientNotificationConsentEvent[]
+  dniLookupAttestations     DniLookupAttestation[]
+  dniProvenanceConsumptions DniProvenanceConsumption[]
 
   @@map("digital_accounts")
 }
@@ -219,8 +228,9 @@ model HospitalRecord {
 
   createdByAccount DigitalAccount?            @relation("HospitalRecordCreator", fields: [createdByAccountId], references: [id], onDelete: Restrict)
   demoEligibility  DemoEligibility[]
-  accountLink      AccountHospitalLink?
-  corrections      HospitalRecordCorrection[]
+  accountLink               AccountHospitalLink?
+  corrections               HospitalRecordCorrection[]
+  dniProvenanceConsumptions DniProvenanceConsumption[]
 
   @@map("hospital_records")
 }
@@ -422,9 +432,10 @@ model HraEstablishment {
   createdAt             DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  specialties          Specialty[]
-  consultationRooms    ConsultationRoom[]
-  hospitalRecordScopes HospitalRecordScope[]
+  specialties           Specialty[]
+  consultationRooms     ConsultationRoom[]
+  hospitalRecordScopes  HospitalRecordScope[]
+  dniLookupAttestations DniLookupAttestation[]
 
   @@map("hra_establishment")
 }
@@ -1484,4 +1495,52 @@ model NotificationMechanismState {
   codeContractVersion String    @map("code_contract_version") @db.VarChar(32)
 
   @@map("notification_mechanism_states")
+}
+
+model DniAdapterDailyQuota {
+  quotaDateUtc  DateTime @id @map("quota_date_utc") @db.Date
+  consumedCount Int      @default(0) @map("consumed_count")
+  dailyLimit    Int      @map("daily_limit")
+  updatedAt     DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("dni_adapter_daily_quota")
+}
+
+model DniLookupAttestation {
+  attestationId   String    @id @map("attestation_id") @db.Uuid
+  actorAccountId  String    @map("actor_account_id") @db.Uuid
+  sessionIdHash   String    @map("session_id_hash") @db.Char(64)
+  establishmentId String    @map("establishment_id") @db.Uuid
+  purposeCode     String    @map("purpose_code") @db.VarChar(40)
+  basisType       String    @map("basis_type") @db.VarChar(32)
+  dniHash         String    @map("dni_hash") @db.Char(64)
+  receiptJti      String?   @unique @map("receipt_jti") @db.Uuid
+  status          String    @db.VarChar(16)
+  issuedAt        DateTime  @default(dbgenerated("clock_timestamp()")) @map("issued_at") @db.Timestamptz(6)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  invalidatedAt   DateTime? @map("invalidated_at") @db.Timestamptz(6)
+
+  actorAccount  DigitalAccount            @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+  establishment HraEstablishment          @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  consumption   DniProvenanceConsumption?
+
+  @@map("dni_lookup_attestations")
+}
+
+model DniProvenanceConsumption {
+  receiptJti       String                   @id @map("receipt_jti") @db.Uuid
+  attestationId    String                   @unique @map("attestation_id") @db.Uuid
+  actorAccountId   String                   @map("actor_account_id") @db.Uuid
+  idempotencyKey   String                   @map("idempotency_key") @db.VarChar(128)
+  targetOperation  String                   @map("target_operation") @db.VarChar(16)
+  hospitalRecordId String                   @map("hospital_record_id") @db.Uuid
+  dataSource       HospitalRecordDataSource @map("data_source")
+  observedAt       DateTime                 @map("observed_at") @db.Timestamptz(6)
+  consumedAt       DateTime                 @default(dbgenerated("clock_timestamp()")) @map("consumed_at") @db.Timestamptz(6)
+
+  attestation    DniLookupAttestation @relation(fields: [attestationId], references: [attestationId], onDelete: Restrict)
+  actorAccount   DigitalAccount       @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+  hospitalRecord HospitalRecord       @relation(fields: [hospitalRecordId], references: [id], onDelete: Restrict)
+
+  @@map("dni_provenance_consumptions")
 }

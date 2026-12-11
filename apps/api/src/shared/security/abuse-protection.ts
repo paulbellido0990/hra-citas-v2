@@ -17,6 +17,7 @@ export type AbusePolicyName =
   | 'recovery_confirm'
   | 'referral'
   | 'hospital_record_lookup'
+  | 'dni_adapter_lookup'
   | 'notifications';
 
 export type AbuseAuditScope =
@@ -125,6 +126,13 @@ export function buildAbusePoliciesFromEnv(env: AppEnv): Record<AbusePolicyName, 
       blockMinutes: env.ABUSE_REGISTER_BLOCK_MINUTES,
       auditScope: 'patient_portal',
       targetResource: 'hospital_record',
+    },
+    dni_adapter_lookup: {
+      threshold: env.DNI_ADAPTER_ABUSE_THRESHOLD,
+      windowMinutes: 15,
+      blockMinutes: 15,
+      auditScope: 'patient_portal',
+      targetResource: 'dni_adapter_lookup',
     },
     notifications: {
       threshold: env.ABUSE_REGISTER_THRESHOLD * 4,

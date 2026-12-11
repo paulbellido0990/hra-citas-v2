@@ -47,6 +47,14 @@ $csrfSecret = Get-Cfg 'CSRF_SECRET'
 $mfaKey = Get-Cfg 'MFA_ENCRYPTION_KEY'
 $reportSealKey = Get-Cfg 'REPORT_SEAL_KEY'
 $syntheticOnly = Get-Cfg 'SYNTHETIC_DATA_ONLY'
+$dniMode = Get-Cfg 'DNI_ADAPTER_MODE'
+$dniBaseUrl = Get-Cfg 'DNI_ADAPTER_BASE_URL'
+$dniInternalSecret = Get-Cfg 'DNI_ADAPTER_INTERNAL_SECRET'
+$dniProvenanceKey = Get-Cfg 'DNI_PROVENANCE_SEAL_KEY'
+$dniDailyQuota = Get-Cfg 'DNI_ADAPTER_DAILY_QUOTA'
+$dniAbuseThreshold = Get-Cfg 'DNI_ADAPTER_ABUSE_THRESHOLD'
+$dniMaxConcurrency = Get-Cfg 'DNI_ADAPTER_MAX_CONCURRENCY'
+$dniTimeoutMs = Get-Cfg 'DNI_ADAPTER_TIMEOUT_MS'
 
 if ($deployProfile -notin @('http', 'tls')) {
   Add-Failure "DEPLOY_PROFILE must be 'http' or 'tls'"
@@ -110,6 +118,51 @@ if ((Test-Placeholder $reportSealKey) -or ($reportSealKey -cnotmatch '^[a-f0-9]{
 
 if ($syntheticOnly -ne 'true') {
   Add-Failure "SYNTHETIC_DATA_ONLY must be 'true' in validation/test/academic environments"
+}
+
+if (-not [string]::IsNullOrWhiteSpace($dniMode) -and $dniMode -ne 'stub') {
+  Add-Failure "DNI_ADAPTER_MODE must be 'stub' (sandbox/live are prohibited in SPEC-011 deliverable)"
+}
+
+if (-not [string]::IsNullOrWhiteSpace($dniBaseUrl) -and $dniBaseUrl -notmatch '^https?://(dni-adapter|127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?/?$') {
+  Add-Failure 'DNI_ADAPTER_BASE_URL must target internal dni-adapter or explicit loopback without credentials/query/fragment'
+}
+
+if ([string]::IsNullOrWhiteSpace($dniInternalSecret) -or $dniInternalSecret.Length -lt 32 -or (Test-Placeholder $dniInternalSecret)) {
+  Add-Failure 'DNI_ADAPTER_INTERNAL_SECRET is required, must be at least 32 characters and non-placeholder'
+} elseif ($dniInternalSecret -eq $csrfSecret) {
+  Add-Failure 'DNI_ADAPTER_INTERNAL_SECRET must differ from CSRF_SECRET'
+}
+
+if ([string]::IsNullOrWhiteSpace($dniProvenanceKey) -or (Test-Placeholder $dniProvenanceKey) -or ($dniProvenanceKey -cnotmatch '^[a-f0-9]{64}$')) {
+  Add-Failure 'DNI_PROVENANCE_SEAL_KEY is required, must be 64 lowercase hexadecimal characters and non-placeholder'
+} elseif ($dniProvenanceKey -eq $reportSealKey -or $dniProvenanceKey -eq $dniInternalSecret) {
+  Add-Failure 'DNI_PROVENANCE_SEAL_KEY must differ from REPORT_SEAL_KEY and DNI_ADAPTER_INTERNAL_SECRET'
+}
+
+if (-not [string]::IsNullOrWhiteSpace($dniDailyQuota)) {
+  $parsedQuota = 0
+  if (-not [int]::TryParse($dniDailyQuota, [ref]$parsedQuota) -or $parsedQuota -lt 1 -or $parsedQuota -gt 10000) {
+    Add-Failure 'DNI_ADAPTER_DAILY_QUOTA must be an integer between 1 and 10000'
+  }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($dniAbuseThreshold) -and $dniAbuseThreshold -ne '11') {
+  Add-Failure 'DNI_ADAPTER_ABUSE_THRESHOLD must be 11'
+}
+
+if (-not [string]::IsNullOrWhiteSpace($dniMaxConcurrency)) {
+  $parsedConc = 0
+  if (-not [int]::TryParse($dniMaxConcurrency, [ref]$parsedConc) -or $parsedConc -lt 1 -or $parsedConc -gt 8) {
+    Add-Failure 'DNI_ADAPTER_MAX_CONCURRENCY must be an integer between 1 and 8'
+  }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($dniTimeoutMs)) {
+  $parsedTimeout = 0
+  if (-not [int]::TryParse($dniTimeoutMs, [ref]$parsedTimeout) -or $parsedTimeout -lt 500 -or $parsedTimeout -gt 3500) {
+    Add-Failure 'DNI_ADAPTER_TIMEOUT_MS must be an integer between 500 and 3500'
+  }
 }
 
 if ($failures.Count -gt 0) {

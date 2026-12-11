@@ -44,6 +44,13 @@ const SENSITIVE_FIELD_NAMES = [
   'previous_full_name',
   'newFullName',
   'new_full_name',
+  'givenNames',
+  'paternalSurname',
+  'maternalSurname',
+  'provenanceReceipt',
+  'provenance_receipt',
+  'x-hra-internal-signature',
+  'x-hra-internal-nonce',
   'value',
   'body',
   'query',
@@ -51,17 +58,18 @@ const SENSITIVE_FIELD_NAMES = [
 ] as const;
 
 const CONFIDENTIAL_KEY_PATTERN =
-  /^(password|new_?password|current_?password|password_?hash|passwd|token|raw_?token|csrf_?token|token_?hash|code|totp_?code|verification_?code|mfa_?code|recovery_?code|secret|secret_?base32|manual_?key|otpauth_?uri|secret_?ciphertext|secret_?iv|secret_?auth_?tag|ciphertext|auth_?tag|private_?key|cookie|cookies|set-cookie|authorization|x-csrf-token|dni|synthetic_?dni|full_?name|previous_?full_?name|new_?full_?name|value|body|query|headers)$/i;
+  /^(password|new_?password|current_?password|password_?hash|passwd|token|raw_?token|csrf_?token|token_?hash|code|totp_?code|verification_?code|mfa_?code|recovery_?code|secret|secret_?base32|manual_?key|otpauth_?uri|secret_?ciphertext|secret_?iv|secret_?auth_?tag|ciphertext|auth_?tag|private_?key|cookie|cookies|set-cookie|authorization|x-csrf-token|x-hra-internal-signature|x-hra-internal-nonce|dni|synthetic_?dni|full_?name|previous_?full_?name|new_?full_?name|given_?names|paternal_?surname|maternal_?surname|provenance_?receipt|value|body|query|headers)$/i;
 
 const SECRET_SUBSTRING_KEY_PATTERN =
-  /(password|passwd|secret|token|cookie|authorization|otpauth|manual_?key|ciphertext|private_?key|dni)/i;
+  /(password|passwd|secret|token|cookie|authorization|otpauth|manual_?key|ciphertext|private_?key|dni|provenance_?receipt)/i;
 
 const INLINE_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
   /\$argon2(?:id|i|d)\$[^\s"'`,;]+/gi,
   /otpauth:\/\/[^\s"'`,;]+/gi,
   /Bearer\s+[A-Za-z0-9._~+/=-]+/gi,
   /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
-  /(\b(?:password|passwd|token|rawToken|secret|secretBase32|csrfToken|cookie|authorization|code|dni)\s*[:=]\s*)([^\s"'`,;&}]+)/gi,
+  /\bv1\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/g,
+  /(\b(?:password|passwd|token|rawToken|secret|secretBase32|csrfToken|cookie|authorization|code|dni|provenanceReceipt)\s*[:=]\s*)([^\s"'`,;&}]+)/gi,
 ];
 
 export const LOG_REDACT_PATHS: string[] = [

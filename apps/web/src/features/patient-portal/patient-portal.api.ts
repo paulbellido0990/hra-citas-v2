@@ -1,6 +1,12 @@
 import { httpClient } from '../../shared/api/httpClient';
 
-export type HospitalRecordDataSource = 'MANUAL_HRA' | 'DEMO_SEED' | 'LEGACY_PRE_SPEC006';
+export type HospitalRecordDataSource =
+  | 'MANUAL_HRA'
+  | 'DEMO_SEED'
+  | 'LEGACY_PRE_SPEC006'
+  | 'DNI_ADAPTER_STUB'
+  | 'DNI_ADAPTER_SANDBOX'
+  | 'DNI_ADAPTER_API_PERU';
 
 export type SisCoverageDisplayStatus =
   'SIS_SIMULATED_ELIGIBLE' | 'SIS_UNVERIFIED' | 'SIS_SIMULATED_INELIGIBLE';
@@ -170,6 +176,7 @@ export const patientPortalApi = {
       hraHistoryCode: string;
       fullName: string;
       sisCoverageStatus?: SisCoverageDisplayStatus;
+      provenanceReceipt?: string;
     },
     idempotencyKey = createIdempotencyKey('hr-create'),
   ): Promise<AdminHospitalRecordResponse> {
@@ -206,6 +213,7 @@ export const patientPortalApi = {
       reasonCode: HospitalRecordCorrectionReason;
       fullName?: string;
       sisCoverageStatus?: SisCoverageDisplayStatus;
+      provenanceReceipt?: string;
     },
     idempotencyKey = createIdempotencyKey('hr-correct'),
   ): Promise<AdminHospitalRecordResponse> {
