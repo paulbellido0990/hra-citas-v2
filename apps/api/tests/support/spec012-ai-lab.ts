@@ -227,10 +227,10 @@ export async function startSpec012AiLab(options: Spec012LabOptions = {}): Promis
   }
 
   execFileSync(
-    process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    ['--workspace', 'apps/api', 'prisma', 'migrate', 'deploy'],
+    process.execPath,
+    [path.join(REPO_ROOT, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
     {
-      cwd: REPO_ROOT,
+      cwd: path.join(REPO_ROOT, 'apps/api'),
       env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: databaseUrl },
       stdio: 'pipe',
     },

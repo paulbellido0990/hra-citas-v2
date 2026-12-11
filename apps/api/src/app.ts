@@ -47,6 +47,8 @@ import { createDniLookupRouter } from './modules/hospital-records/dni-lookup.rou
 import { DniLookupService } from './modules/hospital-records/dni-lookup.service.js';
 import { DniProvenanceService } from './modules/hospital-records/dni-provenance.service.js';
 import { DniQuotaRepository } from './modules/hospital-records/dni-quota.repository.js';
+import { ChatbotEpochHandleRepository } from './modules/chatbot/chatbot-epoch-handle.repository.js';
+import { createChatbotRouter } from './modules/chatbot/chatbot.routes.js';
 import { NotificationConsentService } from './modules/patient-portal/notification-consent.service.js';
 import { PatientPortalSummaryService } from './modules/patient-portal/patient-portal-summary.service.js';
 import { createPatientPortalRouter } from './modules/patient-portal/patient-portal.routes.js';
@@ -556,6 +558,13 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       consultationRoomService,
       clock,
       notificationSource,
+    }),
+  );
+  const chatbotEpochHandleRepo = new ChatbotEpochHandleRepository(db.prisma);
+  apiRouter.use(
+    createChatbotRouter({
+      authzDeps,
+      epochHandleRepo: chatbotEpochHandleRepo,
     }),
   );
   if (options.mountApiRoutes) {

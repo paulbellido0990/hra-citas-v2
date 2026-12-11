@@ -18,6 +18,7 @@ export type AbusePolicyName =
   | 'referral'
   | 'hospital_record_lookup'
   | 'dni_adapter_lookup'
+  | 'chatbot_turn'
   | 'notifications';
 
 export type AbuseAuditScope =
@@ -133,6 +134,13 @@ export function buildAbusePoliciesFromEnv(env: AppEnv): Record<AbusePolicyName, 
       blockMinutes: 15,
       auditScope: 'patient_portal',
       targetResource: 'dni_adapter_lookup',
+    },
+    chatbot_turn: {
+      threshold: 6,
+      windowMinutes: 5,
+      blockMinutes: 5,
+      auditScope: 'patient_portal',
+      targetResource: 'chatbot_turn',
     },
     notifications: {
       threshold: env.ABUSE_REGISTER_THRESHOLD * 4,

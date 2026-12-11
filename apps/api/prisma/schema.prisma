@@ -131,6 +131,16 @@ enum AuditAction {
   DNI_LOOKUP_NOT_FOUND
   DNI_LOOKUP_FAILED
   DNI_LOOKUP_QUOTA_EXCEEDED
+  CHATBOT_TURN_PROCESSED
+  CHATBOT_CLINICAL_REFUSAL
+  CHATBOT_SECURITY_REFUSAL
+  CHATBOT_TOOL_AUTHORIZED
+  CHATBOT_TOOL_DENIED
+  CHATBOT_DRAFT_CREATED
+  CHATBOT_ACTION_CONFIRMED
+  CHATBOT_FALLBACK_ACTIVATED
+  CHATBOT_QUOTA_EXCEEDED
+  CHATBOT_LEASE_UNCERTAIN
 }
 
 enum HospitalRecordDataSource {
@@ -1543,4 +1553,166 @@ model DniProvenanceConsumption {
   hospitalRecord HospitalRecord       @relation(fields: [hospitalRecordId], references: [id], onDelete: Restrict)
 
   @@map("dni_provenance_consumptions")
+}
+
+enum ChatbotDraftOperation {
+  CONFIRM_APPOINTMENT
+  CANCEL_MY_APPOINTMENT
+}
+
+enum ChatbotDraftStatus {
+  PENDING
+  CONSUMED
+  INVALIDATED
+  EXPIRED
+}
+
+enum ChatbotOperationalMode {
+  STUB
+  GEMINI
+  FAQ_FALLBACK
+}
+
+enum ChatbotLeaseState {
+  AVAILABLE
+  IN_FLIGHT
+  UNCERTAIN
+}
+
+enum ChatbotDispatchStatus {
+  NOT_DISPATCHED
+  TERMINAL_PROVIDER_RESPONSE
+  DISPATCH_UNCERTAIN
+}
+
+enum ChatbotHandleResourceType {
+  SLOT
+  APPOINTMENT
+  REFERRAL
+}
+
+enum ChatbotIntentCode {
+  FAQ_HELP
+  SEARCH_SPECIALTIES
+  SEARCH_SLOTS
+  MY_APPOINTMENTS
+  MY_REFERRALS
+  DRAFT_BOOKING
+  DRAFT_CANCELLATION
+  CONFIRM_BOOKING
+  CANCEL_BOOKING
+  CLINICAL_OUT_OF_SCOPE
+  SECURITY_REJECTED
+  PRIVACY_REFORMULATION
+  UNSUPPORTED_OPERATION
+  UNKNOWN
+}
+
+enum ChatbotOutcomeCode {
+  SUCCESS
+  FALLBACK_QUOTA
+  FALLBACK_CONCURRENCY
+  FALLBACK_TIMEOUT
+  FALLBACK_ERROR
+  FALLBACK_DISABLED
+  DENIED_AUTH
+  REFUSED_CLINICAL
+  REFUSED_SECURITY
+  REFUSED_PRIVACY
+}
+
+model ChatbotSessionEpoch {
+  sessionId String   @id @map("session_id") @db.Uuid
+  epoch     BigInt   @default(1)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("chatbot_session_epochs")
+}
+
+model ChatbotOpaqueHandle {
+  handleToken    String                    @id @map("handle_token") @db.VarChar(24)
+  actorAccountId String                    @map("actor_account_id") @db.Uuid
+  sessionId      String                    @map("session_id") @db.Uuid
+  sessionEpoch   BigInt                    @map("session_epoch")
+  resourceType   ChatbotHandleResourceType @map("resource_type")
+  resourceId     String                    @map("resource_id") @db.Uuid
+  createdAt      DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime                  @map("expires_at") @db.Timestamptz(6)
+
+  @@index([sessionId, sessionEpoch], map: "chatbot_opaque_handles_session_epoch_idx")
+  @@index([expiresAt], map: "chatbot_opaque_handles_expires_at_idx")
+  @@map("chatbot_opaque_handles")
+}
+
+model ChatbotActionDraft {
+  id                     String                @id @db.Uuid
+  actorAccountId         String                @map("actor_account_id") @db.Uuid
+  sessionId              String                @map("session_id") @db.Uuid
+  sessionEpoch           BigInt                @map("session_epoch")
+  operationType          ChatbotDraftOperation @map("operation_type")
+  paramsJson             Json?                 @map("params_json") @db.JsonB
+  paramsSha256           String                @map("params_sha256") @db.Char(64)
+  summarySha256          String                @map("summary_sha256") @db.Char(64)
+  status                 ChatbotDraftStatus    @default(PENDING)
+  createdAt              DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt              DateTime              @map("expires_at") @db.Timestamptz(6)
+  consumedAt             DateTime?             @map("consumed_at") @db.Timestamptz(6)
+  invalidatedAt          DateTime?             @map("invalidated_at") @db.Timestamptz(6)
+  idempotencyKey         String?               @map("idempotency_key") @db.VarChar(128)
+  resultingAppointmentId String?               @map("resulting_appointment_id") @db.Uuid
+
+  @@index([sessionId, sessionEpoch, status], map: "chatbot_action_drafts_session_status_idx")
+  @@index([expiresAt], map: "chatbot_action_drafts_expires_at_idx")
+  @@map("chatbot_action_drafts")
+}
+
+model ChatbotQuotaDaily {
+  quotaDatePt    DateTime @id @map("quota_date_pt") @db.Date
+  dailyLimit     Int      @map("daily_limit")
+  usedCount      Int      @default(0) @map("used_count")
+  uncertainCount Int      @default(0) @map("uncertain_count")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("chatbot_quota_daily")
+}
+
+model ChatbotQuotaDispatchLog {
+  id             String                @id @db.Uuid
+  dispatchedAt   DateTime              @default(now()) @map("dispatched_at") @db.Timestamptz(6)
+  reservedTokens Int                   @map("reserved_tokens")
+  actualTokens   Int?                  @map("actual_tokens")
+  dispatchStatus ChatbotDispatchStatus @default(DISPATCH_UNCERTAIN) @map("dispatch_status")
+
+  @@index([dispatchedAt(sort: Desc)], map: "chatbot_quota_dispatch_log_dispatched_at_idx")
+  @@map("chatbot_quota_dispatch_log")
+}
+
+model ChatbotConcurrencyLease {
+  slotNo             Int                    @id @map("slot_no") @db.SmallInt
+  state              ChatbotLeaseState      @default(AVAILABLE)
+  leaseId            String?                @map("lease_id") @db.Uuid
+  holderReplica      String?                @map("holder_replica") @db.VarChar(64)
+  acquiredAt         DateTime?              @map("acquired_at") @db.Timestamptz(6)
+  deadlineAt         DateTime?              @map("deadline_at") @db.Timestamptz(6)
+  lastDispatchStatus ChatbotDispatchStatus? @map("last_dispatch_status")
+  quarantineUntil    DateTime?              @map("quarantine_until") @db.Timestamptz(6)
+
+  @@map("chatbot_concurrency_leases")
+}
+
+model ChatbotIntentMetric {
+  metricDateUtc   DateTime               @map("metric_date_utc") @db.Date
+  intentCode      ChatbotIntentCode      @map("intent_code")
+  operationalMode ChatbotOperationalMode @map("operational_mode")
+  outcomeCode     ChatbotOutcomeCode     @map("outcome_code")
+  usageEstimated  Boolean                @default(false) @map("usage_estimated")
+  requestCount    Int                    @default(0) @map("request_count")
+  toolCallCount   Int                    @default(0) @map("tool_call_count")
+  totalLatencyMs  BigInt                 @default(0) @map("total_latency_ms")
+  promptTokens    BigInt                 @default(0) @map("prompt_tokens")
+  outputTokens    BigInt                 @default(0) @map("output_tokens")
+  thoughtsTokens  BigInt                 @default(0) @map("thoughts_tokens")
+
+  @@id([metricDateUtc, intentCode, operationalMode, outcomeCode, usageEstimated])
+  @@map("chatbot_intent_metrics")
 }

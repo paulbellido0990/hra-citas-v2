@@ -721,6 +721,25 @@ export class SessionService {
       WHERE actor_account_id = ${record.accountId}::uuid
         AND status IN ('PENDING', 'ACTIVE')
     `;
+    // SPEC-012 T014: Increment chatbot session epoch & invalidate PENDING drafts/handles
+    await db.$executeRaw`
+      INSERT INTO chatbot_session_epochs (session_id, epoch, updated_at)
+      VALUES (${record.id}::uuid, 2, now())
+      ON CONFLICT (session_id) DO UPDATE
+        SET epoch = chatbot_session_epochs.epoch + 1, updated_at = now()
+    `;
+    await db.$executeRaw`
+      UPDATE chatbot_action_drafts
+      SET status = 'INVALIDATED'::"ChatbotDraftStatus",
+          params_json = NULL,
+          invalidated_at = now()
+      WHERE session_id = ${record.id}::uuid
+        AND status = 'PENDING'::"ChatbotDraftStatus"
+    `;
+    await db.$executeRaw`
+      DELETE FROM chatbot_opaque_handles
+      WHERE session_id = ${record.id}::uuid
+    `;
     await this.auditRepository.recordSuccessInTransaction(db, {
       action:
         reason === 'USER_LOGOUT' ? AuditAction.SESSION_LOGGED_OUT : AuditAction.SESSIONS_REVOKED,
@@ -822,6 +841,24 @@ export class SessionService {
               invalidated_at = clock_timestamp()
           WHERE actor_account_id = ${input.accountId}::uuid
             AND status IN ('PENDING', 'ACTIVE')
+        `;
+        await db.$executeRaw`
+          UPDATE chatbot_session_epochs e
+          SET epoch = e.epoch + 1, updated_at = now()
+          FROM sessions s
+          WHERE s.id = e.session_id AND s.account_id = ${input.accountId}::uuid
+        `;
+        await db.$executeRaw`
+          UPDATE chatbot_action_drafts
+          SET status = 'INVALIDATED'::"ChatbotDraftStatus",
+              params_json = NULL,
+              invalidated_at = now()
+          WHERE actor_account_id = ${input.accountId}::uuid
+            AND status = 'PENDING'::"ChatbotDraftStatus"
+        `;
+        await db.$executeRaw`
+          DELETE FROM chatbot_opaque_handles
+          WHERE actor_account_id = ${input.accountId}::uuid
         `;
       }
 
