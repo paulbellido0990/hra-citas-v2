@@ -14,6 +14,7 @@ export default tseslint.config(
       '**/playwright-report/**',
       '**/test-results/**',
       'apps/api/src/generated/**',
+      '**/.venv/**',
       '.specify/**',
       '.agents/**',
     ],

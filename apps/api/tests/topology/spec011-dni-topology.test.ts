@@ -38,6 +38,9 @@ function cleanComposeEnv(): NodeJS.ProcessEnv {
     'DNI_ADAPTER_BASE_URL',
     'DNI_ADAPTER_INTERNAL_SECRET',
     'DNI_PROVENANCE_SEAL_KEY',
+    'AI_ASSISTANT_MODE',
+    'AI_ASSISTANT_BASE_URL',
+    'AI_ASSISTANT_INTERNAL_SECRET',
   ]) {
     delete env[key];
   }
@@ -86,6 +89,9 @@ describe('SPEC-011 Docker Topology: identity_net isolation, negative TCP probes,
         'DNI_ADAPTER_ABUSE_THRESHOLD=11',
         'DNI_ADAPTER_MAX_CONCURRENCY=8',
         'DNI_ADAPTER_TIMEOUT_MS=3500',
+        'AI_ASSISTANT_MODE=stub',
+        'AI_ASSISTANT_BASE_URL=http://ai-assistant:8001',
+        'AI_ASSISTANT_INTERNAL_SECRET=f0e1d2c3b4a5968778695a4b3c2d1e0f102132435465768798a9bacbdcedfe0f',
       ].join('\n'),
       'utf8',
     );

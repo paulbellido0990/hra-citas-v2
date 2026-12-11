@@ -199,8 +199,8 @@ test.describe('SPEC-012 T042 — ChatbotWidget E2E-11, E2E-12, FAQ contingency &
       const res = await fetch('/api/v1/catalogs/slots');
       return (await res.json()) as { items: Array<typeof AUTHORITATIVE_SLOT> };
     });
-    expect(authoritativeSlots.items[0].specialtyName).toBe(AUTHORITATIVE_SLOT.specialtyName);
-    expect(authoritativeSlots.items[0].startsAt).toBe(AUTHORITATIVE_SLOT.startsAt);
+    expect(authoritativeSlots.items[0]?.specialtyName).toBe(AUTHORITATIVE_SLOT.specialtyName);
+    expect(authoritativeSlots.items[0]?.startsAt).toBe(AUTHORITATIVE_SLOT.startsAt);
 
     // Open widget, request booking draft
     await page.getByRole('button', { name: /Asistente Administrativo HRA/i }).click();

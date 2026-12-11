@@ -274,7 +274,7 @@ const envSchema = z
       .default('stub'),
     AI_ASSISTANT_BASE_URL: z
       .string()
-      .default('http://127.0.0.1:8012')
+      .default('http://ai-assistant:8001')
       .superRefine((raw, ctx) => {
         let parsed: URL;
         try {

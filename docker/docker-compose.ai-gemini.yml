@@ -1,0 +1,32 @@
+# SPEC-012 Optional Overlay — Controlled Egress Proxy for Future Gate B1/B2 Gemini Activation
+# NOT enabled in default deploy or CI (AI_ASSISTANT_MODE remains stub; GEMINI_API_KEY disabled).
+# Preserves identity_net (dni-adapter) and data_net (postgres/redis) with ZERO internet egress.
+
+services:
+  ai-egress-proxy:
+    image: ubuntu/squid:6.10-24.04_beta
+    restart: unless-stopped
+    volumes:
+      - ./ai-egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - ai_egress_net
+      - ai_external_net
+
+  ai-assistant:
+    depends_on:
+      - ai-egress-proxy
+    environment:
+      AI_ASSISTANT_MODE: gemini
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?GEMINI_API_KEY is required when ai-gemini overlay is active}
+      HTTPS_PROXY: http://ai-egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+    networks:
+      - ai_net
+      - ai_egress_net
+
+networks:
+  ai_egress_net:
+    driver: bridge
+    internal: true
+  ai_external_net:
+    driver: bridge

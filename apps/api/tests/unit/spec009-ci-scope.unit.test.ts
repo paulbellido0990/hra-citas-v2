@@ -30,6 +30,8 @@ describe('T113/T114 SPEC-009 CI change classification and lane separation', () =
     for (const docPath of [
       'specs/011-dni-adapter/spec.md',
       'specs/011-dni-adapter/tasks.md',
+      'specs/012-ai-chatbot/spec.md',
+      'specs/012-ai-chatbot/tasks.md',
       'specs/009-performance/plan.md',
       '.specify/memory/constitution.md',
       'AGENTS.md',
@@ -45,9 +47,11 @@ describe('T113/T114 SPEC-009 CI change classification and lane separation', () =
     for (const codePath of [
       'apps/api/src/index.ts',
       'services/dni-adapter/app/internal_auth.py',
+      'services/ai-assistant/app/main.py',
       'docker/docker-compose.deploy.yml',
       'scripts/deploy/validate-env.sh',
       'specs/011-dni-adapter/contracts/dni-lookup-openapi.yaml',
+      'specs/012-ai-chatbot/contracts/chatbot-openapi.yaml',
     ]) {
       expect(codeRegex.test(codePath), `codeRegex should match ${codePath}`).toBe(true);
     }

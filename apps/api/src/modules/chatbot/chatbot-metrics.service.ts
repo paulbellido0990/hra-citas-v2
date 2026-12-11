@@ -28,11 +28,7 @@ export interface ChatbotMetricItem {
 export class ChatbotMetricsService {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async queryMetrics(input: {
-    fromDate: string;
-    toDate: string;
-    limit: number;
-  }): Promise<{
+  async queryMetrics(input: { fromDate: string; toDate: string; limit: number }): Promise<{
     status: number;
     body: { fromDate: string; toDate: string; items: ChatbotMetricItem[] };
   }> {

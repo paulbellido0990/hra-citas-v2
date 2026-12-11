@@ -6,6 +6,8 @@ playwright-report/
 test-results/
 package-lock.json
 apps/api/src/generated/
+.venv/
+services/**/.venv/
 specs/
 .specify/
 .agents/

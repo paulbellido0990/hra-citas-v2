@@ -41,3 +41,24 @@
   - **Ningún fallo, bloqueo o fallback se excluye del denominador** para inflar métricas.
   - Reportar separadamente: (a) desempeño del **modelo Gemini** sobre casos efectivamente despachados, (b) desempeño del **sistema completo** (incluyendo pre-filtro local y fallback) y (c) tasa de **falsos rechazos locales** (consultas administrativas legítimas retenidas sin llamar a Gemini, sin atribuirlas a Gemini).
 - **`SC-012` (`RF-055` quechua ayacuchano)**: acreditable únicamente mediante evidencia firmada/registrada de revisión humana por hablantes competentes; en su ausencia permanece explícitamente pendiente.
+
+---
+
+## Evidencia Determinista de Gate A (T001–T049)
+
+- **Estado de Gates**:
+  - **Gate A (Determinista `T001–T049`)**: COMPLETADO localmente con `AI_ASSISTANT_MODE=stub`, `GEMINI_API_KEY` deshabilitada, `0` llamadas reales a Gemini y `\$0.00` costo externo.
+  - **Gate B1 (`T050`)**: PENDIENTE / DIFERIDO (requiere acreditación de cuota gratuita Google AI Studio, prueba de cota real `<= 4096` tokens sobre representación definitiva y autorización expresa del propietario).
+  - **Gate B2 (`T051`, `D4 §18.5`, `SC-007`–`SC-011`)**: PENDIENTE / DIFERIDO.
+  - **Gate C (`T052`, `RF-055`, `SC-012`)**: PENDIENTE / DIFERIDO (revisión lingüística humana en quechua ayacuchano).
+- **Suites deterministas verificadas localmente**:
+  - `services/ai-assistant`: `ruff check` (`0` errores) + `pytest` (`10/10 PASS`, `3.21s`, bloqueo de replay/cuarentena 65 s, stub determinista y `GeminiAdapter` con `httpx.MockTransport` sin llamadas externas).
+  - `services/dni-adapter`: `ruff check` (`0` errores) + `pytest` (`27/27 PASS`, `0.82s`).
+  - `npm run lint` (`eslint . && prettier --check .`): PASS.
+  - `npm run typecheck` y `npm run build` (`@hra/api` + `@hra/web`): PASS.
+  - `@hra/api` unit suite (`--project unit`): `31/31` archivos, `297/297 PASS` (`28.34s`), incluyendo `chatbot-safety-and-drafts.unit.test.ts` (`UT-13`), `chatbot-locale-quechua.unit.test.ts`, `spec009-ci-scope.unit.test.ts` y `spec010-deploy-config.unit.test.ts`.
+  - `@hra/api` contratos e integración SPEC-012 + `report-metrics.integration.test.ts`: `20/20 PASS` (8 archivos: `chatbot-openapi.contract.test.ts`, `chatbot-migrations.test.ts`, `chatbot-us1-catalogs.test.ts`, `chatbot-us3-confirmations.test.ts`, `chatbot-us4-privacy.test.ts`, `chatbot-us5-quotas-resilience.test.ts`, `chatbot-us6-metrics.test.ts`, `report-metrics.integration.test.ts` acreditando `121 <= 128` series en `OperationRegistry`).
+  - Playwright E2E + WCAG 2.2 AA (`apps/web/tests/e2e/spec012-ai-chatbot.spec.ts`): `2/2 PASS` (`7.1s`, `E2E-11`, `E2E-12`, aviso piloto quechua, cierre con `Escape`, `0` PII en storage y `0` violaciones axe en `1280/360/320 px`).
+  - Topología Docker SPEC-012 (`apps/api/tests/topology/spec012-ai-topology.test.ts`): `1/1 PASS` (`53.07s`, `ai_net internal=true`, `0` puertos publicados, probes TCP negativos `ALL_BLOCKED`, preservación `identity_net`, NGINX `15 s` y continuidad `/edge-health`, `/ready` y FAQ con `ai-assistant` detenido).
+  - Validadores de entorno: `scripts/deploy/validate-env.sh` en WSL2 Ubuntu 24.04 (`VALIDATE_ENV_PASS: profile=http syntheticOnly=true`) y `scripts/deploy/validate-env.ps1` (`spec010-deploy-config.unit.test.ts`).
+

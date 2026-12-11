@@ -120,7 +120,8 @@ it('observes the assembled app on finish, aliases HEAD, and confines unmatched t
         return count + (route?.methods?._all ? 0 : Object.keys(route?.methods ?? {}).length);
       }, 0);
     expect(initial.series).toHaveLength(countEndpoints(app.app.router.stack) + 2);
-    expect(initial.series).toHaveLength(115);
+    expect(initial.series).toHaveLength(121);
+    expect(initial.series.length).toBeLessThanOrEqual(128);
     expect(
       initial.series.find(
         ({ method, operation }) =>
@@ -133,6 +134,19 @@ it('observes the assembled app on finish, aliases HEAD, and confines unmatched t
           method === 'POST' && operation === 'API.V1.ADMIN.HOSPITAL-RECORDS.DNI-LOOKUP.INVALIDATE',
       ),
     ).toBeDefined();
+    for (const [m, op] of [
+      ['GET', 'API.V1.CHATBOT.FAQ'],
+      ['POST', 'API.V1.CHATBOT.TURNS'],
+      ['POST', 'API.V1.CHATBOT.DRAFTS.CANCEL-APPOINTMENT'],
+      ['POST', 'API.V1.CHATBOT.CONFIRMATIONS.PARAM-DRAFTID'],
+      ['POST', 'API.V1.CHATBOT.SESSION.CLEAR'],
+      ['GET', 'API.V1.ADMIN.CHATBOT.METRICS'],
+    ] as const) {
+      expect(
+        initial.series.find(({ method, operation }) => method === m && operation === op),
+        `missing operation ${m} ${op}`,
+      ).toBeDefined();
+    }
     await web.get('/health').expect(200);
     await web.head('/health').expect(200);
     await web.get('/api/v1/admin/observability/metrics').expect(401);
