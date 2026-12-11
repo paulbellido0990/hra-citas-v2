@@ -177,15 +177,15 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 ### Tests for User Story 6 (RED first)
 
-- [ ] T038 [P] [US6] Write RED integration tests for `GET /api/v1/admin/chatbot/metrics` (`requireMfa`, `SPEC-008` `diagnostics_read` scope, `422 REPORT_LIMIT_EXCEEDED` > 31 days, `limit <= 100`, `usageEstimated` distinction, zero PII) in `apps/api/tests/integration/chatbot-us6-metrics.test.ts`
+- [x] T038 [P] [US6] Write RED integration tests for `GET /api/v1/admin/chatbot/metrics` (`requireMfa`, `SPEC-008` `diagnostics_read` scope, `422 REPORT_LIMIT_EXCEEDED` > 31 days, `limit <= 100`, `usageEstimated` distinction, zero PII) in `apps/api/tests/integration/chatbot-us6-metrics.test.ts`
 
 ### Implementation for User Story 6
 
-- [ ] T039 [US6] Implement anonymized metrics recording and `GET /api/v1/admin/chatbot/metrics` (citing `data-model.md` `chatbot_intent_metrics.*`) in `apps/api/src/modules/chatbot/chatbot-metrics.service.ts` and `apps/api/src/modules/chatbot/chatbot.routes.ts` (GREEN for T038)
-- [ ] T040 [P] [US6] Implement `apps/web/src/features/chatbot/chatbot.api.ts` and `apps/web/src/features/chatbot/chatbot-privacy.ts` (`hra_sid`/`__Host-hra_sid` cookie auth, `x-csrf-token`, `Idempotency-Key`, `requestSeqRef` late-response discard, ephemeral in-memory UI conversation window bounded to `<= 6000` chars with unit assertions and zero client `contextTurns` sent to API, `BroadcastChannel` multi-tab cleanup, zero `localStorage`/`sessionStorage` PII)
-- [ ] T041 [US6] Implement accessible `apps/web/src/features/chatbot/ChatbotWidget.tsx` and integrate into portal layout (`stub`/`gemini`/`faq_fallback` badges, authoritative Express projections, explicit human confirmation UI for book/cancel, privacy/opt-in notice, FAQ contingency independent of FastAPI, full keyboard navigation, focus management, `aria-live`, reflow `1280/360/320 px`)
-- [ ] T042 [P] [US6] Write Playwright E2E and WCAG 2.2 AA suite covering `E2E-11` (slots == authoritative API), `E2E-12` (no confirmation -> no booking), human cancellation confirmation, late-response discard, multi-tab logout/clear cleanup, FAQ fallback with adapter stopped, keyboard navigation, and `0` axe WCAG 2.2 AA violations at `1280/360/320 px` in `apps/web/tests/e2e/spec012-ai-chatbot.spec.ts`
-- [ ] T043 [US6] Run and verify `T038` metrics tests and `T042` Playwright (`E2E-11`, `E2E-12`, WCAG 2.2 AA) GREEN
+- [x] T039 [US6] Implement anonymized metrics recording and `GET /api/v1/admin/chatbot/metrics` (citing `data-model.md` `chatbot_intent_metrics.*`) in `apps/api/src/modules/chatbot/chatbot-metrics.service.ts` and `apps/api/src/modules/chatbot/chatbot.routes.ts` (GREEN for T038)
+- [x] T040 [P] [US6] Implement `apps/web/src/features/chatbot/chatbot.api.ts` and `apps/web/src/features/chatbot/chatbot-privacy.ts` (`hra_sid`/`__Host-hra_sid` cookie auth, `x-csrf-token`, `Idempotency-Key`, `requestSeqRef` late-response discard, ephemeral in-memory UI conversation window bounded to `<= 6000` chars with unit assertions and zero client `contextTurns` sent to API, `BroadcastChannel` multi-tab cleanup, zero `localStorage`/`sessionStorage` PII)
+- [x] T041 [US6] Implement accessible `apps/web/src/features/chatbot/ChatbotWidget.tsx` and integrate into portal layout (`stub`/`gemini`/`faq_fallback` badges, authoritative Express projections, explicit human confirmation UI for book/cancel, privacy/opt-in notice, FAQ contingency independent of FastAPI, full keyboard navigation, focus management, `aria-live`, reflow `1280/360/320 px`)
+- [x] T042 [P] [US6] Write Playwright E2E and WCAG 2.2 AA suite covering `E2E-11` (slots == authoritative API), `E2E-12` (no confirmation -> no booking), human cancellation confirmation, late-response discard, multi-tab logout/clear cleanup, FAQ fallback with adapter stopped, keyboard navigation, and `0` axe WCAG 2.2 AA violations at `1280/360/320 px` in `apps/web/tests/e2e/spec012-ai-chatbot.spec.ts`
+- [x] T043 [US6] Run and verify `T038` metrics tests and `T042` Playwright (`E2E-11`, `E2E-12`, WCAG 2.2 AA) GREEN
 
 **Checkpoint**: User Story 6 independently verified (`RF-054`, `E2E-11`, `E2E-12`, `AC-004`, `AC-020`, `AC-021`, `SC-006`).
 
@@ -199,8 +199,8 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 ### Tests & Implementation for User Story 7
 
-- [ ] T044 [P] [US7] Write RED unit/integration tests enforcing `es` primary coverage, strict `humanReviewedByCompetentSpeaker === true` gating for `qu`, zero generative Quechua fallback, and `pilotLanguageAvailable: false` when unreviewed in `apps/api/tests/unit/chatbot-locale-quechua.unit.test.ts`
-- [ ] T045 [US7] Implement conditional locale gating in `apps/api/src/modules/chatbot/faq-catalog.service.ts` and `apps/web/src/features/chatbot/ChatbotWidget.tsx` (GREEN for T044)
+- [x] T044 [P] [US7] Write RED unit/integration tests enforcing `es` primary coverage, strict `humanReviewedByCompetentSpeaker === true` gating for `qu`, zero generative Quechua fallback, and `pilotLanguageAvailable: false` when unreviewed in `apps/api/tests/unit/chatbot-locale-quechua.unit.test.ts`
+- [x] T045 [US7] Implement conditional locale gating in `apps/api/src/modules/chatbot/faq-catalog.service.ts` and `apps/web/src/features/chatbot/ChatbotWidget.tsx` (GREEN for T044)
 
 **Checkpoint**: User Story 7 deterministic gating verified (`RF-055` remains explicitly pending human accreditation until T052).
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 
 import { useAuth } from './AuthContext';
+import { ChatbotWidget } from '../features/chatbot/ChatbotWidget';
 import { readReportCapabilities, type ReportAction } from '../features/reports/report-capabilities';
 
 interface NavigationItem {
@@ -167,6 +168,7 @@ export function Layout() {
           <p>Cumplimiento base WCAG 2.2 AA · Sin datos personales reales.</p>
         </div>
       </footer>
+      <ChatbotWidget />
     </div>
   );
 }

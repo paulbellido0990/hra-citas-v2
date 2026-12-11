@@ -428,6 +428,17 @@ export class ChatbotConfirmationService {
               };
             }
 
+            if (modality !== 'SIS' && modality !== 'PARTICULAR') {
+              return {
+                status: 422,
+                body: {
+                  code: 'UNSUPPORTED_SELF_SERVICE_MODALITY',
+                  message: 'La modalidad indicada requiere atención presencial asistida.',
+                  correlationId: params.correlationId,
+                },
+              };
+            }
+
             const booked = await confirmAppointment(txContext, {
               patientId,
               slotId,

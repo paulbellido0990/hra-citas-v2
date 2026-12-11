@@ -51,6 +51,7 @@ import { AiAdapterClient } from './modules/chatbot/ai-adapter.client.js';
 import { ChatbotConfirmationService } from './modules/chatbot/chatbot-confirmation.service.js';
 import { ChatbotDraftRepository } from './modules/chatbot/chatbot-draft.repository.js';
 import { ChatbotEpochHandleRepository } from './modules/chatbot/chatbot-epoch-handle.repository.js';
+import { ChatbotMetricsService } from './modules/chatbot/chatbot-metrics.service.js';
 import { ChatbotQuotaRepository } from './modules/chatbot/chatbot-quota.repository.js';
 import { ChatbotToolsExecutor } from './modules/chatbot/chatbot-tools.executor.js';
 import { ChatbotService } from './modules/chatbot/chatbot.service.js';
@@ -598,6 +599,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     sessionCookieName: csrf.cookieNames.sessionCookieName,
     createBookingDraft: (input) => chatbotConfirmationService.createBookingDraft(input),
   });
+  const chatbotMetricsService = new ChatbotMetricsService(db.prisma);
   apiRouter.use(
     createChatbotRouter({
       authzDeps,
@@ -630,6 +632,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
             ipAddress: req.ip,
             correlationId,
           }),
+        queryMetrics: (input) => chatbotMetricsService.queryMetrics(input),
       },
     }),
   );
