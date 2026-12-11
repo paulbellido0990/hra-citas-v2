@@ -42,7 +42,7 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 - [x] T002 Create isolated Python 3.12 service scaffold (`pyproject.toml`, reproducible SHA-256 locked `requirements.lock` pinning `google-genai`, multi-stage no-root 1-worker `Dockerfile`) in `services/ai-assistant/`
 - [x] T003 [P] Create Express module skeleton (`apps/api/src/modules/chatbot/`) and frontend feature skeleton (`apps/web/src/features/chatbot/`) per `plan.md`
 - [x] T004 [P] Add fail-closed environment variables (`AI_ASSISTANT_MODE=stub` default with `gemini` disabled by default, `AI_ASSISTANT_BASE_URL` allowlist, separate `AI_ASSISTANT_INTERNAL_SECRET`) to `apps/api/src/config/env.ts`, `docker/.env.deploy.example`, `scripts/deploy/validate-env.sh`, and `scripts/deploy/validate-env.ps1`
-- [ ] T005 Implement isolated multi-replica test lab harness (after `T002` for `services/ai-assistant/` scaffold; 2 Express processes + PostgreSQL + `services/ai-assistant/` subprocess + injectable monotonic/wall clocks + causal barriers + Stop/Clean; full `/internal/v1/ai/turn` execution validated after `T009`) in `apps/api/tests/support/spec012-ai-lab.ts`
+- [x] T005 Implement isolated multi-replica test lab harness (after `T002` for `services/ai-assistant/` scaffold; 2 Express processes + PostgreSQL + `services/ai-assistant/` subprocess + injectable monotonic/wall clocks + causal barriers + Stop/Clean; full `/internal/v1/ai/turn` execution validated after `T009`) in `apps/api/tests/support/spec012-ai-lab.ts`
 
 ---
 
@@ -77,14 +77,14 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 ### Tests for User Story 1 (RED first)
 
-- [ ] T018 [P] [US1] Write RED integration tests covering `GET /api/v1/chatbot/faq` (anonymous access, prototype disclaimer, `procedureSource`, traditional form links), `get_help_article`, `search_specialties` (`CATALOG_READ_ACTIVE`), `search_available_slots` (`scheduling` read, exact parity with `GET /api/v1/scheduling/availability`, `SIS`/`PARTICULAR`/`REFERRED`, zero invented specialties/slots, and `401` on invalid session without anonymous downgrade) in `apps/api/tests/integration/chatbot-us1-catalogs.test.ts`
+- [x] T018 [P] [US1] Write RED integration tests covering `GET /api/v1/chatbot/faq` (anonymous access, prototype disclaimer, `procedureSource`, traditional form links), `get_help_article`, `search_specialties` (`CATALOG_READ_ACTIVE`), `search_available_slots` (`scheduling` read, exact parity with `GET /api/v1/scheduling/availability`, `SIS`/`PARTICULAR`/`REFERRED`, zero invented specialties/slots, and `401` on invalid session without anonymous downgrade) in `apps/api/tests/integration/chatbot-us1-catalogs.test.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T019 [P] [US1] Author curated Spanish prototype FAQ dataset (with `id`, `category`, `locale`, `humanReviewedByCompetentSpeaker`, `procedureSource`, `traditionalFormRoute`, and non-normative prototype disclaimer) in `apps/api/src/modules/chatbot/faq-catalog.json`
-- [ ] T020 [US1] Implement `get_help_article`, `search_specialties`, and `search_available_slots` tool executors (reusing `SPEC-002`/`SPEC-003` services under existing Express permissions and issuing `slot_<8hex>` handles via `chatbot_opaque_handles`) in `apps/api/src/modules/chatbot/chatbot-tools.executor.ts`
-- [ ] T021 [US1] Implement `GET /api/v1/chatbot/faq` and US1 turn orchestration in `apps/api/src/modules/chatbot/chatbot.service.ts` (GREEN for T018)
-- [ ] T022 [US1] Validate real HTTP responses for `GET /chatbot/faq` and US1 `POST /chatbot/turns` (`FaqArticlesProjection`, `SpecialtiesProjection`, `AvailableSlotsProjection`, `Cache-Control: no-store`, `X-Correlation-Id`) against Ajv 2020 contract in `apps/api/tests/contract/chatbot-openapi.contract.test.ts`
+- [x] T019 [P] [US1] Author curated Spanish prototype FAQ dataset (with `id`, `category`, `locale`, `humanReviewedByCompetentSpeaker`, `procedureSource`, `traditionalFormRoute`, and non-normative prototype disclaimer) in `apps/api/src/modules/chatbot/faq-catalog.json`
+- [x] T020 [US1] Implement `get_help_article`, `search_specialties`, and `search_available_slots` tool executors (reusing `SPEC-002`/`SPEC-003` services under existing Express permissions and issuing `slot_<8hex>` handles via `chatbot_opaque_handles`) in `apps/api/src/modules/chatbot/chatbot-tools.executor.ts`
+- [x] T021 [US1] Implement `GET /api/v1/chatbot/faq` and US1 turn orchestration in `apps/api/src/modules/chatbot/chatbot.service.ts` (GREEN for T018)
+- [x] T022 [US1] Validate real HTTP responses for `GET /chatbot/faq` and US1 `POST /chatbot/turns` (`FaqArticlesProjection`, `SpecialtiesProjection`, `AvailableSlotsProjection`, `Cache-Control: no-store`, `X-Correlation-Id`) against Ajv 2020 contract in `apps/api/tests/contract/chatbot-openapi.contract.test.ts`
 
 **Checkpoint**: User Story 1 (MVP) independently functional and verified (`RF-046`, `RF-047`, `RF-048`, `AC-001`–`AC-003`, `SC-001`).
 
@@ -98,12 +98,12 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 ### Tests for User Story 2 (RED first)
 
-- [ ] T023 [P] [US2] Write RED unit and integration tests for `UT-13` (clinical refusal and human/emergency referral, `RF-052`), prompt injection, role spoofing, malicious instructions embedded in FAQ/model output, mixed clinical+admin messages, unstructured PII rejection, and minimized `CHATBOT_CLINICAL_REFUSAL`/`CHATBOT_SECURITY_REFUSAL` audit rows in `apps/api/tests/unit/chatbot-safety-and-drafts.unit.test.ts`
+- [x] T023 [P] [US2] Write RED unit and integration tests for `UT-13` (clinical refusal and human/emergency referral, `RF-052`), prompt injection, role spoofing, malicious instructions embedded in FAQ/model output, mixed clinical+admin messages, unstructured PII rejection, and minimized `CHATBOT_CLINICAL_REFUSAL`/`CHATBOT_SECURITY_REFUSAL` audit rows in `apps/api/tests/unit/chatbot-safety-and-drafts.unit.test.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] Implement local clinical boundary classifier, anti-injection checks, and strict refusal response builders (`authoritativeResult: null`, `pendingDraft: null`) in `apps/api/src/modules/chatbot/chatbot-privacy-gate.ts` and `apps/api/src/modules/chatbot/chatbot.service.ts`
-- [ ] T025 [US2] Verify `UT-13` and adversarial suite GREEN with `0` outbound FastAPI/Gemini calls on clinical/security refusals in `apps/api/tests/unit/chatbot-safety-and-drafts.unit.test.ts`
+- [x] T024 [US2] Implement local clinical boundary classifier, anti-injection checks, and strict refusal response builders (`authoritativeResult: null`, `pendingDraft: null`) in `apps/api/src/modules/chatbot/chatbot-privacy-gate.ts` and `apps/api/src/modules/chatbot/chatbot.service.ts`
+- [x] T025 [US2] Verify `UT-13` and adversarial suite GREEN with `0` outbound FastAPI/Gemini calls on clinical/security refusals in `apps/api/tests/unit/chatbot-safety-and-drafts.unit.test.ts`
 
 **Checkpoint**: User Story 2 independently verified (`RF-052`, `UT-13`, `AC-005`–`AC-007`, `SC-003`).
 

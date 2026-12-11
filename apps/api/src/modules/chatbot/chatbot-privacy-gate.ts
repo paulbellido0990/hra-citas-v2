@@ -254,6 +254,12 @@ export function evaluatePrivacyAndReconstruct(input: PrivacyGateInput): PrivacyG
     /\b(mis\s+referencias|referencias\s+propias|ver\s+mis\s+referencias)\b/i.test(normalized)
   ) {
     topic = 'REFERRALS';
+  } else if (
+    /\b(especialidad|especialidades)\b/i.test(normalized) &&
+    !/\b(cupo|cupos)\b/i.test(normalized) &&
+    !validatedParams.specialtyCode
+  ) {
+    topic = 'SPECIALTIES';
   } else if (/\b(cupo|cupos|disponibilidad|disponibles?)\b/i.test(normalized)) {
     topic = 'SLOTS';
   } else if (/\b(especialidad|especialidades)\b/i.test(normalized)) {

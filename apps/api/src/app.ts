@@ -47,8 +47,13 @@ import { createDniLookupRouter } from './modules/hospital-records/dni-lookup.rou
 import { DniLookupService } from './modules/hospital-records/dni-lookup.service.js';
 import { DniProvenanceService } from './modules/hospital-records/dni-provenance.service.js';
 import { DniQuotaRepository } from './modules/hospital-records/dni-quota.repository.js';
+import { AiAdapterClient } from './modules/chatbot/ai-adapter.client.js';
 import { ChatbotEpochHandleRepository } from './modules/chatbot/chatbot-epoch-handle.repository.js';
+import { ChatbotQuotaRepository } from './modules/chatbot/chatbot-quota.repository.js';
+import { ChatbotToolsExecutor } from './modules/chatbot/chatbot-tools.executor.js';
+import { ChatbotService } from './modules/chatbot/chatbot.service.js';
 import { createChatbotRouter } from './modules/chatbot/chatbot.routes.js';
+import { FaqCatalogService } from './modules/chatbot/faq-catalog.service.js';
 import { NotificationConsentService } from './modules/patient-portal/notification-consent.service.js';
 import { PatientPortalSummaryService } from './modules/patient-portal/patient-portal-summary.service.js';
 import { createPatientPortalRouter } from './modules/patient-portal/patient-portal.routes.js';
@@ -561,10 +566,44 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     }),
   );
   const chatbotEpochHandleRepo = new ChatbotEpochHandleRepository(db.prisma);
+  const chatbotFaqService = new FaqCatalogService();
+  const chatbotQuotaRepo = new ChatbotQuotaRepository(db.prisma);
+  const chatbotToolsExecutor = new ChatbotToolsExecutor(
+    db.prisma,
+    chatbotFaqService,
+    chatbotEpochHandleRepo,
+  );
+  const chatbotService = new ChatbotService({
+    env,
+    prisma: db.prisma,
+    auditRepository,
+    abuseProtection,
+    sessionService,
+    faqService: chatbotFaqService,
+    epochHandleRepo: chatbotEpochHandleRepo,
+    quotaRepo: chatbotQuotaRepo,
+    toolsExecutor: chatbotToolsExecutor,
+    aiClient: AiAdapterClient.fromEnv(env),
+    sessionCookieName: csrf.cookieNames.sessionCookieName,
+  });
   apiRouter.use(
     createChatbotRouter({
       authzDeps,
       epochHandleRepo: chatbotEpochHandleRepo,
+      handlers: {
+        listFaq: (input) => chatbotService.listFaq(input),
+        processTurn: ({ req, body, correlationId }) =>
+          chatbotService.processTurn({
+            session: req.authSession!,
+            rawSessionCookie:
+              typeof req.cookies?.[csrf.cookieNames.sessionCookieName] === 'string'
+                ? (req.cookies[csrf.cookieNames.sessionCookieName] as string)
+                : undefined,
+            ipAddress: req.ip,
+            body,
+            correlationId,
+          }),
+      },
     }),
   );
   if (options.mountApiRoutes) {

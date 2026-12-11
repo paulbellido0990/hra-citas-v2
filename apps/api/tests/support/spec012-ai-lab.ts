@@ -357,12 +357,18 @@ export async function startSpec012AiLab(options: Spec012LabOptions = {}): Promis
       throw new Error(`Patient login failed (${loginRes.status}): ${await loginRes.text()}`);
     }
     for (const [k, v] of parseSetCookie(loginRes.headers.getSetCookie())) cookies.set(k, v);
+    const csrfRes = await fetch(`${api1Url}/api/v1/auth/csrf-token`, {
+      headers: {
+        cookie: Array.from(cookies.entries())
+          .map(([k, v]) => `${k}=${v}`)
+          .join('; '),
+        origin: LAB_ORIGIN,
+      },
+    });
+    for (const [k, v] of parseSetCookie(csrfRes.headers.getSetCookie())) cookies.set(k, v);
     const cookieHeader = Array.from(cookies.entries())
       .map(([k, v]) => `${k}=${v}`)
       .join('; ');
-    const csrfRes = await fetch(`${api1Url}/api/v1/auth/csrf-token`, {
-      headers: { cookie: cookieHeader, origin: LAB_ORIGIN },
-    });
     const csrfBody = (await csrfRes.json()) as { csrfToken: string };
     return { cookieHeader, csrfToken: csrfBody.csrfToken, accountId: account.id, email };
   };
@@ -450,14 +456,19 @@ export async function startSpec012AiLab(options: Spec012LabOptions = {}): Promis
       throw new Error(`Admin MFA failed (${mfaRes.status}): ${await mfaRes.text()}`);
     }
     for (const [k, v] of parseSetCookie(mfaRes.headers.getSetCookie())) cookies.set(k, v);
+    const csrf2Res = await fetch(`${api1Url}/api/v1/auth/csrf-token`, {
+      headers: {
+        cookie: Array.from(cookies.entries())
+          .map(([k, v]) => `${k}=${v}`)
+          .join('; '),
+        origin: LAB_ORIGIN,
+      },
+    });
+    for (const [k, v] of parseSetCookie(csrf2Res.headers.getSetCookie())) cookies.set(k, v);
     const cookieHeader = Array.from(cookies.entries())
       .map(([k, v]) => `${k}=${v}`)
       .join('; ');
-    const csrf2 = (await (
-      await fetch(`${api1Url}/api/v1/auth/csrf-token`, {
-        headers: { cookie: cookieHeader, origin: LAB_ORIGIN },
-      })
-    ).json()) as { csrfToken: string };
+    const csrf2 = (await csrf2Res.json()) as { csrfToken: string };
     return { cookieHeader, csrfToken: csrf2.csrfToken, accountId: account.id, email };
   };
 
