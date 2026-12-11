@@ -94,8 +94,8 @@ class StubModelAdapter:
 
         if topic == "SPECIALTIES" and "search_specialties" in allowed:
             args = {}
-            if q.normalizedTerms:
-                args["queryTerm"] = q.normalizedTerms[0]
+            if q.validatedParams.specialtyCode:
+                args["queryTerm"] = q.validatedParams.specialtyCode.lower()
             return InternalTurnResponse(
                 dispatchStatus="NOT_DISPATCHED",
                 operationalMode="stub",

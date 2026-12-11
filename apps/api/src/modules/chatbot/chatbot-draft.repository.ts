@@ -6,6 +6,9 @@ import type {
   PrismaClient,
 } from '../../generated/prisma/client.js';
 import type { ChatbotEpochHandleRepository } from './chatbot-epoch-handle.repository.js';
+import type { ValidatedSessionContext } from '../auth/session.service.js';
+import { authorizeInTransaction } from '../access-control/transactional-authz.js';
+import { appointmentPermission } from '../appointments/appointment-authz.js';
 
 export function sha256CanonicalJson(value: unknown): string {
   const canonical = canonicalize(value);
@@ -62,6 +65,7 @@ export class ChatbotDraftRepository {
   ) {}
 
   async createDraft(params: {
+    session: ValidatedSessionContext;
     actorAccountId: string;
     sessionId: string;
     expectedEpoch: bigint;
@@ -74,6 +78,15 @@ export class ChatbotDraftRepository {
     const summarySha256 = sha256CanonicalJson(params.visibleSummary);
 
     return this.prisma.$transaction(async (tx) => {
+      await authorizeInTransaction(
+        tx,
+        { session: params.session },
+        params.operationType === 'CONFIRM_APPOINTMENT'
+          ? appointmentPermission.bookOwn
+          : appointmentPermission.cancelOwn,
+        () => new Date(),
+        { requireMfa: false },
+      );
       const currentEpoch = await this.epochHandleRepo.lockAndGetEpoch(tx, params.sessionId);
       if (currentEpoch !== params.expectedEpoch) {
         return null;

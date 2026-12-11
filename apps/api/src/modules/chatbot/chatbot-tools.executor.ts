@@ -1,8 +1,12 @@
 import type { PrismaClient } from '../../generated/prisma/client.js';
-import { hasHraPermission, CATALOG_READ_ACTIVE } from '../access-control/rbac-policy.js';
 import type { ValidatedSessionContext } from '../auth/session.service.js';
 import type { ChatbotEpochHandleRepository } from './chatbot-epoch-handle.repository.js';
 import type { FaqCatalogService, FaqCategory, FaqLocale } from './faq-catalog.service.js';
+import type { SpecialtyService } from '../catalogs/specialty.service.js';
+import { authorizeInTransaction } from '../access-control/transactional-authz.js';
+import { listAvailability } from '../medical-schedules/availability.service.js';
+import { schedulingPermission } from '../medical-schedules/scheduling-authz.js';
+import { z } from 'zod';
 
 export type AppointmentModality = 'SIS' | 'PARTICULAR' | 'REFERRED';
 
@@ -24,15 +28,8 @@ export class ChatbotToolsExecutor {
     private readonly prisma: PrismaClient,
     private readonly faqService: FaqCatalogService,
     private readonly epochHandleRepo: ChatbotEpochHandleRepository,
+    private readonly specialtyService: SpecialtyService,
   ) {}
-
-  private async loadPermissionGrants(roles: ValidatedSessionContext['roles']) {
-    const rows = await this.prisma.rolePermission.findMany({
-      where: { role: { code: { in: roles } } },
-      select: { permission: { select: { resource: true, action: true } } },
-    });
-    return rows.map((r) => r.permission);
-  }
 
   async loadActiveSpecialtyMap(): Promise<Map<string, string>> {
     const rows = await this.prisma.specialty.findMany({
@@ -92,134 +89,100 @@ export class ChatbotToolsExecutor {
     }
 
     if (toolName === 'search_specialties') {
-      const grants = await this.loadPermissionGrants(session.roles);
-      if (!hasHraPermission(grants, CATALOG_READ_ACTIVE.resource, CATALOG_READ_ACTIVE.action)) {
-        return {
-          allowed: false,
-          deniedCode: 'FORBIDDEN',
-          authoritativeResult: null,
-          procedureSource: null,
-        };
-      }
-      const queryTerm = typeof args.queryTerm === 'string' ? args.queryTerm.toLowerCase() : '';
-      const allActive = await this.prisma.specialty.findMany({
-        where: { isActive: true },
-        orderBy: { name: 'asc' },
-        take: 30,
-        select: { id: true, code: true, name: true },
-      });
-      const filtered = queryTerm
-        ? allActive.filter(
-            (s) =>
-              s.name
-                .normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '')
-                .toLowerCase()
-                .includes(queryTerm) || s.code.toLowerCase().includes(queryTerm),
-          )
-        : allActive;
-      const items = (filtered.length > 0 ? filtered : allActive).slice(0, 30);
+      const page = await this.specialtyService.listActive(
+        { session },
+        {
+          search: typeof args.queryTerm === 'string' ? args.queryTerm : undefined,
+          limit: 30,
+        },
+      );
       return {
         allowed: true,
         authoritativeResult: {
           kind: 'SPECIALTIES',
-          items,
+          items: page.items.map(({ id, code, name }) => ({ id, code, name })),
         },
-        procedureSource: 'Catálogo Oficial de Especialidades Activas (Express / SPEC-002)',
+        procedureSource: 'Cat?logo de Especialidades Activas (Express / SPEC-002)',
       };
     }
 
     if (toolName === 'search_available_slots') {
-      const grants = await this.loadPermissionGrants(session.roles);
-      if (
-        !hasHraPermission(grants, 'scheduling', 'read') &&
-        !hasHraPermission(grants, 'medical_schedules', 'read') &&
-        !hasHraPermission(grants, CATALOG_READ_ACTIVE.resource, CATALOG_READ_ACTIVE.action)
-      ) {
-        return {
-          allowed: false,
-          deniedCode: 'FORBIDDEN',
-          authoritativeResult: null,
-          procedureSource: null,
-        };
-      }
-      const specialtyCode =
-        typeof args.specialtyCode === 'string' ? args.specialtyCode.toUpperCase() : '';
-      const fromDateRaw = typeof args.fromDate === 'string' ? args.fromDate : '';
-      const modality: AppointmentModality =
-        args.modality === 'PARTICULAR' || args.modality === 'REFERRED' ? args.modality : 'SIS';
-
-      const establishment = await this.prisma.hraEstablishment.findFirst({
-        select: { name: true },
+      const query = z
+        .strictObject({
+          specialtyCode: z.string().regex(/^[A-Z0-9_-]{2,32}$/),
+          fromDate: z.iso.date(),
+          toDate: z.iso.date().optional(),
+          modality: z.enum(['SIS', 'PARTICULAR', 'REFERRED']).default('SIS'),
+        })
+        .parse(args);
+      const start = Date.parse(query.fromDate);
+      const end = Date.parse(query.toDate ?? query.fromDate);
+      if (end < start || end - start > 14 * 86_400_000) throw new Error('INVALID_DATE_RANGE');
+      const result = await this.prisma.$transaction(async (tx) => {
+        await authorizeInTransaction(tx, { session }, schedulingPermission.read, () => new Date(), {
+          requireMfa: false,
+        });
+        const establishment = await tx.hraEstablishment.findUnique({
+          where: { singletonKey: 1 },
+          select: { id: true, name: true },
+        });
+        const specialty = establishment
+          ? await tx.specialty.findFirst({
+              where: {
+                establishmentId: establishment.id,
+                isActive: true,
+                codeNormalized: query.specialtyCode,
+              },
+              select: { id: true },
+            })
+          : null;
+        const items = [];
+        if (specialty) {
+          for (let day = start; day <= end && items.length < 20; day += 86_400_000) {
+            const page = await listAvailability(tx, new Date(), {
+              specialtyId: specialty.id,
+              date: new Date(day).toISOString().slice(0, 10),
+              limit: 20 - items.length,
+            });
+            items.push(...page.items);
+          }
+        }
+        return { establishmentName: establishment?.name ?? 'Hospital Regional de Ayacucho', items };
       });
-      const specialty = await this.prisma.specialty.findFirst({
-        where: { isActive: true, code: { equals: specialtyCode, mode: 'insensitive' } },
-        select: { id: true, name: true },
-      });
-      if (!specialty) {
-        return {
-          allowed: true,
-          authoritativeResult: {
-            kind: 'AVAILABLE_SLOTS',
-            establishmentName: establishment?.name ?? 'Hospital Regional de Ayacucho',
-            items: [],
-          },
-          procedureSource: 'API Autoritativa de Disponibilidad (Express / SPEC-003)',
-        };
-      }
-
-      const startFrom = /^\d{4}-\d{2}-\d{2}$/.test(fromDateRaw)
-        ? new Date(`${fromDateRaw}T00:00:00.000Z`)
-        : new Date();
-      const endTo = new Date(startFrom.getTime() + 14 * 24 * 60 * 60 * 1000);
-
-      const slots = await this.prisma.availabilitySlot.findMany({
-        where: {
-          specialtyId: specialty.id,
-          startsAt: { gte: startFrom, lte: endTo },
-          suppression: null,
-          schedule: { state: 'PUBLISHED' },
-          appointmentAssignments: {
-            none: { appointment: { state: 'CONFIRMED' } },
-          },
-        },
-        orderBy: { startsAt: 'asc' },
-        take: 20,
-        include: {
-          physician: { select: { displayName: true } },
-          room: { select: { name: true } },
-        },
-      });
-
       const items = [];
-      for (const s of slots) {
+      for (const slot of result.items) {
         const handle = await this.epochHandleRepo.issueHandle({
           actorAccountId: session.accountId,
           sessionId: session.sessionId,
           expectedEpoch: sessionEpoch,
           resourceType: 'SLOT',
-          resourceId: s.id,
+          resourceId: slot.id,
         });
-        if (!handle) break;
+        if (!handle)
+          return {
+            allowed: false,
+            deniedCode: 'UNAUTHENTICATED',
+            authoritativeResult: null,
+            procedureSource: null,
+          };
         items.push({
           opaqueHandle: handle,
-          slotId: s.id,
-          specialtyName: specialty.name,
-          physicianOrRoom: s.physician?.displayName ?? s.room?.name ?? null,
-          startsAt: s.startsAt.toISOString(),
-          endsAt: s.endsAt.toISOString(),
-          modality,
+          slotId: slot.id,
+          specialtyName: slot.specialtyName,
+          physicianOrRoom: slot.physicianName,
+          startsAt: slot.startsAt,
+          endsAt: slot.endsAt,
+          modality: query.modality,
         });
       }
-
       return {
         allowed: true,
         authoritativeResult: {
           kind: 'AVAILABLE_SLOTS',
-          establishmentName: establishment?.name ?? 'Hospital Regional de Ayacucho',
+          establishmentName: result.establishmentName,
           items,
         },
-        procedureSource: 'API Autoritativa de Disponibilidad (Express / SPEC-003)',
+        procedureSource: 'API de Disponibilidad (Express / SPEC-003)',
       };
     }
 

@@ -138,6 +138,15 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
         items: Array<{ opaqueHandle: string; slotId: string }>;
       };
     };
+    const apiResponse = await fetch(
+      `${lab.api1Url}/api/v1/scheduling/availability?date=${dateIso}&specialtyId=${slotRow.specialtyId}&limit=20`,
+      { headers: { cookie: patientA.cookieHeader } },
+    );
+    expect(apiResponse.status).toBe(200);
+    const apiOffer = (await apiResponse.json()) as { items: Array<{ id: string }> };
+    expect(slotsBody.authoritativeResult.items.map((slot) => slot.slotId)).toEqual(
+      apiOffer.items.map((slot) => slot.id),
+    );
     const found = slotsBody.authoritativeResult.items.find((s) => s.slotId === bookableSlotId);
     expect(found).toBeDefined();
 
@@ -250,6 +259,10 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
     expect(confirmed.operationType).toBe('CONFIRM_APPOINTMENT');
     expect(confirmed.authoritativeStatus).toBe('CONFIRMED');
     expect(confirmed.ticketCode).toBeTruthy();
+    const actualTicket = await lab.db.prisma.appointmentTicket.findUnique({
+      where: { id: confirmed.ticketCode },
+    });
+    expect(actualTicket).not.toBeNull();
 
     // Verify params_json purged to NULL on CONSUMED draft
     const consumedRow = await lab.db.prisma.chatbotActionDraft.findUniqueOrThrow({
@@ -279,6 +292,7 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
     );
     expect(replayRes.status).toBe(201);
     expect(replayRes.headers.get('idempotency-replayed')).toBe('true');
+    expect(await replayRes.json()).toEqual(confirmed);
     expect(await lab.db.prisma.appointment.count()).toBe(beforeCount + 1);
 
     // Owner reads own appointments via chatbot -> gets appt_<8hex>, creates cancel draft & confirms 200
@@ -344,6 +358,37 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
     expect(cancelConfirm.status).toBe(200);
     const cancelledBody = (await cancelConfirm.json()) as { authoritativeStatus: string };
     expect(cancelledBody.authoritativeStatus).toBe('CANCELLED');
+    const replayOptions = {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: LAB_ORIGIN,
+        cookie: patientA.cookieHeader,
+        'x-csrf-token': patientA.csrfToken,
+        'idempotency-key': idemKey,
+      },
+      body: JSON.stringify({
+        humanConfirmed: true,
+        paramsSha256: draftBody.pendingDraft.paramsSha256,
+        summarySha256: draftBody.pendingDraft.summarySha256,
+      }),
+    };
+    const replayAfterCancellation = await fetch(
+      `${lab.api2Url}/api/v1/chatbot/confirmations/${draftBody.pendingDraft.draftId}`,
+      replayOptions,
+    );
+    expect(replayAfterCancellation.status).toBe(201);
+    expect(await replayAfterCancellation.json()).toEqual(confirmed);
+    await fetch(`${lab.api1Url}/api/v1/chatbot/session/clear`, {
+      method: 'POST',
+      headers: replayOptions.headers,
+    });
+    const replayAfterClear = await fetch(
+      `${lab.api2Url}/api/v1/chatbot/confirmations/${draftBody.pendingDraft.draftId}`,
+      replayOptions,
+    );
+    expect(replayAfterClear.status).toBe(409);
+    expect((await replayAfterClear.json()).code).toBe('DRAFT_INVALIDATED');
   });
 
   it('invalidates PENDING drafts and opaque handles immediately on POST /chatbot/session/clear', async () => {

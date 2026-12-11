@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { appointmentPermission } from '../appointments/appointment-authz.js';
+import { authorizeInTransaction } from '../access-control/transactional-authz.js';
 import {
   AuditAction,
   type AppointmentModality,
   type PrismaClient,
 } from '../../generated/prisma/client.js';
 import { HttpError } from '../../shared/http/errors.js';
-import { withHraWriteGate } from '../appointments/appointment-transaction.js';
+import { runAppointmentTransaction } from '../appointments/appointment-transaction.js';
 import { confirmAppointment, linkedPatient } from '../appointments/booking.service.js';
 import { changeOwnAppointment, ownedAppointment } from '../appointments/lifecycle.service.js';
-import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import type { NotificationSourceCapturePort } from '../../shared/notifications/source-capture.port.js';
 import type { AuditRepository } from '../audit/audit.repository.js';
 import type { ValidatedSessionContext } from '../auth/session.service.js';
@@ -49,11 +50,7 @@ function buildBookingSummary(params: {
  * inside a single `SPEC-004` `withHraWriteGate` ACID transaction (RF-049, RF-050).
  */
 export class ChatbotConfirmationService {
-  private readonly clock: () => Date;
-
-  constructor(private readonly deps: ChatbotConfirmationServiceDeps) {
-    this.clock = deps.clock ?? (() => new Date());
-  }
+  constructor(private readonly deps: ChatbotConfirmationServiceDeps) {}
 
   async createBookingDraft(params: {
     session: ValidatedSessionContext;
@@ -102,6 +99,7 @@ export class ChatbotConfirmationService {
     };
 
     const created = await this.deps.draftRepo.createDraft({
+      session: params.session,
       actorAccountId: params.session.accountId,
       sessionId: params.session.sessionId,
       expectedEpoch: params.sessionEpoch,
@@ -205,8 +203,9 @@ export class ChatbotConfirmationService {
       expectedVersion: appt.version,
     };
 
-    const epoch = await this.deps.epochHandleRepo.getCurrentEpoch(params.session.sessionId);
+    const epoch = resolved.sessionEpoch;
     const created = await this.deps.draftRepo.createDraft({
+      session: params.session,
       actorAccountId: params.session.accountId,
       sessionId: params.session.sessionId,
       expectedEpoch: epoch,
@@ -246,150 +245,93 @@ export class ChatbotConfirmationService {
     ipAddress?: string | null;
     correlationId: string;
   }): Promise<{ status: number; body: unknown; idempotencyReplayed?: boolean }> {
-    const now = this.clock();
-
     try {
-      return await withHraWriteGate(this.deps.prisma, async () => {
-        return this.deps.prisma.$transaction(async (tx) => {
+      if (params.body.humanConfirmed !== true)
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Se requiere confirmaci?n humana.');
+      const initial = await this.deps.prisma.chatbotActionDraft.findUnique({
+        where: { id: params.draftId },
+        select: { operationType: true },
+      });
+      if (!initial) throw new HttpError(404, 'DRAFT_NOT_FOUND', 'Borrador no encontrado.');
+      const booking = initial.operationType === 'CONFIRM_APPOINTMENT';
+      const permission = booking ? appointmentPermission.bookOwn : appointmentPermission.cancelOwn;
+      const result = await runAppointmentTransaction({
+        prisma: this.deps.prisma,
+        audit: this.deps.auditRepository,
+        actor: { session: params.session, ipAddress: params.ipAddress ?? undefined },
+        permission,
+        requireMfa: false,
+        operation: 'confirmChatbotDraft',
+        action: AuditAction.CHATBOT_ACTION_CONFIRMED,
+        suppliedKey: params.idempotencyKey,
+        intent: { draftId: params.draftId, ...params.body },
+        sourceCapture: this.deps.notificationSource,
+        authorizeObject: async (context) => {
+          const { tx } = context;
           const currentEpoch = await this.deps.epochHandleRepo.lockAndGetEpoch(
             tx,
             params.session.sessionId,
           );
           const draft = await this.deps.draftRepo.lockDraftForConfirmation(tx, params.draftId);
-          if (!draft) {
-            return {
-              status: 404,
-              body: {
-                code: 'DRAFT_NOT_FOUND',
-                message: 'Borrador no encontrado.',
-                correlationId: params.correlationId,
-              },
-            };
-          }
-
+          if (!draft) throw new HttpError(404, 'DRAFT_NOT_FOUND', 'Borrador no encontrado.');
           if (
             draft.actor_account_id !== params.session.accountId ||
             draft.session_id !== params.session.sessionId
-          ) {
-            return {
-              status: 403,
-              body: {
-                code: 'FORBIDDEN',
-                message: 'El borrador pertenece a otro actor o sesión.',
-                correlationId: params.correlationId,
-              },
-            };
-          }
-
-          // Authorized idempotent replay for already CONSUMED draft
-          if (draft.status === 'CONSUMED') {
-            if (
-              draft.idempotency_key === params.idempotencyKey &&
-              draft.params_sha256 === params.body.paramsSha256 &&
-              draft.summary_sha256 === params.body.summarySha256 &&
-              draft.resulting_appointment_id
-            ) {
-              const existingAppt = await tx.appointment.findUnique({
-                where: { id: draft.resulting_appointment_id },
-                include: {
-                  assignments: {
-                    orderBy: { ordinal: 'desc' },
-                    take: 1,
-                    include: { ticket: true },
-                  },
-                },
-              });
-              if (draft.operation_type === 'CONFIRM_APPOINTMENT') {
-                return {
-                  status: 201,
-                  idempotencyReplayed: true,
-                  body: {
-                    operationType: 'CONFIRM_APPOINTMENT',
-                    authoritativeStatus: 'CONFIRMED',
-                    appointmentId: draft.resulting_appointment_id,
-                    ticketCode: existingAppt?.assignments[0]?.ticket?.id
-                      ? `HRA-${existingAppt.assignments[0].ticket.id.slice(0, 8).toUpperCase()}`
-                      : 'HRA-REPLAY',
-                    occurredAt: (draft.consumed_at ?? now).toISOString(),
-                  },
-                };
-              }
-              return {
-                status: 200,
-                idempotencyReplayed: true,
-                body: {
-                  operationType: 'CANCEL_MY_APPOINTMENT',
-                  authoritativeStatus: 'CANCELLED',
-                  appointmentId: draft.resulting_appointment_id,
-                  occurredAt: (draft.consumed_at ?? now).toISOString(),
-                },
-              };
-            }
-            return {
-              status: 409,
-              body: {
-                code: 'DRAFT_ALREADY_CONSUMED',
-                message: 'El borrador ya fue consumido.',
-                correlationId: params.correlationId,
-              },
-            };
-          }
-
-          if (draft.status === 'INVALIDATED' || draft.session_epoch !== currentEpoch) {
-            return {
-              status: 409,
-              body: {
-                code: 'DRAFT_INVALIDATED',
-                message: 'El borrador fue invalidado por limpieza o cambio de sesión.',
-                correlationId: params.correlationId,
-              },
-            };
-          }
-
-          if (draft.status === 'EXPIRED' || draft.expires_at.getTime() <= now.getTime()) {
-            await this.deps.draftRepo.markDraftExpired(tx, draft.id);
-            return {
-              status: 409,
-              body: {
-                code: 'DRAFT_EXPIRED',
-                message: 'El borrador expiró (TTL 300 s). Genere un nuevo resumen.',
-                correlationId: params.correlationId,
-              },
-            };
-          }
-
+          )
+            throw new HttpError(403, 'FORBIDDEN', 'El borrador pertenece a otro actor o sesión.');
+          if (draft.status === 'INVALIDATED' || draft.session_epoch !== currentEpoch)
+            throw new HttpError(409, 'DRAFT_INVALIDATED', 'El borrador fue invalidado.');
+          const now =
+            this.deps.clock?.() ??
+            (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
+          context.now = now;
+          await authorizeInTransaction(tx, { session: params.session }, permission, () => now, {
+            requireMfa: false,
+          });
+          // Lock the live link and record before interpreting either a mutation or its receipt.
+          await tx.$queryRaw`SELECT l.account_id FROM account_hospital_links l JOIN hospital_records h ON h.id=l.hospital_record_id WHERE l.account_id=${params.session.accountId}::uuid FOR SHARE OF l,h`;
+          const patientId = await linkedPatient(tx, params.session.accountId);
           if (
             draft.params_sha256 !== params.body.paramsSha256 ||
-            draft.summary_sha256 !== params.body.summarySha256 ||
-            !draft.params_json
-          ) {
-            return {
-              status: 409,
-              body: {
-                code: 'DRAFT_PARAMS_MISMATCH',
-                message: 'Los parámetros o resumen del borrador no coinciden.',
-                correlationId: params.correlationId,
-              },
-            };
+            draft.summary_sha256 !== params.body.summarySha256
+          )
+            throw new HttpError(409, 'DRAFT_PARAMS_MISMATCH', 'El resumen no coincide.');
+          if (draft.status === 'CONSUMED') {
+            if (draft.idempotency_key !== params.idempotencyKey || !draft.resulting_appointment_id)
+              throw new HttpError(409, 'DRAFT_ALREADY_CONSUMED', 'El borrador ya fue consumido.');
+            await ownedAppointment(tx, patientId, draft.resulting_appointment_id);
+          } else {
+            if (draft.status === 'EXPIRED' || draft.expires_at <= now)
+              throw new HttpError(
+                409,
+                'DRAFT_EXPIRED',
+                'El borrador expir?. Genere un nuevo resumen.',
+              );
+            if (!draft.params_json)
+              throw new HttpError(409, 'DRAFT_INVALIDATED', 'El borrador no est? vigente.');
           }
-
-          const patientId = await linkedPatient(tx, params.session.accountId);
-          const est = await tx.hraEstablishment.findFirstOrThrow({ select: { id: true } });
-          const barrier = await acquireEligibilityBarrier(tx, 'SHARED');
-          const txContext = {
-            tx,
-            barrier,
-            now,
-            establishmentId: est.id,
-            sourceCapture: this.deps.notificationSource,
-          };
-
-          if (draft.operation_type === 'CONFIRM_APPOINTMENT') {
+          return { draft, patientId };
+        },
+        mutate: async (context, { draft, patientId }) => {
+          const { tx } = context;
+          if (draft.status !== 'PENDING' || !draft.params_json)
+            throw new HttpError(
+              409,
+              'DRAFT_ALREADY_CONSUMED',
+              'Falta evidencia de la respuesta original.',
+            );
+          let appointmentId: string;
+          let ticketCode: string | undefined;
+          if (booking) {
             const slotId = String(draft.params_json.slotId ?? '');
-            const modality = String(draft.params_json.modality ?? 'SIS') as AppointmentModality;
-
-            // Recompute live material summary to detect schedule/slot changes
-            const liveSlot = await tx.availabilitySlot.findUnique({
+            const modality = String(draft.params_json.modality ?? '') as AppointmentModality;
+            if (modality !== 'SIS' && modality !== 'PARTICULAR')
+              throw new HttpError(
+                422,
+                'UNSUPPORTED_SELF_SERVICE_MODALITY',
+                'La modalidad requiere atenci?n presencial.',
+              );
+            const slot = await tx.availabilitySlot.findUnique({
               where: { id: slotId },
               include: {
                 specialty: { select: { name: true } },
@@ -398,144 +340,66 @@ export class ChatbotConfirmationService {
                 schedule: { include: { establishment: { select: { name: true } } } },
               },
             });
-            if (!liveSlot) {
-              return {
-                status: 409,
-                body: {
-                  code: 'SLOT_UNAVAILABLE',
-                  message: 'El cupo ya no se encuentra disponible.',
-                  correlationId: params.correlationId,
-                },
-              };
-            }
-            const liveSummaryHash = sha256CanonicalJson(
-              buildBookingSummary({
-                establishmentName: liveSlot.schedule.establishment.name,
-                specialtyName: liveSlot.specialty.name,
-                physicianOrRoom: liveSlot.physician?.displayName ?? liveSlot.room?.name ?? null,
-                startsAt: liveSlot.startsAt,
-                modality,
-              }),
-            );
-            if (liveSummaryHash !== draft.summary_sha256) {
-              return {
-                status: 409,
-                body: {
-                  code: 'DRAFT_STALE_REQUIRES_NEW_SUMMARY',
-                  message: 'El resumen del cupo cambió; solicite un nuevo borrador.',
-                  correlationId: params.correlationId,
-                },
-              };
-            }
-
-            if (modality !== 'SIS' && modality !== 'PARTICULAR') {
-              return {
-                status: 422,
-                body: {
-                  code: 'UNSUPPORTED_SELF_SERVICE_MODALITY',
-                  message: 'La modalidad indicada requiere atención presencial asistida.',
-                  correlationId: params.correlationId,
-                },
-              };
-            }
-
-            const booked = await confirmAppointment(txContext, {
+            if (!slot) throw new HttpError(409, 'SLOT_UNAVAILABLE', 'El cupo no est? disponible.');
+            const summary = buildBookingSummary({
+              establishmentName: slot.schedule.establishment.name,
+              specialtyName: slot.specialty.name,
+              physicianOrRoom: slot.physician?.displayName ?? slot.room?.name ?? null,
+              startsAt: slot.startsAt,
+              modality,
+            });
+            if (sha256CanonicalJson(summary) !== draft.summary_sha256)
+              throw new HttpError(
+                409,
+                'DRAFT_STALE_REQUIRES_NEW_SUMMARY',
+                'El resumen cambi?. Genere un nuevo borrador.',
+              );
+            const booked = await confirmAppointment(context, {
               patientId,
               slotId,
               modality,
               channel: 'OWN',
               actorAccountId: params.session.accountId,
             });
-            const ticketCode = `HRA-${booked.ticketId.slice(0, 8).toUpperCase()}`;
-
-            await this.deps.draftRepo.markDraftConsumed(tx, {
-              draftId: draft.id,
-              idempotencyKey: params.idempotencyKey,
-              resultingAppointmentId: booked.appointmentId,
-            });
-
-            await this.deps.auditRepository.recordSuccessInTransaction(tx, {
-              action: AuditAction.CHATBOT_ACTION_CONFIRMED,
-              targetResource: 'appointment',
-              targetId: booked.appointmentId,
-              actorAccountId: params.session.accountId,
-              reasonCode: 'CONFIRM_APPOINTMENT',
-              ipAddress: params.ipAddress,
-              correlationId: params.correlationId,
-              metadata: { scope: 'appointments' },
-            });
-
-            return {
-              status: 201,
-              body: {
-                operationType: 'CONFIRM_APPOINTMENT',
-                authoritativeStatus: 'CONFIRMED',
-                appointmentId: booked.appointmentId,
-                ticketCode,
-                occurredAt: now.toISOString(),
-              },
-            };
+            appointmentId = booked.appointmentId;
+            ticketCode = booked.ticketId;
+          } else {
+            appointmentId = String(draft.params_json.appointmentId ?? '');
+            const owned = await ownedAppointment(tx, patientId, appointmentId);
+            await changeOwnAppointment(
+              context,
+              owned,
+              params.session.accountId,
+              Number(draft.params_json.expectedVersion),
+              undefined,
+            );
           }
-
-          // CANCEL_MY_APPOINTMENT
-          const appointmentId = String(draft.params_json.appointmentId ?? '');
-          const expectedVersion = Number(draft.params_json.expectedVersion ?? 0);
-          const owned = await ownedAppointment(tx, patientId, appointmentId);
-          await changeOwnAppointment(
-            txContext,
-            owned,
-            params.session.accountId,
-            expectedVersion,
-            undefined,
-          );
-
           await this.deps.draftRepo.markDraftConsumed(tx, {
             draftId: draft.id,
             idempotencyKey: params.idempotencyKey,
             resultingAppointmentId: appointmentId,
           });
-
-          await this.deps.auditRepository.recordSuccessInTransaction(tx, {
-            action: AuditAction.CHATBOT_ACTION_CONFIRMED,
-            targetResource: 'appointment',
-            targetId: appointmentId,
-            actorAccountId: params.session.accountId,
-            reasonCode: 'CANCEL_MY_APPOINTMENT',
-            ipAddress: params.ipAddress,
-            correlationId: params.correlationId,
-            metadata: { scope: 'appointments' },
-          });
-
           return {
-            status: 200,
+            status: booking ? 201 : 200,
+            targetId: appointmentId,
+            reasonCode: initial.operationType,
             body: {
-              operationType: 'CANCEL_MY_APPOINTMENT',
-              authoritativeStatus: 'CANCELLED',
+              operationType: initial.operationType,
+              authoritativeStatus: booking ? 'CONFIRMED' : 'CANCELLED',
               appointmentId,
-              occurredAt: now.toISOString(),
+              ...(ticketCode ? { ticketCode } : {}),
+              occurredAt: context.now.toISOString(),
             },
           };
-        });
+        },
       });
+      return { status: result.status, body: result.body, idempotencyReplayed: result.replayed };
     } catch (err) {
-      if (err instanceof HttpError) {
-        const mappedCode =
-          err.statusCode === 409
-            ? 'SLOT_UNAVAILABLE'
-            : err.statusCode === 404
-              ? 'DRAFT_NOT_FOUND'
-              : err.statusCode === 403
-                ? 'FORBIDDEN'
-                : 'VALIDATION_ERROR';
+      if (err instanceof HttpError)
         return {
           status: err.statusCode,
-          body: {
-            code: mappedCode,
-            message: err.message,
-            correlationId: params.correlationId,
-          },
+          body: { code: err.code, message: err.message, correlationId: params.correlationId },
         };
-      }
       throw err;
     }
   }

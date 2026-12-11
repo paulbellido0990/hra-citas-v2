@@ -584,6 +584,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     db.prisma,
     chatbotFaqService,
     chatbotEpochHandleRepo,
+    specialtyService,
   );
   const chatbotService = new ChatbotService({
     env,
