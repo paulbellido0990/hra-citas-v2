@@ -1,3 +1,6 @@
+import type { Prisma } from '../../generated/prisma/client.js';
+import { authorizeReportSessionInTransaction } from '../access-control/transactional-authz.js';
+import { forbiddenAccess } from '../access-control/rbac-policy.js';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
@@ -73,11 +76,14 @@ export interface ChatbotRouteHandlers {
     body: z.infer<typeof confirmDraftBodySchema>;
     correlationId: string;
   }) => Promise<{ status: number; body: unknown; idempotencyReplayed?: boolean }>;
-  queryMetrics?: (input: {
-    fromDate: string;
-    toDate: string;
-    limit: number;
-  }) => Promise<{ status: number; body: unknown }>;
+  queryMetrics?: (
+    input: {
+      fromDate: string;
+      toDate: string;
+      limit: number;
+    },
+    tx: Prisma.TransactionClient,
+  ) => Promise<{ status: number; body: unknown }>;
 }
 
 export interface ChatbotRouterDeps {
@@ -374,37 +380,6 @@ export function createChatbotRouter(deps: ChatbotRouterDeps): Router {
       const correlationId = resolveCorrelationId(req.header('x-correlation-id'));
       try {
         const authReq = req as AuthenticatedRequest;
-        const accountId = authReq.authSession?.accountId;
-        const roles = authReq.authSession?.roles ?? [];
-        if (!accountId || !eligibleReportScope('diagnostics_read', roles)) {
-          sendNoStoreJson(
-            res,
-            403,
-            {
-              code: 'FORBIDDEN',
-              message: 'Acceso denegado: requiere rol elegible y concesión diagnostics_read.',
-              correlationId,
-            },
-            correlationId,
-          );
-          return;
-        }
-        const grant = await deps.authzDeps.prisma.reportScope.findFirst({
-          where: { accountId, action: 'diagnostics_read', revokedAt: null },
-        });
-        if (!grant) {
-          sendNoStoreJson(
-            res,
-            403,
-            {
-              code: 'FORBIDDEN',
-              message: 'Concesión individual diagnostics_read ausente o revocada.',
-              correlationId,
-            },
-            correlationId,
-          );
-          return;
-        }
         const parsed = metricsQuerySchema.safeParse(req.query);
         if (!parsed.success) {
           sendNoStoreJson(
@@ -453,7 +428,19 @@ export function createChatbotRouter(deps: ChatbotRouterDeps): Router {
           );
           return;
         }
-        const result = await handlers.queryMetrics(parsed.data);
+        const query = handlers.queryMetrics;
+        const result = await deps.authzDeps.prisma.$transaction(async (tx) => {
+          const actor = { session: authReq.authSession! };
+          const roles = await authorizeReportSessionInTransaction(tx, actor, () => new Date());
+          const grants = await tx.$queryRaw<{ generation: string }[]>`
+            SELECT s.generation FROM report_scopes s JOIN hra_establishment h ON h.id=s.establishment_id
+            WHERE h.singleton_key=1 AND h.is_synthetic AND s.account_id=${actor.session.accountId}::uuid
+              AND s.action='diagnostics_read' AND s.revoked_at IS NULL FOR SHARE OF s
+          `;
+          if (!grants.length || !eligibleReportScope('diagnostics_read', roles))
+            throw forbiddenAccess();
+          return query(parsed.data, tx);
+        });
         sendNoStoreJson(res, result.status, result.body, correlationId);
       } catch (err) {
         next(err);

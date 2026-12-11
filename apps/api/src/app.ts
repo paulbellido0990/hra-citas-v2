@@ -633,7 +633,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
             ipAddress: req.ip,
             correlationId,
           }),
-        queryMetrics: (input) => chatbotMetricsService.queryMetrics(input),
+        queryMetrics: (input, tx) => chatbotMetricsService.queryMetrics(input, tx),
       },
     }),
   );

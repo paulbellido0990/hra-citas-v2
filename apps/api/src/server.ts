@@ -1,3 +1,4 @@
+import { ChatbotPurgeService } from './modules/chatbot/chatbot-purge.service.js';
 import type { Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { sweepAppointmentImpacts } from './modules/appointments/appointment-impact-sweep.js';
@@ -30,6 +31,7 @@ export function startServer(options?: CreateAppOptions): StartedServer {
     );
   });
 
+  const chatbotPurge = new ChatbotPurgeService(db.prisma);
   let sweeping: Promise<void> | undefined;
   function reconcile() {
     if (sweeping) return;
@@ -39,6 +41,9 @@ export function startServer(options?: CreateAppOptions): StartedServer {
       options?.clock,
       services.notificationSource,
     )
+      .then(async () => {
+        await chatbotPurge.purgeExpiredOperationalData();
+      })
       .catch(() => {
         logger.error('No fue posible conciliar afectaciones de citas.');
       })

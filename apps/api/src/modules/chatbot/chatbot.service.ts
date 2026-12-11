@@ -507,6 +507,25 @@ export class ChatbotService {
       procedureSource = exec.procedureSource;
     }
 
+    if (!(await reauthorizeSession()))
+      return {
+        status: 401,
+        body: {
+          code: 'UNAUTHENTICATED',
+          message: 'Sesi?n invalidada durante el turno.',
+          correlationId,
+        },
+      };
+    if (adapterBody.intentCode === 'UNKNOWN' || (!authoritativeResult && !pendingDraft))
+      return {
+        status: 200,
+        body: this.buildFallbackResponse({
+          outcomeCode: 'FALLBACK_ERROR',
+          locale: body.locale,
+          message: 'No hay un resultado verificado. Puede usar los formularios tradicionales.',
+        }),
+      };
+
     await this.recordAnonymizedMetric({
       intentCode: adapterBody.intentCode,
       operationalMode: adapterBody.operationalMode === 'gemini' ? 'GEMINI' : 'STUB',
@@ -525,9 +544,9 @@ export class ChatbotService {
         operationalMode: adapterBody.operationalMode,
         intentCode: adapterBody.intentCode,
         outcomeCode: 'SUCCESS',
-        message:
-          adapterBody.assistantText ??
-          'Consulta administrativa procesada con datos autoritativos de Express.',
+        message: pendingDraft
+          ? 'Revise el resumen. La operaci?n requiere su confirmaci?n expl?cita.'
+          : 'Consulta administrativa procesada con datos verificados de Express.',
         administrativeNotice:
           'Asistencia administrativa automatizada (modo stub determinista; datos sintéticos).',
         fallbackActivated: false,

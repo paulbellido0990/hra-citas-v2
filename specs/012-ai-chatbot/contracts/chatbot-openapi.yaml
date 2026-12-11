@@ -714,7 +714,6 @@ components:
             - MY_APPOINTMENTS
             - MY_REFERRALS
             - DRAFT_BOOKING
-            - UNKNOWN
         outcomeCode:
           type: string
           const: SUCCESS
@@ -750,6 +749,50 @@ components:
           oneOf:
             - type: 'null'
             - $ref: '#/components/schemas/PendingBookDraft'
+
+      oneOf:
+        - properties:
+            intentCode:
+              const: FAQ_HELP
+            authoritativeResult:
+              $ref: '#/components/schemas/FaqArticlesProjection'
+            pendingDraft:
+              type: 'null'
+        - properties:
+            intentCode:
+              const: SEARCH_SPECIALTIES
+            authoritativeResult:
+              $ref: '#/components/schemas/SpecialtiesProjection'
+            pendingDraft:
+              type: 'null'
+        - properties:
+            intentCode:
+              const: SEARCH_SLOTS
+            authoritativeResult:
+              $ref: '#/components/schemas/AvailableSlotsProjection'
+            pendingDraft:
+              type: 'null'
+        - properties:
+            intentCode:
+              const: MY_APPOINTMENTS
+            authoritativeResult:
+              $ref: '#/components/schemas/MyAppointmentsProjection'
+            pendingDraft:
+              type: 'null'
+        - properties:
+            intentCode:
+              const: MY_REFERRALS
+            authoritativeResult:
+              $ref: '#/components/schemas/MyReferralsProjection'
+            pendingDraft:
+              type: 'null'
+        - properties:
+            intentCode:
+              const: DRAFT_BOOKING
+            authoritativeResult:
+              type: 'null'
+            pendingDraft:
+              $ref: '#/components/schemas/PendingBookDraft'
 
     SpecialtiesProjection:
       type: object

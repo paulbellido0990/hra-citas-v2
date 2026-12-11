@@ -120,6 +120,23 @@ describe('T012 — OpenAPI 3.1 contract (Ajv 2020) & AiAdapterClient signed dead
       }),
     ).toBe(false);
 
+    const success = {
+      operationalMode: 'stub',
+      intentCode: 'MY_REFERRALS',
+      outcomeCode: 'SUCCESS',
+      message: 'Datos verificados',
+      administrativeNotice: 'Prototipo',
+      fallbackActivated: false,
+      clinicalRefusal: false,
+      traditionalFormLinks: [],
+      authoritativeResult: { kind: 'SPECIALTIES', items: [] },
+      pendingDraft: null,
+    };
+    expect(validateTurn(success)).toBe(false);
+    for (const intentCode of ['FAQ_HELP', 'SEARCH_SLOTS', 'MY_APPOINTMENTS', 'DRAFT_BOOKING'])
+      expect(validateTurn({ ...success, intentCode })).toBe(false);
+    expect(validateTurn({ ...success, intentCode: 'SEARCH_SPECIALTIES' })).toBe(true);
+
     // Negative 3: FallbackTurnResponse with operationalMode='gemini' -> REJECTED
     expect(
       validateTurn({
@@ -210,7 +227,7 @@ describe('T012 — OpenAPI 3.1 contract (Ajv 2020) & AiAdapterClient signed dead
         operationalMode: 'stub',
         modelId: 'stub-deterministic-v1',
         intentCode: 'FAQ_HELP',
-        proposedToolCall: null,
+        proposedToolCall: { name: 'get_help_article', arguments: { terms: ['citas'] } },
         assistantText: 'ok',
         finishReason: 'STOP',
         usage: {
