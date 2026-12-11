@@ -38,10 +38,10 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 **Purpose**: Reconcile `SPEC-011` baseline, initialize `services/ai-assistant/` and chatbot module skeletons, externalize fail-closed configuration, and prepare isolated multi-replica test lab.
 
-- [ ] T001 Verify Stage A pre-implementation prerequisites on updated `main` (confirm `SPEC-011` merged, migrations `0023`/`0024` present, `0001–0022` intact, and baseline Compose/validators/CI compatibility verified; no Gemini calls) in `specs/012-ai-chatbot/research.md`
-- [ ] T002 Create isolated Python 3.12 service scaffold (`pyproject.toml`, reproducible SHA-256 locked `requirements.lock` pinning `google-genai`, multi-stage no-root 1-worker `Dockerfile`) in `services/ai-assistant/`
-- [ ] T003 [P] Create Express module skeleton (`apps/api/src/modules/chatbot/`) and frontend feature skeleton (`apps/web/src/features/chatbot/`) per `plan.md`
-- [ ] T004 [P] Add fail-closed environment variables (`AI_ASSISTANT_MODE=stub` default with `gemini` disabled by default, `AI_ASSISTANT_BASE_URL` allowlist, separate `AI_ASSISTANT_INTERNAL_SECRET`) to `apps/api/src/config/env.ts`, `docker/.env.deploy.example`, `scripts/deploy/validate-env.sh`, and `scripts/deploy/validate-env.ps1`
+- [x] T001 Verify Stage A pre-implementation prerequisites on updated `main` (confirm `SPEC-011` merged, migrations `0023`/`0024` present, `0001–0022` intact, and baseline Compose/validators/CI compatibility verified; no Gemini calls) in `specs/012-ai-chatbot/research.md`
+- [x] T002 Create isolated Python 3.12 service scaffold (`pyproject.toml`, reproducible SHA-256 locked `requirements.lock` pinning `google-genai`, multi-stage no-root 1-worker `Dockerfile`) in `services/ai-assistant/`
+- [x] T003 [P] Create Express module skeleton (`apps/api/src/modules/chatbot/`) and frontend feature skeleton (`apps/web/src/features/chatbot/`) per `plan.md`
+- [x] T004 [P] Add fail-closed environment variables (`AI_ASSISTANT_MODE=stub` default with `gemini` disabled by default, `AI_ASSISTANT_BASE_URL` allowlist, separate `AI_ASSISTANT_INTERNAL_SECRET`) to `apps/api/src/config/env.ts`, `docker/.env.deploy.example`, `scripts/deploy/validate-env.sh`, and `scripts/deploy/validate-env.ps1`
 - [ ] T005 Implement isolated multi-replica test lab harness (after `T002` for `services/ai-assistant/` scaffold; 2 Express processes + PostgreSQL + `services/ai-assistant/` subprocess + injectable monotonic/wall clocks + causal barriers + Stop/Clean; full `/internal/v1/ai/turn` execution validated after `T009`) in `apps/api/tests/support/spec012-ai-lab.ts`
 
 ---

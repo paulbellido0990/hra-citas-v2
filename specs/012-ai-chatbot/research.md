@@ -1,6 +1,8 @@
 # Research & Technical Decisions: Asistente Virtual Administrativo HRA (SPEC-012)
 
-**Feature**: `012-ai-chatbot` | **Date**: 2026-12-10 | **Status**: Plan Phase 0 Complete (Post-Audit `OBS-012-08..17` + R1 Closures)
+**Feature**: `012-ai-chatbot` | **Date**: 2026-12-10 | **Status**: Stage A Reconciled on `main` (`c8cd227`) — Implementation Stage B (`T001–T049`, `stub`) in progress
+
+> **T001 Stage A Verification (`2026-12-10`)**: `SPEC-011` (`011-dni-adapter`, `d51bb12`, CI #230 SUCCESS `1101/1101`) merged into `main` at `c8cd2277e1ff3652c2309fd8f0a77b2b250ba2b1`; `012-ai-chatbot` cleanly rebased onto `c8cd227`; migrations `0001–0022` intact and `0023–0024` present; `OperationRegistry` verified at `115/128` (`121/128` projected with 6 SPEC-012 routes); `identity_net` (`internal: true`), `csrf.ts`, `diagnostics_read` y `withHraWriteGate` confirmed. Zero Gemini calls executed.
 
 ## 1. Verificación de Fuentes Primarias de Gemini API (verificado 2026-12-10)
 

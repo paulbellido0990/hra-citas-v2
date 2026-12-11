@@ -72,6 +72,13 @@ DNI_ADAPTER_DAILY_QUOTA="$(get_val DNI_ADAPTER_DAILY_QUOTA)"
 DNI_ADAPTER_ABUSE_THRESHOLD="$(get_val DNI_ADAPTER_ABUSE_THRESHOLD)"
 DNI_ADAPTER_MAX_CONCURRENCY="$(get_val DNI_ADAPTER_MAX_CONCURRENCY)"
 DNI_ADAPTER_TIMEOUT_MS="$(get_val DNI_ADAPTER_TIMEOUT_MS)"
+AI_ASSISTANT_MODE="$(get_val AI_ASSISTANT_MODE)"
+AI_ASSISTANT_BASE_URL="$(get_val AI_ASSISTANT_BASE_URL)"
+AI_ASSISTANT_INTERNAL_SECRET="$(get_val AI_ASSISTANT_INTERNAL_SECRET)"
+AI_ASSISTANT_DAILY_QUOTA="$(get_val AI_ASSISTANT_DAILY_QUOTA)"
+AI_ASSISTANT_MAX_CONCURRENCY="$(get_val AI_ASSISTANT_MAX_CONCURRENCY)"
+AI_ASSISTANT_TURN_TIMEOUT_MS="$(get_val AI_ASSISTANT_TURN_TIMEOUT_MS)"
+AI_ASSISTANT_HTTP_TIMEOUT_MS="$(get_val AI_ASSISTANT_HTTP_TIMEOUT_MS)"
 
 [[ "$DEPLOY_PROFILE" == "http" || "$DEPLOY_PROFILE" == "tls" ]] || fail "DEPLOY_PROFILE must be 'http' or 'tls'"
 
@@ -160,6 +167,50 @@ fi
 if [ -n "$DNI_ADAPTER_TIMEOUT_MS" ]; then
   if ! [[ "$DNI_ADAPTER_TIMEOUT_MS" =~ ^[0-9]+$ ]] || [ "$DNI_ADAPTER_TIMEOUT_MS" -lt 500 ] || [ "$DNI_ADAPTER_TIMEOUT_MS" -gt 3500 ]; then
     fail "DNI_ADAPTER_TIMEOUT_MS must be an integer between 500 and 3500"
+  fi
+fi
+
+if [ -n "$AI_ASSISTANT_MODE" ] && [ "$AI_ASSISTANT_MODE" != "stub" ] && [ "$AI_ASSISTANT_MODE" != "faq_fallback" ]; then
+  fail "AI_ASSISTANT_MODE must be 'stub' or 'faq_fallback' (gemini is disabled in deliverable environments until Gate B1 T050)"
+fi
+
+if [ -n "$AI_ASSISTANT_BASE_URL" ] && ! [[ "$AI_ASSISTANT_BASE_URL" =~ ^https?://(ai-assistant|127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?/?$ ]]; then
+  fail "AI_ASSISTANT_BASE_URL must target internal ai-assistant or explicit loopback without credentials/query/fragment"
+fi
+
+if [ -n "$AI_ASSISTANT_INTERNAL_SECRET" ]; then
+  if [ "${#AI_ASSISTANT_INTERNAL_SECRET}" -lt 32 ] || has_placeholder "$AI_ASSISTANT_INTERNAL_SECRET"; then
+    fail "AI_ASSISTANT_INTERNAL_SECRET must be at least 32 characters and non-placeholder"
+  elif [ "$AI_ASSISTANT_INTERNAL_SECRET" = "$CSRF_SECRET" ] || [ "$AI_ASSISTANT_INTERNAL_SECRET" = "$DNI_ADAPTER_INTERNAL_SECRET" ] || [ "$AI_ASSISTANT_INTERNAL_SECRET" = "$DNI_PROVENANCE_SEAL_KEY" ] || [ "$AI_ASSISTANT_INTERNAL_SECRET" = "$REPORT_SEAL_KEY" ]; then
+    fail "AI_ASSISTANT_INTERNAL_SECRET must differ from CSRF_SECRET, DNI_ADAPTER_INTERNAL_SECRET, DNI_PROVENANCE_SEAL_KEY, and REPORT_SEAL_KEY"
+  fi
+elif [ "${AI_ASSISTANT_MODE:-stub}" = "stub" ]; then
+  if [ -n "${CFG[AI_ASSISTANT_MODE]:-}" ] || [ -n "${CFG[AI_ASSISTANT_BASE_URL]:-}" ]; then
+    fail "AI_ASSISTANT_INTERNAL_SECRET is required when AI_ASSISTANT_MODE=stub"
+  fi
+fi
+
+if [ -n "$AI_ASSISTANT_DAILY_QUOTA" ]; then
+  if ! [[ "$AI_ASSISTANT_DAILY_QUOTA" =~ ^[0-9]+$ ]] || [ "$AI_ASSISTANT_DAILY_QUOTA" -lt 1 ] || [ "$AI_ASSISTANT_DAILY_QUOTA" -gt 20 ]; then
+    fail "AI_ASSISTANT_DAILY_QUOTA must be an integer between 1 and 20"
+  fi
+fi
+
+if [ -n "$AI_ASSISTANT_MAX_CONCURRENCY" ]; then
+  if ! [[ "$AI_ASSISTANT_MAX_CONCURRENCY" =~ ^[0-9]+$ ]] || [ "$AI_ASSISTANT_MAX_CONCURRENCY" -lt 1 ] || [ "$AI_ASSISTANT_MAX_CONCURRENCY" -gt 2 ]; then
+    fail "AI_ASSISTANT_MAX_CONCURRENCY must be an integer between 1 and 2"
+  fi
+fi
+
+if [ -n "$AI_ASSISTANT_TURN_TIMEOUT_MS" ]; then
+  if ! [[ "$AI_ASSISTANT_TURN_TIMEOUT_MS" =~ ^[0-9]+$ ]] || [ "$AI_ASSISTANT_TURN_TIMEOUT_MS" -lt 2500 ] || [ "$AI_ASSISTANT_TURN_TIMEOUT_MS" -gt 12000 ]; then
+    fail "AI_ASSISTANT_TURN_TIMEOUT_MS must be an integer between 2500 and 12000"
+  fi
+fi
+
+if [ -n "$AI_ASSISTANT_HTTP_TIMEOUT_MS" ]; then
+  if ! [[ "$AI_ASSISTANT_HTTP_TIMEOUT_MS" =~ ^[0-9]+$ ]] || [ "$AI_ASSISTANT_HTTP_TIMEOUT_MS" -lt 1500 ] || [ "$AI_ASSISTANT_HTTP_TIMEOUT_MS" -gt 10000 ]; then
+    fail "AI_ASSISTANT_HTTP_TIMEOUT_MS must be an integer between 1500 and 10000"
   fi
 fi
 

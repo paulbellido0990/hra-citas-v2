@@ -55,6 +55,13 @@ $dniDailyQuota = Get-Cfg 'DNI_ADAPTER_DAILY_QUOTA'
 $dniAbuseThreshold = Get-Cfg 'DNI_ADAPTER_ABUSE_THRESHOLD'
 $dniMaxConcurrency = Get-Cfg 'DNI_ADAPTER_MAX_CONCURRENCY'
 $dniTimeoutMs = Get-Cfg 'DNI_ADAPTER_TIMEOUT_MS'
+$aiMode = Get-Cfg 'AI_ASSISTANT_MODE'
+$aiBaseUrl = Get-Cfg 'AI_ASSISTANT_BASE_URL'
+$aiInternalSecret = Get-Cfg 'AI_ASSISTANT_INTERNAL_SECRET'
+$aiDailyQuota = Get-Cfg 'AI_ASSISTANT_DAILY_QUOTA'
+$aiMaxConcurrency = Get-Cfg 'AI_ASSISTANT_MAX_CONCURRENCY'
+$aiTurnTimeoutMs = Get-Cfg 'AI_ASSISTANT_TURN_TIMEOUT_MS'
+$aiHttpTimeoutMs = Get-Cfg 'AI_ASSISTANT_HTTP_TIMEOUT_MS'
 
 if ($deployProfile -notin @('http', 'tls')) {
   Add-Failure "DEPLOY_PROFILE must be 'http' or 'tls'"
@@ -162,6 +169,52 @@ if (-not [string]::IsNullOrWhiteSpace($dniTimeoutMs)) {
   $parsedTimeout = 0
   if (-not [int]::TryParse($dniTimeoutMs, [ref]$parsedTimeout) -or $parsedTimeout -lt 500 -or $parsedTimeout -gt 3500) {
     Add-Failure 'DNI_ADAPTER_TIMEOUT_MS must be an integer between 500 and 3500'
+  }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($aiMode) -and $aiMode -notin @('stub', 'faq_fallback')) {
+  Add-Failure "AI_ASSISTANT_MODE must be 'stub' or 'faq_fallback' (gemini is disabled in deliverable environments until Gate B1 T050)"
+}
+
+if (-not [string]::IsNullOrWhiteSpace($aiBaseUrl) -and $aiBaseUrl -notmatch '^https?://(ai-assistant|127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?/?$') {
+  Add-Failure 'AI_ASSISTANT_BASE_URL must target internal ai-assistant or explicit loopback without credentials/query/fragment'
+}
+
+if (-not [string]::IsNullOrWhiteSpace($aiInternalSecret)) {
+  if ($aiInternalSecret.Length -lt 32 -or (Test-Placeholder $aiInternalSecret)) {
+    Add-Failure 'AI_ASSISTANT_INTERNAL_SECRET must be at least 32 characters and non-placeholder'
+  } elseif ($aiInternalSecret -eq $csrfSecret -or $aiInternalSecret -eq $dniInternalSecret -or $aiInternalSecret -eq $dniProvenanceKey -or $aiInternalSecret -eq $reportSealKey) {
+    Add-Failure 'AI_ASSISTANT_INTERNAL_SECRET must differ from CSRF_SECRET, DNI_ADAPTER_INTERNAL_SECRET, DNI_PROVENANCE_SEAL_KEY, and REPORT_SEAL_KEY'
+  }
+} elseif (($aiMode -eq 'stub' -or [string]::IsNullOrWhiteSpace($aiMode)) -and ($cfg.ContainsKey('AI_ASSISTANT_MODE') -or $cfg.ContainsKey('AI_ASSISTANT_BASE_URL'))) {
+  Add-Failure 'AI_ASSISTANT_INTERNAL_SECRET is required when AI_ASSISTANT_MODE=stub'
+}
+
+if (-not [string]::IsNullOrWhiteSpace($aiDailyQuota)) {
+  $parsedAiQuota = 0
+  if (-not [int]::TryParse($aiDailyQuota, [ref]$parsedAiQuota) -or $parsedAiQuota -lt 1 -or $parsedAiQuota -gt 20) {
+    Add-Failure 'AI_ASSISTANT_DAILY_QUOTA must be an integer between 1 and 20'
+  }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($aiMaxConcurrency)) {
+  $parsedAiConc = 0
+  if (-not [int]::TryParse($aiMaxConcurrency, [ref]$parsedAiConc) -or $parsedAiConc -lt 1 -or $parsedAiConc -gt 2) {
+    Add-Failure 'AI_ASSISTANT_MAX_CONCURRENCY must be an integer between 1 and 2'
+  }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($aiTurnTimeoutMs)) {
+  $parsedAiTurn = 0
+  if (-not [int]::TryParse($aiTurnTimeoutMs, [ref]$parsedAiTurn) -or $parsedAiTurn -lt 2500 -or $parsedAiTurn -gt 12000) {
+    Add-Failure 'AI_ASSISTANT_TURN_TIMEOUT_MS must be an integer between 2500 and 12000'
+  }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($aiHttpTimeoutMs)) {
+  $parsedAiHttp = 0
+  if (-not [int]::TryParse($aiHttpTimeoutMs, [ref]$parsedAiHttp) -or $parsedAiHttp -lt 1500 -or $parsedAiHttp -gt 10000) {
+    Add-Failure 'AI_ASSISTANT_HTTP_TIMEOUT_MS must be an integer between 1500 and 10000'
   }
 }
 
