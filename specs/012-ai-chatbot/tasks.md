@@ -158,12 +158,12 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 ### Tests for User Story 5 (RED first)
 
-- [ ] T035 [P] [US5] Write RED multi-replica causal tests covering `5 req/actor/5 min`, `20 RPD` (`America/Los_Angeles` midnight + DST), 60 s rolling RPM/TPM across minute boundary, replica config mismatch fail-closed, `2` simultaneous slots, HTTP `504` -> `UNCERTAIN` (no release on 504 or quarantine expiry), stale `lease_id` release rejection, Express/FastAPI crash, late response, uncertain commit (`0` dispatch/`0` refund/`0` retry), monotonic `12 s` turn deadline, and core continuity with FastAPI down in `apps/api/tests/integration/chatbot-us5-quotas-resilience.test.ts`
+- [x] T035 [P] [US5] Write RED multi-replica causal tests covering `5 req/actor/5 min`, `20 RPD` (`America/Los_Angeles` midnight + DST), 60 s rolling RPM/TPM across minute boundary, replica config mismatch fail-closed, `2` simultaneous slots, HTTP `504` -> `UNCERTAIN` (no release on 504 or quarantine expiry), stale `lease_id` release rejection, Express/FastAPI crash, late response, uncertain commit (`0` dispatch/`0` refund/`0` retry), monotonic `12 s` turn deadline, and core continuity with FastAPI down in `apps/api/tests/integration/chatbot-us5-quotas-resilience.test.ts`
 
 ### Implementation for User Story 5
 
-- [ ] T036 [US5] Wire full quota reservation, `dispatchStatus`-based lease release/uncertainty transitions, monotonic `12 s` deadline tracking, and `FAQ_FALLBACK` responses (closed `OutcomeCode`) in `apps/api/src/modules/chatbot/chatbot.service.ts`
-- [ ] T037 [US5] Verify `T035` multi-replica quota and resilience suite GREEN in `apps/api/tests/integration/chatbot-us5-quotas-resilience.test.ts`
+- [x] T036 [US5] Wire full quota reservation, `dispatchStatus`-based lease release/uncertainty transitions, monotonic `12 s` deadline tracking, and `FAQ_FALLBACK` responses (closed `OutcomeCode`) in `apps/api/src/modules/chatbot/chatbot.service.ts`
+- [x] T037 [US5] Verify `T035` multi-replica quota and resilience suite GREEN in `apps/api/tests/integration/chatbot-us5-quotas-resilience.test.ts`
 
 **Checkpoint**: User Story 5 independently verified (`RF-053`, `Q3`, `AC-017`–`AC-019`, `SC-005`).
 
