@@ -1,43 +1,38 @@
 # Contrato Interno Express ↔ FastAPI (`services/ai-assistant`) — SPEC-012
 
-**Versión**: `HRA_AI_INTERNAL_V1` | **Red**: `ai_net` (aislada de `edge_net`, `data_net` e `identity_net`)
+**Versión**: `HRA_AI_INTERNAL_V1` | **Red**: `ai_net` (`internal: true`, aislada de `edge_net`, `data_net` e `identity_net`)
 
-## 1. Principios de Frontera
+## 1. Principios de Frontera y Timeouts (`OBS-012-08`, `OBS-012-14`, `OBS-012-16`)
 
-- **FastAPI NO tiene acceso a PostgreSQL, Redis de dominio, cookies ni credenciales de usuario.**
+- **FastAPI NO tiene acceso a PostgreSQL, Redis de dominio, cookies (`hra_sid`/`__Host-hra_sid`) ni credenciales de usuario.**
 - **FastAPI NO está expuesto por NGINX ni publica puertos en host.**
-- **Express valida autorización, cuotas (`Q3`), concurrencia (`2` slots), pre-filtro clínico/privacidad (`Q2`) y ejecuta todas las herramientas contra el dominio.**
-- **Gemini NUNCA recibe ni puede proponer `confirm_appointment` ni `cancel_my_appointment`** (solo herramientas de lectura o borrador en allowlist explícita).
+- **Presupuesto temporal monotónico compatible con NGINX `proxy_read_timeout = 15 s`**:
+  - Deadline total del turno en Express: **`12,000 ms` (`12 s`)**.
+  - Timeout HTTP Express → FastAPI: **`min(10_000 ms, remainingTurnBudgetMs - 1_000 ms)`** (`redirect: 'error'`, `0` reintentos).
+  - Timeout SDK `google-genai` dentro de FastAPI: **`min(8_000 ms, remainingHeaderBudgetMs - 500 ms)`** usando `types.HttpOptions(timeout=8_000, retry_options=types.HttpRetryOptions(attempts=1))` (**milisegundos**, `0` reintentos) y `types.AutomaticFunctionCallingConfig(disable=True)`.
+  - Deshabilitar explícitamente grounding, code execution, proveedores alternativos y endpoints arbitrarios.
 
-## 2. Endpoints Internos
+## 2. Autenticación Interna y Anti-Replay (`OBS-012-14`)
 
-### 2.1 `GET /internal/v1/health`
-- Sin autenticación; respuesta mínima `200 OK {"status":"ok","mode":"stub|gemini"}` sin secretos ni estado de cuotas.
-- Express **NO** incluye este endpoint en su propio `/ready` ni bloquea arranque si `ai-assistant` está detenido.
+- `GET /internal/v1/health`: sin autenticación, `200 OK {"status":"ok","mode":"stub|gemini"}` sin secretos; Express NO condiciona su `/ready` a este endpoint.
+- `POST /internal/v1/ai/turn`:
+  - Cabeceras obligatorias: `X-Hra-Internal-Ts` (época Unix entera, ventana `±30 s`), `X-Hra-Internal-Nonce` (UUID v4), `X-Correlation-Id` (`^[A-Za-z0-9._-]{8,64}$`), `X-Hra-Deadline-Ms` (presupuesto restante `500..10000`), `X-Hra-Internal-Signature` (`HMAC-SHA256` hexadecimal en minúsculas con `AI_ASSISTANT_INTERNAL_SECRET`, comparado con `hmac.compare_digest`).
+  - Cadena canónica UTF-8:
+    `HRA_AI_INTERNAL_V1\nPOST\n/internal/v1/ai/turn\n{ts}\n{nonce}\n{correlationId}\n{sha256_hex(raw_body)}`.
+  - Anti-replay en proceso único: tabla acotada (`MAX_REPLAY_ENTRIES = 10_000`, fallo cerrado `503` si llena), retención dual-clock + cuarentena monotónica `65 s` + marca de agua no regresiva `_evicted_max_ts`.
+  - **Limitación inter-reinicio explícita**: al reiniciar FastAPI se pierden `_nonces` y `_evicted_max_ts`; la protección inter-reinicio depende de la cuarentena `65 s > 2 × 30 s` asumiendo reloj del host sin retroceso `>= 5 s` entre reinicios (no se afirma inmunidad absoluta inter-reinicio).
+  - Límite de cuerpo HTTP: **`16 KiB`** (`413`).
 
-### 2.2 `POST /internal/v1/ai/turn`
-- **Autenticación obligatoria**:
-  - `X-Hra-Internal-Ts`: época Unix en segundos (ventana estricta `±30 s`).
-  - `X-Hra-Internal-Nonce`: UUID v4 único (anti-replay atómico en memoria + cuarentena monotónica `65 s` + marca de agua no regresiva `_evicted_max_ts` + protección ante deriva/retroceso de reloj).
-  - `X-Correlation-Id`: `[A-Za-z0-9._-]{8,64}`.
-  - `X-Hra-Internal-Signature`: `HMAC-SHA256(AI_ASSISTANT_INTERNAL_SECRET, canonical)` donde:
-    `canonical = "HRA_AI_INTERNAL_V1\nPOST\n/internal/v1/ai/turn\n{ts}\n{nonce}\n{correlationId}\n{sha256(raw_body)}"`.
-- **Límites estrictos**:
-  - Tamaño máximo de cuerpo HTTP: **`16 KiB`** (`413 Payload Too Large`).
-  - Timeout HTTP Express → FastAPI: **`25 s`** (`redirect: 'error'`, `0` reintentos).
-  - Timeout SDK `google-genai` dentro de FastAPI: **`20 s`** con `HttpRetryOptions(attempts=1)` (`0` reintentos) y `AutomaticFunctionCallingConfig(disable=True)`.
-  - Presupuesto de tokens por llamada: entrada `<= 4096`, salida `<= 1024` (incluyendo `thoughts_token_count` con `thinking_level=minimal`).
+## 3. Esquema Estricto de Solicitud y 6 Herramientas Declaradas (`OBS-012-10`, `OBS-012-11`)
 
-## 3. Esquema de Solicitud y Respuesta
+> **Confirmación humana y cancelación**: `confirm_appointment` y `cancel_my_appointment` **JAMÁS** se declaran ni exponen a Gemini. La preparación de cancelación propia se inicia desde la UI sobre `POST /api/v1/chatbot/drafts/cancel-appointment` con una cita propia validada por Express.
 
-### Request JSON (minimizado — cero PII/cookies/credenciales)
+### Request JSON (`additionalProperties: false`)
 ```json
 {
   "locale": "es",
-  "sanitizedMessage": "string (1..1000 chars)",
-  "contextTurns": [
-    { "role": "user | assistant", "text": "string (<= 1000 chars, total <= 6000 chars)" }
-  ],
+  "userMessage": "string (1..1000 chars, aprobado por compuerta positiva local)",
+  "allowedOpaqueHandles": ["slot_1", "appt_1"],
   "allowedTools": [
     "get_help_article",
     "search_specialties",
@@ -45,13 +40,25 @@
     "get_my_appointments",
     "get_my_referrals",
     "draft_appointment"
-  ],
-  "toolResult": null
+  ]
 }
 ```
-> **Allowlist estricta**: FastAPI rechaza (`400`) cualquier `allowedTools` fuera de las 6 herramientas de lectura/borrador (jamás incluye `confirm_appointment` ni `cancel_my_appointment`). Para `cancel_my_appointment`, Express genera el borrador de cancelación únicamente a partir de la referencia de cita propia validada en servidor y el botón humano de confirmación en UI.
+> Sin `contextTurns` con roles `assistant`/`system` confiables del cliente, sin `patientId`, `accountId`, `sessionId`, `syntheticDni`, nombres ni cookies.
 
-### Response JSON (`200 OK`, `Cache-Control: no-store`)
+### Esquemas estrictos de parámetros de las 6 herramientas (`additionalProperties: false` en todas)
+
+| Herramienta | Parámetros permitidos (tipos, formato y límites) | Prohibido explícitamente |
+|---|---|---|
+| `get_help_article` | `{ category?: enum(CITAS,REFERENCIAS,PORTAL,HORARIOS,EMERGENCIAS), query: string(1..120), locale?: enum(es,qu) }` | URLs arbitrarias, instrucciones |
+| `search_specialties` | `{ query?: string(1..80) }` | `accountId`, `patientId` |
+| `search_available_slots` | `{ specialtyCode: string(^[A-Z0-9_-]{2,32}$), fromDate: date(YYYY-MM-DD), toDate?: date(YYYY-MM-DD, <= fromDate + 14d) }` | `patientId`, `sessionId`, mutaciones |
+| `get_my_appointments` | `{ statusFilter?: enum(UPCOMING,ALL), limit?: int(1..10) }` | Cualquier `patientId`/`dni`/`accountId` |
+| `get_my_referrals` | `{ statusFilter?: enum(ACTIVE,ALL), limit?: int(1..10) }` | Cualquier `patientId`/`dni`/`accountId` |
+| `draft_appointment` | `{ slotOpaqueHandle: string(^slot_[0-9]{1,2}$), modality?: enum(PRESENCIAL,REFERIDA) }` | `slotId` arbitrario no emitido, `confirm`, `patientId` |
+
+## 4. Esquema de Respuesta y Reglas Defensivas ante Salidas Anómalas (`OBS-012-11`)
+
+### Response JSON (`200 OK`, `Cache-Control: no-store`, `additionalProperties: false`)
 ```json
 {
   "operationalMode": "stub | gemini",
@@ -61,23 +68,21 @@
     "name": "search_available_slots",
     "arguments": { "specialtyCode": "CARDIOLOGIA", "fromDate": "2026-12-15" }
   },
-  "assistantText": "string | null",
+  "assistantText": "string (<= 1500 chars) | null",
+  "finishReason": "STOP | MAX_TOKENS | SAFETY",
   "usage": {
     "promptTokens": 0,
     "outputTokens": 0,
     "thoughtsTokens": 0,
-    "totalTokens": 0
+    "totalTokens": 0,
+    "usageEstimated": false
   }
 }
 ```
 
-## 4. Mapeo de Errores Controlados (todos con `Cache-Control: no-store` y `X-Correlation-Id`)
-
-| HTTP FastAPI | Código | Acción de Express |
-|---|---|---|
-| `401` | `INTERNAL_AUTH_*` / `INTERNAL_REPLAY_DETECTED` | Log seguro sin secretos + degradación a `FAQ_FALLBACK` |
-| `413` | `INTERNAL_PAYLOAD_TOO_LARGE` | Rechazo `400` al cliente |
-| `429` | `PROVIDER_QUOTA_EXCEEDED` | Sin reintento + degradación inmediata a `FAQ_FALLBACK` (`QUOTA_EXCEEDED`) |
-| `502` | `PROVIDER_INVALID_RESPONSE` / `PROVIDER_AUTH_ERROR` | Sin reintento + degradación a `FAQ_FALLBACK` (`PROVIDER_UNAVAILABLE`) |
-| `503` | `INTERNAL_STARTUP_QUARANTINE` / `INTERNAL_CLOCK_ANOMALY` / `PROVIDER_UNAVAILABLE` | Sin reintento + degradación a `FAQ_FALLBACK` (`PROVIDER_UNAVAILABLE`) |
-| `504` | `PROVIDER_TIMEOUT` | Sin reintento + degradación a `FAQ_FALLBACK` (`PROVIDER_TIMEOUT`) |
+### Reglas fail-closed ante anomalías del modelo
+- **Múltiples `function_calls` en una misma respuesta**: FastAPI/Express rechaza la respuesta (`502 PROVIDER_INVALID_RESPONSE`) → degradación segura a `FAQ_FALLBACK` (nunca ejecuta herramientas en lote ni automáticamente).
+- **Herramienta desconocida o fuera de `allowedTools` (incl. intento de `confirm_appointment` / `cancel_my_appointment`)**: rechazo inmediato (`502 PROVIDER_INVALID_RESPONSE`) + auditoría `CHATBOT_SECURITY_REFUSAL` + `FAQ_FALLBACK`.
+- **Parámetros adicionales o tipos inválidos**: rechazo estricto (`additionalProperties: false`) sin ejecutar la herramienta.
+- **Salida truncada (`finishReason = MAX_TOKENS`) con JSON/tool call incompleto**: rechazo (`502`) → `FAQ_FALLBACK`.
+- **Ausencia de `usage_metadata`**: FastAPI marca `usageEstimated: true` y Express contabiliza la cota conservadora estimada en `chatbot_quota_minute` y `chatbot_intent_metrics` (nunca `0` gratis en modo `gemini`).

@@ -1,41 +1,41 @@
 # Specification Quality Checklist: Asistente Virtual Administrativo HRA (SPEC-012)
 
-**Purpose**: Validate specification completeness, documentary traceability, and readiness before proceeding to `/speckit-plan`
+**Purpose**: Validate specification & plan completeness, documentary traceability, and real maturity status before `/speckit-tasks` and `/speckit-implement`
 **Created**: 2026-12-10
-**Updated**: 2026-12-10 (Post-Clarify y remediación `OBS-012-01`–`OBS-012-07`)
-**Feature**: [spec.md](../spec.md)
+**Updated**: 2026-12-10 (Post-Plan y remediación `OBS-012-08`–`OBS-012-17`)
+**Feature**: [spec.md](../spec.md) | **Plan**: [plan.md](../plan.md)
 
 > **Distinción explícita de estados de madurez (`OBS-012-07`)**:
-> - **Definido**: especificado de forma inequívoca y trazable en `spec.md`.
-> - **Verificable**: cuenta con criterios de aceptación y éxito medibles y protocolo de prueba definido.
-> - **Implementado**: código, contratos y pruebas construidos (pendiente de `/speckit-plan`, `/speckit-tasks` y `/speckit-implement`).
-> - **Acreditado**: ejecutado y aprobado con evidencia real reproducible (pendiente; las pruebas stub no acreditan la evaluación generativa real de `D4 §18.5`, y `RF-055` requiere revisión humana por hablantes competentes).
+> - **Definido**: especificado y planificado documentalmente sin ambigüedades.
+> - **Verificable**: cuenta con contratos estrictos, criterios medibles y protocolo de prueba reproducible.
+> - **Implementado**: código, migraciones y pruebas ejecutables construidos (pendiente de `/speckit-tasks` y `/speckit-implement` tras merge de `SPEC-011`).
+> - **Acreditado**: ejecutado y aprobado con evidencia real reproducible (pendiente; ninguna garantía técnica se declara acreditada antes de implementar).
 
-## 1. Content Quality (Estado: Definido)
+## 1. Content Quality & Specification Closure (Estado: Definido)
 
-- [x] No implementation details leak into measurable Success Criteria (`SC-001`–`SC-012`); owner-ratified strategic constraints (Gemini API, Gemini 3.1 Flash-Lite candidate, FastAPI auxiliary adapter, `google-genai` candidate, stub engine, no Ollama/vector DB/agent frameworks) are confined to Governance/Requirements/Plan-reserved sections
+- [x] No implementation details leak into measurable Success Criteria (`SC-001`–`SC-012`); strategic constraints remain bounded to Governance/Requirements/Plan
 - [x] Focused on user value, clinical safety boundary, and HRA administrative needs
-- [x] Written clearly for technical and non-technical stakeholders
+- [x] Written clearly for technical and non-technical stakeholders without calling prototype FAQs official validated hospital policies
 - [x] All mandatory sections completed (`Clarifications`, `User Scenarios & Testing`, `Requirements`, `Key Entities`, `Success Criteria`, `Trazabilidad Documental`, `Assumptions & Dependencies`)
 
-## 2. Requirement Completeness & Clarify Closure (Estado: Definido y Verificable)
+## 2. Requirement & Plan Completeness (Estado: Definido y Verificable)
 
-- [x] No `[NEEDS CLARIFICATION]` markers remain (`Q1`, `Q2` y `Q3` ratificadas por el propietario e integradas en `## Clarifications` y en los FR/AC/SC correspondientes)
-- [x] Requirements are testable and unambiguous (`FR-001`–`FR-019`, `NFR-001`–`NFR-008`, 8 herramientas conceptuales de `D4 §18.2`, roles `D4 §18.7`)
-- [x] Exact D4 traceability restored for `RF-046`–`RF-055` and `UT-13`, `UT-15`, `E2E-11`, `E2E-12` (`OBS-012-01`, `OBS-012-03`)
-- [x] Success criteria are measurable and properly separated between deterministic stub/CI (`SC-001`–`SC-006`), controlled real Gemini evaluation `D4 §18.5` (`SC-007`–`SC-011`), and conditional Quechua pilot `RF-055` (`SC-012`)
-- [x] All acceptance scenarios (`AC-001`–`AC-024` across `US1`–`US7`) and edge cases (9 scenarios) are defined
-- [x] Scope, exclusions, dependencies, and constitutional alignment (`.specify/memory/constitution.md` v1.0.0, Principles I–VII) are explicitly bounded
+- [x] No `[NEEDS CLARIFICATION]` markers remain (`Q1` → `FR-004/005/007`, `Q2` → `FR-014/015`, `Q3` → `FR-016`)
+- [x] Requirements are testable and unambiguous (`FR-001`–`FR-019`, `NFR-001`–`NFR-008`, 8 herramientas `D4 §18.2`, roles `D4 §18.7`, reautorización tras I/O externo)
+- [x] Exact D4 traceability restored for `RF-046`–`RF-055` and original test semantics `UT-13`, `UT-15`, `E2E-11`, `E2E-12`
+- [x] Plan artifacts completed and reconciled (`plan.md`, `research.md`, `data-model.md`, `contracts/chatbot-openapi.yaml`, `contracts/internal-ai-adapter-contract.md`, `quickstart.md`) closing `OBS-012-08`–`OBS-012-17`
+- [x] Timeouts (`8 s` SDK ms / `10 s` HTTP / `12 s` turn) compatible with NGINX `proxy_read_timeout = 15 s`; auth reconciled with `hra_sid` / `__Host-hra_sid` / `x-csrf-token` and `SPEC-008` `diagnostics_read` + MFA
+- [x] Scope, exclusions, dependencies on `SPEC-011` merge, residual limits, and Constitution Check (`0` design violations) explicitly bounded
 
 ## 3. Implementation & Accreditation Gate (Estado: NO Implementado / NO Acreditado aún)
 
-- [ ] Technical plan, OpenAPI contracts, FastAPI adapter contract, shared draft/confirmation TTL, and verified free-tier quota limits completed (`/speckit-plan`)
-- [ ] Deterministic implementation and automated suites (`UT-13`, `UT-15`, `E2E-11`, `E2E-12`, WCAG 2.2 AA, multi-replica quotas) implemented and passing (`/speckit-implement`)
-- [ ] Controlled real Gemini evaluation (`D4 §18.5`: 100/50/30/25/20/20 sets + latency/tokens/cost) executed under authorized free-tier quota (never accredited via stub results)
+- [ ] `SPEC-011` (`011-dni-adapter`) merged into `main`, `012-ai-chatbot` reconciled on `main`, and `google-genai` locked version verified
+- [ ] Tasks generated (`/speckit-tasks`) and deterministic suites (`UT-13`, `UT-15`, `E2E-11`, `E2E-12`, WCAG 2.2 AA, multi-replica quotas/leases, Ajv 2020 real HTTP contracts, Docker `ai_net` topology) implemented and passing (`/speckit-implement`)
+- [ ] Controlled real Gemini evaluation (`D4 §18.5`: `245` cases across `>= 13` daily sessions within `<= 20 req/day`, `>= 48/50` for `>= 95%`, zero failures excluded from denominator) executed under verified Google AI Studio free-tier quota and owner authorization
 - [ ] Human linguistic review by competent Ayacucho Quechua speakers documented for `RF-055` (otherwise `RF-055` remains explicitly pending)
 
 ## Notes
 
-- **Documentary Readiness (`Specify + Clarify`)**: `10/10` documentary/verifiability items passing (`0` `[NEEDS CLARIFICATION]` markers remaining).
+- **Documentary & Plan Readiness**: `10/10` items passing (`OBS-012-01`–`OBS-012-17` closed at documentary/design level).
 - **Execution & Accreditation Gate**: `0/4` items (explicitly unchecked — NOT implemented and NOT accredited yet).
-- **Ready for next phase**: `/speckit-plan`. No code, migrations, workflows, constitution, or prior specs (`SPEC-001`–`SPEC-011`) were modified.
+- **Next authorized phase**: `/speckit-tasks` (after review) and reconciliation with `SPEC-011` on `main` before `/speckit-implement`.

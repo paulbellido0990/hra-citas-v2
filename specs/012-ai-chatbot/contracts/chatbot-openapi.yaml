@@ -1,28 +1,31 @@
 openapi: 3.1.0
 info:
   title: HRA Citas V2 — Asistente Virtual Administrativo (SPEC-012)
-  version: 0.1.0
+  version: 0.2.0
   description: >-
-    Contrato público Express para SPEC-012. Express conserva autoridad exclusiva de
-    autenticación, autorización, reglas de negocio, transacciones ACID e idempotencia.
-    Las acciones mutables (reserva y cancelación propias) requieren confirmación humana
-    inequívoca mediante POST /api/v1/chatbot/confirmations/{draftId}; el modelo de IA
-    nunca puede autorizar ni ejecutar mutaciones directamente.
+    Contrato público Express para SPEC-012 (post-auditoría OBS-012-08..17).
+    Autenticación reconciliada con apps/api/src/shared/security/csrf.ts: cookies
+    hra_sid (HTTP) / __Host-hra_sid (HTTPS) y cabecera x-csrf-token. Sin bypass CSRF
+    y sin downgrade silencioso a anónimo cuando exista sesión inválida. Visitantes
+    anónimos acceden únicamente a GET /api/v1/chatbot/faq. Express conserva autoridad
+    exclusiva de negocio, autorización, reautorización tras I/O externo, transacciones
+    ACID e idempotencia.
 servers:
   - url: /api/v1
 paths:
   /chatbot/turns:
     post:
       operationId: postChatbotTurn
-      summary: Procesa un turno administrativo del asistente (lectura, FAQ o borrador sin escritura)
+      summary: Procesa un turno administrativo autenticado (lectura, FAQ o borrador sin escritura)
       description: >-
-        Acepta visitantes anónimos únicamente para FAQ curadas del prototipo (get_help_article)
-        e información general pública. Las herramientas sobre catálogos protegidos, cupos y
-        registros propios exigen sesión vigente y permisos existentes en Express.
+        Exige sesión vigente (hra_sid o __Host-hra_sid) y x-csrf-token. Una sesión
+        inválida o revocada devuelve 401 fail-closed (nunca downgrade a anónimo).
+        Deadline absoluto del turno: 12 s (compatible con NGINX proxy_read_timeout 15 s).
         Nunca ejecuta confirm_appointment ni cancel_my_appointment.
       security:
-        - {}
-        - sessionCookie: []
+        - sessionCookieHttp: []
+          csrfToken: []
+        - sessionCookieHttps: []
           csrfToken: []
       requestBody:
         required: true
@@ -32,7 +35,7 @@ paths:
               $ref: '#/components/schemas/ChatbotTurnRequest'
       responses:
         '200':
-          description: Respuesta estructurada del asistente (modo stub, gemini o faq_fallback)
+          description: Respuesta estructurada con proyecciones cerradas de Express
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -53,17 +56,63 @@ paths:
         '503':
           $ref: '#/components/responses/Error503'
 
+  /chatbot/drafts/cancel-appointment:
+    post:
+      operationId: createCancellationDraft
+      summary: Prepara un borrador de cancelación propia a partir de una cita validada (OBS-012-11)
+      description: >-
+        Iniciado exclusivamente desde la UI humana sobre una cita propia previamente
+        proyectada por Express. Crea un borrador PENDING (TTL 300 s) sin cancelar aún
+        la cita; la cancelación definitiva requiere POST /chatbot/confirmations/{draftId}.
+        Gemini nunca tiene acceso a este endpoint ni a cancel_my_appointment.
+      security:
+        - sessionCookieHttp: []
+          csrfToken: []
+        - sessionCookieHttps: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCancellationDraftRequest'
+      responses:
+        '201':
+          description: Borrador de cancelación propia creado (no cancela aún)
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingCancelDraft'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+
   /chatbot/confirmations/{draftId}:
     post:
       operationId: confirmChatbotDraft
-      summary: Ejecuta confirmación humana inequívoca de reserva o cancelación propia (RF-050)
+      summary: Ejecuta confirmación humana de reserva (201) o cancelación propia (200) (RF-050)
       description: >-
-        Endpoint exclusivo de confirmación iniciada por la interfaz humana del chatbot.
-        Exige sesión vigente, CSRF válido, Idempotency-Key y coincidencia exacta de
-        actor, sesión, operación, paramsSha256 y vigencia (TTL <= 300 s). Express revalida
-        propiedad, elegibilidad, cupo y estado en la misma transacción ACID que SPEC-004.
+        Exige sesión vigente, x-csrf-token, Idempotency-Key y coincidencia exacta de
+        actor, sesión, sessionEpoch, paramsSha256, summarySha256 y TTL <= 300 s.
+        Ejecuta dentro del mismo límite transaccional ACID de SPEC-004 (withHraWriteGate).
+        Combinaciones incompatibles (p. ej. CONFIRM_APPOINTMENT + CANCELLED) son imposibles
+        por contrato.
       security:
-        - sessionCookie: []
+        - sessionCookieHttp: []
+          csrfToken: []
+        - sessionCookieHttps: []
           csrfToken: []
       parameters:
         - name: draftId
@@ -96,13 +145,13 @@ paths:
             Idempotency-Replayed:
               schema:
                 type: string
-                enum: ['true']
+                const: 'true'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ConfirmDraftResponse'
+                $ref: '#/components/schemas/ConfirmedCancellationResponse'
         '201':
-          description: Reserva propia creada con resultado autoritativo de Express
+          description: Reserva propia creada con ticket obligatorio según SPEC-004
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -111,11 +160,11 @@ paths:
             Idempotency-Replayed:
               schema:
                 type: string
-                enum: ['true']
+                const: 'true'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ConfirmDraftResponse'
+                $ref: '#/components/schemas/ConfirmedBookingResponse'
         '400':
           $ref: '#/components/responses/Error400'
         '401':
@@ -132,13 +181,15 @@ paths:
   /chatbot/session/clear:
     post:
       operationId: clearChatbotSessionState
-      summary: Invalida borradores pendientes de la sesión actual (Q2)
+      summary: Incrementa sessionEpoch e invalida todos los borradores PENDING de la sesión (OBS-012-13)
       security:
-        - sessionCookie: []
+        - sessionCookieHttp: []
+          csrfToken: []
+        - sessionCookieHttps: []
           csrfToken: []
       responses:
         '204':
-          description: Borradores pendientes de la sesión invalidados
+          description: Epoch incrementado y borradores pendientes invalidados
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -154,7 +205,11 @@ paths:
   /chatbot/faq:
     get:
       operationId: listChatbotFaqArticles
-      summary: Contingencia directa sobre FAQ curadas del prototipo (RF-046, RF-053, RF-055)
+      summary: Consulta pública segura (GET) de FAQ curadas del prototipo (RF-046, RF-053, RF-055)
+      description: >-
+        Único endpoint del chatbot accesible a visitantes anónimos (sin bypass CSRF y sin
+        abrir endpoints protegidos de catálogos o cupos). Los artículos son contenido curado
+        del prototipo, no normativa oficial validada por el hospital.
       security:
         - {}
       parameters:
@@ -170,7 +225,14 @@ paths:
           required: false
           schema:
             type: string
-            maxLength: 48
+            enum: ['CITAS', 'REFERENCIAS', 'PORTAL', 'HORARIOS', 'EMERGENCIAS']
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
       responses:
         '200':
           description: Artículos curados del prototipo con fuente/procedimiento y ruta a formulario
@@ -187,22 +249,35 @@ paths:
   /admin/chatbot/metrics:
     get:
       operationId: getChatbotAnonymizedMetrics
-      summary: Consulta métricas agregadas anonimizadas por intención sin PII (RF-054)
+      summary: Métricas agregadas anonimizadas por intención (reutiliza MFA + diagnostics_read de SPEC-008)
+      description: >-
+        Exige sesión vigente, MFA verificada (requireMfa) y concesión individual vigente
+        diagnostics_read de SPEC-008 (sin ampliar permisos unilateralmente). Rango máximo
+        31 días (422 REPORT_LIMIT_EXCEEDED) y paginación acotada (limit <= 100).
       security:
-        - sessionCookie: []
+        - sessionCookieHttp: []
+        - sessionCookieHttps: []
       parameters:
         - name: fromDate
           in: query
-          required: false
+          required: true
           schema:
             type: string
             format: date
         - name: toDate
           in: query
-          required: false
+          required: true
           schema:
             type: string
             format: date
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
       responses:
         '200':
           description: Métricas agregadas sin PII
@@ -219,17 +294,25 @@ paths:
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
+        '422':
+          $ref: '#/components/responses/Error422'
 
 components:
   securitySchemes:
-    sessionCookie:
+    sessionCookieHttp:
       type: apiKey
       in: cookie
-      name: hra_session
+      name: hra_sid
+      description: Cookie HttpOnly de sesión en perfil HTTP (apps/api/src/shared/security/csrf.ts)
+    sessionCookieHttps:
+      type: apiKey
+      in: cookie
+      name: __Host-hra_sid
+      description: Cookie HttpOnly Secure de sesión en perfil HTTPS/TLS
     csrfToken:
       type: apiKey
       in: header
-      name: X-CSRF-Token
+      name: x-csrf-token
 
   headers:
     NoStore:
@@ -262,7 +345,7 @@ components:
           schema:
             $ref: '#/components/schemas/ApiErrorBody'
     Error401:
-      description: Sesión ausente, expirada o revocada
+      description: Sesión ausente, expirada, inválida o revocada (sin downgrade a anónimo)
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -273,7 +356,7 @@ components:
           schema:
             $ref: '#/components/schemas/ApiErrorBody'
     Error403:
-      description: Permiso insuficiente, CSRF inválido o acceso ajeno denegado
+      description: Permiso/MFA/scope insuficiente, CSRF inválido o acceso ajeno denegado
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -295,7 +378,18 @@ components:
           schema:
             $ref: '#/components/schemas/ApiErrorBody'
     Error409:
-      description: Borrador ya consumido/expirado/invalidado o conflicto concurrente de cupo
+      description: Borrador consumido/expirado/invalidado, cambio material de resumen o conflicto de cupo
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Error422:
+      description: Rango de fechas superior a 31 días (REPORT_LIMIT_EXCEEDED)
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -319,7 +413,7 @@ components:
           schema:
             $ref: '#/components/schemas/ApiErrorBody'
     Error503:
-      description: Error de infraestructura o control de cuota no disponible
+      description: Error de infraestructura o control de cuota/concurrencia no disponible
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -331,6 +425,38 @@ components:
             $ref: '#/components/schemas/ApiErrorBody'
 
   schemas:
+    IntentCode:
+      type: string
+      enum:
+        - FAQ_HELP
+        - SEARCH_SPECIALTIES
+        - SEARCH_SLOTS
+        - MY_APPOINTMENTS
+        - MY_REFERRALS
+        - DRAFT_BOOKING
+        - DRAFT_CANCELLATION
+        - CONFIRM_BOOKING
+        - CANCEL_BOOKING
+        - CLINICAL_OUT_OF_SCOPE
+        - SECURITY_REJECTED
+        - PRIVACY_REFORMULATION
+        - UNSUPPORTED_OPERATION
+        - UNKNOWN
+
+    OutcomeCode:
+      type: string
+      enum:
+        - SUCCESS
+        - FALLBACK_QUOTA
+        - FALLBACK_CONCURRENCY
+        - FALLBACK_TIMEOUT
+        - FALLBACK_ERROR
+        - FALLBACK_DISABLED
+        - DENIED_AUTH
+        - REFUSED_CLINICAL
+        - REFUSED_SECURITY
+        - REFUSED_PRIVACY
+
     ChatbotTurnRequest:
       type: object
       additionalProperties: false
@@ -347,23 +473,14 @@ components:
         externalProviderOptIn:
           type: boolean
           default: false
-          description: Opt-in informado requerido cuando el modo Gemini real esté habilitado
-        contextTurns:
+          description: Opt-in informado cuando el modo Gemini real esté habilitado (no sustituye términos)
+        selectedOpaqueHandles:
           type: array
-          maxItems: 12
-          description: Contexto temporal acotado (<= 6000 chars acumulados validados en servidor)
+          maxItems: 4
+          description: Referencias opacas no autorizantes emitidas previamente por Express (sin roles assistant/system del cliente)
           items:
-            type: object
-            additionalProperties: false
-            required: [role, text]
-            properties:
-              role:
-                type: string
-                enum: ['user', 'assistant']
-              text:
-                type: string
-                minLength: 1
-                maxLength: 1000
+            type: string
+            pattern: '^(slot|appt|ref)_[0-9]{1,2}$'
 
     ChatbotTurnResponse:
       type: object
@@ -371,41 +488,36 @@ components:
       required:
         - operationalMode
         - intentCode
+        - outcomeCode
         - message
         - administrativeNotice
         - fallbackActivated
+        - clinicalRefusal
         - traditionalFormLinks
       properties:
         operationalMode:
           type: string
           enum: ['stub', 'gemini', 'faq_fallback']
         intentCode:
-          type: string
-          maxLength: 64
+          $ref: '#/components/schemas/IntentCode'
+        outcomeCode:
+          $ref: '#/components/schemas/OutcomeCode'
         message:
           type: string
-          maxLength: 4000
+          maxLength: 2000
         administrativeNotice:
           type: string
+          maxLength: 400
         fallbackActivated:
           type: boolean
-        fallbackReason:
-          type: [string, 'null']
-          enum:
-            - QUOTA_EXCEEDED
-            - CONCURRENCY_BUSY
-            - PROVIDER_TIMEOUT
-            - PROVIDER_UNAVAILABLE
-            - PROVIDER_DISABLED
-            - PRIVACY_LOCAL_ONLY
-            - null
         clinicalRefusal:
           type: boolean
-          default: false
         procedureSource:
           type: [string, 'null']
+          maxLength: 200
         traditionalFormLinks:
           type: array
+          maxItems: 6
           items:
             type: object
             additionalProperties: false
@@ -413,23 +525,206 @@ components:
             properties:
               label:
                 type: string
+                maxLength: 120
               route:
                 type: string
-        structuredData:
-          type: [object, 'null']
-          description: Proyecciones autoritativas de Express (especialidades, cupos, citas/referencias propias)
+                maxLength: 120
+        authoritativeResult:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/SpecialtiesProjection'
+            - $ref: '#/components/schemas/AvailableSlotsProjection'
+            - $ref: '#/components/schemas/MyAppointmentsProjection'
+            - $ref: '#/components/schemas/MyReferralsProjection'
+            - $ref: '#/components/schemas/FaqArticlesProjection'
         pendingDraft:
           oneOf:
             - type: 'null'
-            - $ref: '#/components/schemas/PendingActionDraft'
+            - $ref: '#/components/schemas/PendingBookDraft'
+            - $ref: '#/components/schemas/PendingCancelDraft'
 
-    PendingActionDraft:
+    SpecialtiesProjection:
+      type: object
+      additionalProperties: false
+      required: [kind, items]
+      properties:
+        kind:
+          type: string
+          const: SPECIALTIES
+        items:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, code, name]
+            properties:
+              id:
+                type: string
+                format: uuid
+              code:
+                type: string
+                maxLength: 32
+              name:
+                type: string
+                maxLength: 120
+
+    AvailableSlotsProjection:
+      type: object
+      additionalProperties: false
+      required: [kind, establishmentName, items]
+      properties:
+        kind:
+          type: string
+          const: AVAILABLE_SLOTS
+        establishmentName:
+          type: string
+          maxLength: 160
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [opaqueHandle, slotId, specialtyName, startsAt, endsAt, modality]
+            properties:
+              opaqueHandle:
+                type: string
+                pattern: '^slot_[0-9]{1,2}$'
+              slotId:
+                type: string
+                format: uuid
+              specialtyName:
+                type: string
+                maxLength: 120
+              physicianOrRoom:
+                type: [string, 'null']
+                maxLength: 120
+              startsAt:
+                type: string
+                format: date-time
+              endsAt:
+                type: string
+                format: date-time
+              modality:
+                type: string
+                maxLength: 40
+
+    MyAppointmentsProjection:
+      type: object
+      additionalProperties: false
+      required: [kind, items]
+      properties:
+        kind:
+          type: string
+          const: MY_APPOINTMENTS
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [opaqueHandle, appointmentId, specialtyName, startsAt, status, cancellable]
+            properties:
+              opaqueHandle:
+                type: string
+                pattern: '^appt_[0-9]{1,2}$'
+              appointmentId:
+                type: string
+                format: uuid
+              specialtyName:
+                type: string
+                maxLength: 120
+              startsAt:
+                type: string
+                format: date-time
+              status:
+                type: string
+                maxLength: 32
+              ticketCode:
+                type: [string, 'null']
+                maxLength: 64
+              cancellable:
+                type: boolean
+
+    MyReferralsProjection:
+      type: object
+      additionalProperties: false
+      required: [kind, items]
+      properties:
+        kind:
+          type: string
+          const: MY_REFERRALS
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [opaqueHandle, referralId, specialtyName, status]
+            properties:
+              opaqueHandle:
+                type: string
+                pattern: '^ref_[0-9]{1,2}$'
+              referralId:
+                type: string
+                format: uuid
+              specialtyName:
+                type: string
+                maxLength: 120
+              status:
+                type: string
+                maxLength: 40
+              validUntil:
+                type: [string, 'null']
+                format: date-time
+
+    FaqArticlesProjection:
+      type: object
+      additionalProperties: false
+      required: [kind, items]
+      properties:
+        kind:
+          type: string
+          const: FAQ_ARTICLES
+        items:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/FaqArticleItem'
+
+    FaqArticleItem:
+      type: object
+      additionalProperties: false
+      required: [id, category, title, answer, procedureSource, traditionalFormRoute]
+      properties:
+        id:
+          type: string
+          maxLength: 64
+        category:
+          type: string
+          enum: ['CITAS', 'REFERENCIAS', 'PORTAL', 'HORARIOS', 'EMERGENCIAS']
+        title:
+          type: string
+          maxLength: 160
+        answer:
+          type: string
+          maxLength: 1500
+        procedureSource:
+          type: string
+          maxLength: 200
+        traditionalFormRoute:
+          type: string
+          maxLength: 120
+
+    PendingBookDraft:
       type: object
       additionalProperties: false
       required:
         - draftId
         - operationType
         - paramsSha256
+        - summarySha256
         - summary
         - expiresAt
         - doesNotReserveSlotNotice
@@ -439,41 +734,97 @@ components:
           format: uuid
         operationType:
           type: string
-          enum: ['CONFIRM_APPOINTMENT', 'CANCEL_MY_APPOINTMENT']
+          const: CONFIRM_APPOINTMENT
         paramsSha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        summarySha256:
           type: string
           pattern: '^[0-9a-f]{64}$'
         summary:
           type: object
           additionalProperties: false
-          required: [establishmentName, specialtyName, startsAt, modality]
+          required: [establishmentName, specialtyName, startsAt, modality, fictionalTariffNotice]
           properties:
             establishmentName:
               type: string
+              maxLength: 160
             specialtyName:
               type: string
+              maxLength: 120
             physicianOrRoom:
               type: [string, 'null']
+              maxLength: 120
             startsAt:
               type: string
               format: date-time
             modality:
               type: string
+              maxLength: 40
             fictionalTariffNotice:
               type: [string, 'null']
-            appointmentId:
-              type: [string, 'null']
-              format: uuid
+              maxLength: 240
         expiresAt:
           type: string
           format: date-time
         doesNotReserveSlotNotice:
           type: string
+          maxLength: 240
+
+    PendingCancelDraft:
+      type: object
+      additionalProperties: false
+      required:
+        - draftId
+        - operationType
+        - paramsSha256
+        - summarySha256
+        - summary
+        - expiresAt
+      properties:
+        draftId:
+          type: string
+          format: uuid
+        operationType:
+          type: string
+          const: CANCEL_MY_APPOINTMENT
+        paramsSha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        summarySha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        summary:
+          type: object
+          additionalProperties: false
+          required: [appointmentId, specialtyName, startsAt]
+          properties:
+            appointmentId:
+              type: string
+              format: uuid
+            specialtyName:
+              type: string
+              maxLength: 120
+            startsAt:
+              type: string
+              format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    CreateCancellationDraftRequest:
+      type: object
+      additionalProperties: false
+      required: [appointmentId]
+      properties:
+        appointmentId:
+          type: string
+          format: uuid
 
     ConfirmDraftRequest:
       type: object
       additionalProperties: false
-      required: [humanConfirmed, paramsSha256]
+      required: [humanConfirmed, paramsSha256, summarySha256]
       properties:
         humanConfirmed:
           type: boolean
@@ -481,23 +832,46 @@ components:
         paramsSha256:
           type: string
           pattern: '^[0-9a-f]{64}$'
+        summarySha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
 
-    ConfirmDraftResponse:
+    ConfirmedBookingResponse:
+      type: object
+      additionalProperties: false
+      required: [operationType, authoritativeStatus, appointmentId, ticketCode, occurredAt]
+      properties:
+        operationType:
+          type: string
+          const: CONFIRM_APPOINTMENT
+        authoritativeStatus:
+          type: string
+          const: CONFIRMED
+        appointmentId:
+          type: string
+          format: uuid
+        ticketCode:
+          type: string
+          minLength: 4
+          maxLength: 64
+        occurredAt:
+          type: string
+          format: date-time
+
+    ConfirmedCancellationResponse:
       type: object
       additionalProperties: false
       required: [operationType, authoritativeStatus, appointmentId, occurredAt]
       properties:
         operationType:
           type: string
-          enum: ['CONFIRM_APPOINTMENT', 'CANCEL_MY_APPOINTMENT']
+          const: CANCEL_MY_APPOINTMENT
         authoritativeStatus:
           type: string
-          enum: ['CONFIRMED', 'CANCELLED']
+          const: CANCELLED
         appointmentId:
           type: string
           format: uuid
-        ticketCode:
-          type: [string, 'null']
         occurredAt:
           type: string
           format: date-time
@@ -505,40 +879,36 @@ components:
     FaqListResponse:
       type: object
       additionalProperties: false
-      required: [locale, pilotLanguageAvailable, items]
+      required: [locale, pilotLanguageAvailable, prototypeDisclaimer, items]
       properties:
         locale:
           type: string
           enum: ['es', 'qu']
         pilotLanguageAvailable:
           type: boolean
+        prototypeDisclaimer:
+          type: string
+          maxLength: 300
         items:
           type: array
+          maxItems: 50
           items:
-            type: object
-            additionalProperties: false
-            required: [id, category, title, answer, procedureSource, traditionalFormRoute]
-            properties:
-              id:
-                type: string
-              category:
-                type: string
-              title:
-                type: string
-              answer:
-                type: string
-              procedureSource:
-                type: string
-              traditionalFormRoute:
-                type: string
+            $ref: '#/components/schemas/FaqArticleItem'
 
     ChatbotMetricsResponse:
       type: object
       additionalProperties: false
-      required: [items]
+      required: [fromDate, toDate, items]
       properties:
+        fromDate:
+          type: string
+          format: date
+        toDate:
+          type: string
+          format: date
         items:
           type: array
+          maxItems: 100
           items:
             type: object
             additionalProperties: false
@@ -558,12 +928,12 @@ components:
                 type: string
                 format: date
               intentCode:
-                type: string
+                $ref: '#/components/schemas/IntentCode'
               operationalMode:
                 type: string
                 enum: ['STUB', 'GEMINI', 'FAQ_FALLBACK']
               outcomeCode:
-                type: string
+                $ref: '#/components/schemas/OutcomeCode'
               requestCount:
                 type: integer
                 minimum: 0
@@ -590,7 +960,27 @@ components:
       properties:
         code:
           type: string
+          enum:
+            - VALIDATION_ERROR
+            - UNAUTHENTICATED
+            - MFA_REQUIRED
+            - CSRF_FORBIDDEN
+            - FORBIDDEN
+            - CHATBOT_RATE_LIMITED
+            - DRAFT_NOT_FOUND
+            - DRAFT_EXPIRED
+            - DRAFT_INVALIDATED
+            - DRAFT_ALREADY_CONSUMED
+            - DRAFT_PARAMS_MISMATCH
+            - DRAFT_STALE_REQUIRES_NEW_SUMMARY
+            - SLOT_UNAVAILABLE
+            - REPORT_LIMIT_EXCEEDED
+            - CHATBOT_QUOTA_UNAVAILABLE
+            - RESOURCE_BUSY
         message:
           type: string
+          maxLength: 400
         correlationId:
           type: string
+          minLength: 8
+          maxLength: 64

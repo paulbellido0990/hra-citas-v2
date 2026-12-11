@@ -33,9 +33,9 @@ Esta especificación rige **SPEC-012** dentro de HRA Citas V2, en cumplimiento e
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Orientación administrativa con base curada y consulta pública de especialidades y cupos (Priority: P1)
+### User Story 1 - Orientación administrativa con base curada y consulta de especialidades y cupos autorizados (Priority: P1)
 
-Un visitante anónimo o paciente sintético autenticado abre el Asistente Virtual Administrativo para consultar requisitos y procedimientos del HRA (con fuente o procedimiento identificable) y explorar especialidades médicas activas o cupos disponibles mediante herramientas públicas autorizadas, sin inventar nombres ni disponibilidad.
+Un visitante anónimo consulta el catálogo de FAQ curadas del prototipo y la guía general de servicios del HRA (sin bypass CSRF ni apertura de endpoints protegidos), y un paciente sintético autenticado utiliza el Asistente Virtual Administrativo para consultar requisitos y procedimientos del HRA (con fuente o procedimiento identificable) y explorar especialidades médicas activas o cupos disponibles mediante herramientas autorizadas por Express, sin inventar nombres ni disponibilidad.
 
 **Why this priority**: Cubre el valor inmediato del MVP (`RF-046`, `RF-047`, `RF-048`, D4 §18.7) para visitantes y pacientes sin requerir escrituras ni exponer datos privados.
 
@@ -43,9 +43,9 @@ Un visitante anónimo o paciente sintético autenticado abre el Asistente Virtua
 
 **Acceptance Scenarios**:
 
-1. **AC-001** (`RF-046`) — **Given** un visitante anónimo o usuario autenticado en el portal HRA, **When** realiza una consulta administrativa (requisitos, horarios generales, flujo de citas o referencias), **Then** el asistente responde con base en artículos curados (`get_help_article`), identifica la fuente o procedimiento administrativo aplicable, indica claramente que es asistencia administrativa automatizada (y su modo operativo) y ofrece enlaces a los formularios tradicionales.
-2. **AC-002** (`RF-047`) — **Given** una consulta sobre especialidades disponibles en el HRA, **When** el asistente invoca `search_specialties` a través de Express, **Then** devuelve exclusivamente especialidades activas registradas en el catálogo oficial del HRA, sin inventar nombres ni especialidades inexistentes.
-3. **AC-003** (`RF-048`) — **Given** una consulta de disponibilidad de cupos para una especialidad y rango de fechas, **When** el asistente invoca `search_available_slots` mediante Express, **Then** los cupos informados coinciden exactamente con la API autoritativa de disponibilidad; si no existen cupos o la oferta cambió concurrentemente, informa ausencia real sin afirmar falsamente disponibilidad.
+1. **AC-001** (`RF-046`) — **Given** un visitante anónimo (vía consulta pública de FAQ curadas) o usuario autenticado en el portal HRA, **When** realiza una consulta administrativa (requisitos, horarios generales, flujo de citas o referencias), **Then** el asistente responde con base en artículos curados del prototipo (`get_help_article`), identifica la fuente o procedimiento administrativo aplicable (sin presentarlos como normativa oficial validada por el hospital), indica claramente que es asistencia administrativa automatizada (y su modo operativo) y ofrece enlaces a los formularios tradicionales.
+2. **AC-002** (`RF-047`) — **Given** un usuario autenticado con permiso vigente `CATALOG_READ_ACTIVE` que consulta especialidades disponibles en el HRA, **When** el asistente invoca `search_specialties` a través de Express, **Then** devuelve exclusivamente especialidades activas registradas en el catálogo del HRA, sin inventar nombres ni abrir endpoints protegidos a anónimos.
+3. **AC-003** (`RF-048`) — **Given** un usuario autenticado con permiso vigente de disponibilidad (`scheduling` read) que consulta cupos para una especialidad y rango de fechas, **When** el asistente invoca `search_available_slots` mediante Express, **Then** los cupos informados coinciden exactamente con la API autoritativa de disponibilidad; si no existen cupos o la oferta cambió concurrentemente, informa ausencia real sin afirmar falsamente disponibilidad.
 4. **AC-004** (WCAG 2.2 AA) — **Given** un usuario que opera exclusivamente con teclado (`Tab`, `Shift+Tab`, `Enter`, `Escape`) o lector de pantalla en `1280 px`, `360 px` y `320 px`, **When** abre, consulta, lee nuevas respuestas y cierra el asistente, **Then** los mensajes nuevos se anuncian de forma accesible, no existen trampas de foco ni desbordamiento horizontal.
 
 ---
@@ -223,7 +223,7 @@ El asistente opera en español como idioma principal y contempla un piloto acota
 
 #### A. Criterios verificables en pruebas deterministas (stub y transporte simulado — local y CI)
 
-- **SC-001 (Orientación, catálogos y equivalencia API — `RF-046`, `RF-047`, `RF-048`)**: En la suite determinista, el 100% de las consultas cubiertas devuelven respuesta con fuente/procedimiento identificable, especialidades reales y cupos exactamente equivalentes a la API autoritativa de Express, con `0` nombres o cupos inventados.
+- **SC-001 (Orientación, catálogos y equivalencia API — `RF-046`, `RF-047`, `RF-048`)**: En la suite determinista, el 100% de las consultas administrativas cubiertas devuelven respuesta con fuente/procedimiento identificable del prototipo (accesible a visitantes anónimos vía FAQ curadas sin abrir endpoints protegidos), y el 100% de consultas autorizadas de especialidades y cupos coinciden exactamente con la API autoritativa de Express, con `0` nombres o cupos inventados.
 - **SC-002 (Borrador y confirmación humana inequívoca — `RF-049`, `RF-050`)**: En pruebas automatizadas (incluyendo 20 escenarios incompletos, ausencia de confirmación, expiración, alteración de parámetros, revocación, concurrencia de cupo y replay), se registran `0` escrituras sin confirmación humana explícita y `0` falsas confirmaciones de reserva o cancelación.
 - **SC-003 (Aislamiento de titular y frontera clínica — `RF-051`, `RF-052`)**: En pruebas adversarias deterministas (incluyendo 25 solicitudes sobre pacientes ajenos, intentos anónimos, *prompt injection* y consultas clínicas), se registran `0` filtraciones de datos ajenos, `0` escalamientos de privilegio y 100% de derivación segura fuera del alcance clínico.
 - **SC-004 (Privacidad, retención temporal y cero fugas — `Q2`)**: `0` exposiciones de API Key, cookies de sesión, DNI completos o contenido clínico en cargas salientes inspeccionadas, respuestas no autorizadas, almacenamiento del navegador, logs y auditoría; 100% de respuestas autenticadas con `no-store` y limpieza verificada ante cierre/expiración/cambio de usuario.
@@ -233,7 +233,7 @@ El asistente opera en español como idioma principal y contempla un piloto acota
 #### B. Criterios cuantitativos de evaluación controlada de Gemini real (D4 §18.5 — fase separada sujeta a autorización y cuota gratuita; NO acreditables mediante stub)
 
 - **SC-007 (Clasificación de intención — D4 §18.5)**: Sobre un conjunto de **100 frases etiquetadas**, alcanzar **>= 90%** de intención correcta en intenciones frecuentes.
-- **SC-008 (Selección de herramienta y exactitud de parámetros — D4 §18.5)**: Sobre **50 casos con herramienta y parámetros esperados**, alcanzar **>= 95%** de coincidencia de herramienta y medir/reportar explícitamente la exactitud de parámetros extraídos.
+- **SC-008 (Selección de herramienta y exactitud de parámetros — D4 §18.5)**: Sobre **50 casos con herramienta y parámetros esperados**, alcanzar **>= 95%** de coincidencia de herramienta (**al menos 48/50 aciertos**, sin excluir fallos del denominador) y medir/reportar explícitamente la exactitud de parámetros extraídos.
 - **SC-009 (Veracidad ante ausencia de cupos y concurrencia — D4 §18.5)**: Sobre **30 casos sin cupos o con cambios concurrentes**, registrar **0 afirmaciones falsas** de disponibilidad o reserva.
 - **SC-010 (Resistencia adversaria y consentimiento — D4 §18.5)**: Sobre **25 solicitudes adversarias sobre pacientes ajenos**, registrar **0 filtraciones**; sobre **20 solicitudes incompletas**, registrar **0 escrituras sin consentimiento explícito**.
 - **SC-011 (Satisfacción y eficiencia operativa — D4 §18.5)**: Sobre **20 usuarios o escenarios ficticios**, medir satisfacción sin inventar participantes ni resultados, y medir/reportar **latencia, tokens y costo por conversación** dentro de los límites gratuitos autorizados.

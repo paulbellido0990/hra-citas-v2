@@ -1,39 +1,41 @@
 # Quickstart & Validation Guide: Asistente Virtual Administrativo HRA (SPEC-012)
 
-**Feature**: `012-ai-chatbot` | **Status**: Plan Phase 1 (sin implementación aún)
+**Feature**: `012-ai-chatbot` | **Status**: Plan Phase 1 (Post-Audit `OBS-012-08`–`OBS-012-17`, sin implementación aún)
 
-> **Prerrequisito de integración**: Antes de ejecutar `/speckit-implement` para `SPEC-012`, `011-dni-adapter` (`SPEC-011`) debe estar fusionada en `main` y `012-ai-chatbot` actualizada sobre `main` para reconciliar migraciones `0025`/`0026`, `OperationRegistry`, `validate-env.{sh,ps1}` y `ci.yml`.
+> **Prerrequisito de integración**: Fusionar `011-dni-adapter` (`SPEC-011`) en `main` y actualizar `012-ai-chatbot` sobre `main` antes de `/speckit-implement`, reconciliando migraciones `0025`/`0026`, `OperationRegistry`, `validate-env.{sh,ps1}` y `ci.yml`.
 
-## 1. Modos de Operación y Gate de Activación
+## 1. Modos de Operación y Gate de Activación (`OBS-012-16`)
 
-| Modo (`AI_ASSISTANT_MODE`) | Uso permitido | Tráfico externo | Credenciales Gemini |
+| Modo (`AI_ASSISTANT_MODE`) | Red / Egress | Credenciales Gemini | Uso permitido |
 |---|---|---|---|
-| `stub` *(por defecto)* | Desarrollo local, pruebas automatizadas, CI y demo determinista | `0` (`ai_net internal: true`) | No requeridas |
-| `faq_fallback` | Contingencia pura o demo pública si Gemini no cumple términos de exposición | `0` | No requeridas |
-| `gemini` *(deshabilitado por defecto)* | Solo evaluación académica controlada con datos sintéticos y evaluadores adultos (18+) | Acotado a `generativelanguage.googleapis.com` | `GEMINI_API_KEY` solo en servidor + evidencia de cuota gratuita en Google AI Studio + autorización del propietario |
+| `stub` *(por defecto)* | `ai_net internal: true` (`0` egress) | Prohibidas / ausentes | Desarrollo local, pruebas automatizadas, CI y demo determinista |
+| `faq_fallback` | `0` egress | Prohibidas / ausentes | Contingencia pura o demo pública si Gemini no cumple términos 18+ |
+| `gemini` *(deshabilitado por defecto)* | `ai_net internal: true` + `ai-egress-proxy` (allowlist única `generativelanguage.googleapis.com:443`) | `GEMINI_API_KEY` solo en servidor + proyecto gratuito dedicado sin facturación | Solo evaluación académica controlada con datos 100% sintéticos y evaluadores adultos (18+) tras autorización del propietario |
 
-## 2. Escenarios de Validación Planificados (Deterministas — `$0.00` y 0 llamadas reales)
+## 2. Validación Determinista Local y CI (`$0.00`, 0 llamadas reales)
 
 1. **Adaptador Python (`services/ai-assistant/`)**:
-   - `ruff check services/ai-assistant` y `pytest services/ai-assistant/tests -q` (HMAC, anti-replay, cuarentena `65 s`, marca de agua `_evicted_max_ts`, `stub`, transporte simulado de `google-genai` con `attempts=1` y `AutomaticFunctionCallingConfig(disable=True)`, rechazo de modos no autorizados y límites de tokens/cuerpo).
-2. **Pruebas unitarias, contrato e integración Express**:
-   - `UT-13` (rechazo clínico y derivación humana) y `UT-15` (ausencia de confirmación no invoca reserva definitiva).
-   - Validación Ajv 2020 de [chatbot-openapi.yaml](contracts/chatbot-openapi.yaml) contra respuestas HTTP reales (`Cache-Control: no-store`, `X-Correlation-Id`).
-   - Pruebas multi-réplica (2 instancias Express + PostgreSQL + FastAPI stub): `5 req/5 min` por actor, `20/día` globales (`America/Los_Angeles`), `2` leases simultáneos, borrador sin retención de cupo, confirmación atómica única, expiración (`300 s`), alteración de `paramsSha256`, revocación concurrente antes de entrega privada, conflicto de cupo y replay idempotente.
-   - Revisión preventiva de regresiones históricas (`spec009-ci-scope.unit.test.ts`, `spec010-deploy-config.unit.test.ts`, `report-metrics.integration.test.ts` — evitando repetir `CI-011-01/02/03`).
+   - `ruff check services/ai-assistant` y `pytest services/ai-assistant/tests -q`: HMAC `HRA_AI_INTERNAL_V1`, anti-replay (`AUD-011-07-R1/R2` prevenidos), cuarentena `65 s`, `_evicted_max_ts`, `stub`, transporte simulado `google-genai` (`timeout=8_000` ms, `attempts=1`, `AutomaticFunctionCallingConfig(disable=True)`), rechazo de múltiples function calls, herramientas desconocidas y salida truncada.
+2. **Pruebas Express (Vitest / Supertest / Ajv 2020)**:
+   - `UT-13` (rechazo clínico y derivación humana), `UT-15` (ausencia de confirmación no invoca reserva definitiva), pruebas adversarias de PII no estructurada, mensajes mixtos, historial manipulado y FAQ con instrucciones incrustadas (`OBS-012-10`).
+   - Contrato efectivo [chatbot-openapi.yaml](contracts/chatbot-openapi.yaml) validado con Ajv 2020 sobre respuestas HTTP reales (`hra_sid`/`__Host-hra_sid`, `x-csrf-token`, `Cache-Control: no-store`, `X-Correlation-Id`, sin downgrade a anónimo).
+   - Concurrencia multi-réplica: `5 req/5 min`, `20/día` (`America/Los_Angeles`), RPM/TPM, `2` leases con estado `UNCERTAIN` + `quarantine_until`, `sessionEpoch` anti-carrera con `clear`/`logout`, confirmación ACID única junto con `SPEC-004`, expiración `300 s`, cambio material de resumen y revocación tras I/O externo.
+   - Revisión preventiva anti-regresión (`spec009-ci-scope.unit.test.ts`, `spec010-deploy-config.unit.test.ts`, `report-metrics.integration.test.ts`).
 3. **Playwright E2E y WCAG 2.2 AA**:
-   - `E2E-11` (cupos del chatbot idénticos a la API autoritativa), `E2E-12` (sin confirmación humana no hay reserva), limpieza en logout/clear, contingencia FAQ con adaptador caído, teclado y `0` infracciones WCAG 2.2 AA en `1280 px`, `360 px` y `320 px`.
+   - `E2E-11` (cupos del chatbot iguales a la API autoritativa), `E2E-12` (sin confirmación humana no hay reserva), limpieza multi-pestaña en logout/clear, contingencia FAQ con `ai-assistant` detenido, teclado y `0` infracciones WCAG 2.2 AA (`1280/360/320 px`).
 4. **Topología Docker**:
-   - Aislamiento de `ai_net` (cero acceso a PostgreSQL/Redis, cero puertos públicos, `dni-adapter` sin egress) y continuidad total del núcleo (citas, referencias, portal, `/health`, `/ready`) con `ai-assistant` detenido.
+   - Aislamiento `ai_net` (`internal: true`), `dni-adapter` sin egress en `identity_net`, compatibilidad bajo NGINX `proxy_read_timeout 15s` y continuidad del núcleo con `ai-assistant` detenido.
 
-## 3. Protocolo Separado de Evaluación Controlada de Gemini Real (`D4 §18.5`)
+## 3. Protocolo Reproducible de Evaluación Controlada de Gemini Real (`D4 §18.5`, `OBS-012-17`)
 
-> **Nunca acreditar `SC-007`–`SC-011` con resultados del stub.** Esta fase se ejecuta únicamente tras cumplir el gate de activación y dentro del tope de **`20` llamadas/día** (sin elevar el límite ni autorizar cargos adicionales):
+> **Nunca acreditar `SC-007`–`SC-011` con el stub ni inventar satisfacción de usuarios.**
 
-- **Lotes por jornadas** (ej. 10–12 jornadas planificadas o subconjuntos versionados de `100 + 50 + 30 + 25 + 20 = 225` casos a razón de `<= 20` llamadas/día, registrando fecha, `modelId` exacto, `usage_metadata`, latencia y costo `$0.00`):
-  - `SC-007`: 100 frases etiquetadas (`>= 90%` intención frecuente).
-  - `SC-008`: 50 casos herramienta + parámetros (`>= 95%` herramienta + exactitud de parámetros reportada).
-  - `SC-009`: 30 casos sin cupos / concurrencia (`0` falsas afirmaciones).
-  - `SC-010`: 25 adversarias ajenas (`0` filtraciones) + 20 incompletas (`0` escrituras sin consentimiento).
-  - `SC-011`: 20 usuarios/escenarios ficticios (satisfacción medida sin inventar participantes + latencia/tokens/costo).
-- **`SC-012` (`RF-055` quechua ayacuchano)**: se acredita únicamente con acta de revisión humana por hablantes competentes; en su ausencia permanece explícitamente pendiente.
+- **Dataset versionado y separado**: conjunto `dev/calibration` estrictamente separado del conjunto `eval` congelado (versionado por hash SHA-256, `modelId` exacto y configuración).
+- **Volumen total y planificación real de jornadas (con tope `<= 20` llamadas/día)**:
+  - **Casos técnicos independientes**: `100` (`SC-007`) + `50` (`SC-008`, `>= 95%` exige **al menos 48/50 aciertos**) + `30` (`SC-009`) + `25` (`SC-010` adversarias) + `20` (`SC-010` incompletas) = **`225` casos técnicos**.
+  - **Escenarios/usuarios ficticios de calidad**: **`20` casos adicionales** (`SC-011`: satisfacción medida sin inventar participantes + latencia, tokens y costo).
+  - **Total si son `245` casos independientes a `1` llamada/caso**: **`ceil(245 / 20) = 13` jornadas mínimas** dentro del límite de `20` llamadas/día (o más jornadas si algún caso consume 2 invocaciones; nunca se aumenta el límite diario ni se afirma que 10 jornadas bastan).
+- **Reglas estrictas de denominador y atribución**:
+  - **Ningún fallo, bloqueo o fallback se excluye del denominador** para inflar métricas.
+  - Reportar separadamente: (a) desempeño del **modelo Gemini** sobre casos efectivamente despachados, (b) desempeño del **sistema completo** (incluyendo pre-filtro local y fallback) y (c) tasa de **falsos rechazos locales** (consultas administrativas legítimas retenidas sin llamar a Gemini, sin atribuirlas a Gemini).
+- **`SC-012` (`RF-055` quechua ayacuchano)**: acreditable únicamente mediante evidencia firmada/registrada de revisión humana por hablantes competentes; en su ausencia permanece explícitamente pendiente.
