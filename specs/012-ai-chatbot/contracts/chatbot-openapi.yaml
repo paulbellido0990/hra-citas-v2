@@ -1,0 +1,596 @@
+openapi: 3.1.0
+info:
+  title: HRA Citas V2 — Asistente Virtual Administrativo (SPEC-012)
+  version: 0.1.0
+  description: >-
+    Contrato público Express para SPEC-012. Express conserva autoridad exclusiva de
+    autenticación, autorización, reglas de negocio, transacciones ACID e idempotencia.
+    Las acciones mutables (reserva y cancelación propias) requieren confirmación humana
+    inequívoca mediante POST /api/v1/chatbot/confirmations/{draftId}; el modelo de IA
+    nunca puede autorizar ni ejecutar mutaciones directamente.
+servers:
+  - url: /api/v1
+paths:
+  /chatbot/turns:
+    post:
+      operationId: postChatbotTurn
+      summary: Procesa un turno administrativo del asistente (lectura, FAQ o borrador sin escritura)
+      description: >-
+        Acepta visitantes anónimos únicamente para FAQ curadas del prototipo (get_help_article)
+        e información general pública. Las herramientas sobre catálogos protegidos, cupos y
+        registros propios exigen sesión vigente y permisos existentes en Express.
+        Nunca ejecuta confirm_appointment ni cancel_my_appointment.
+      security:
+        - {}
+        - sessionCookie: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatbotTurnRequest'
+      responses:
+        '200':
+          description: Respuesta estructurada del asistente (modo stub, gemini o faq_fallback)
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatbotTurnResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+
+  /chatbot/confirmations/{draftId}:
+    post:
+      operationId: confirmChatbotDraft
+      summary: Ejecuta confirmación humana inequívoca de reserva o cancelación propia (RF-050)
+      description: >-
+        Endpoint exclusivo de confirmación iniciada por la interfaz humana del chatbot.
+        Exige sesión vigente, CSRF válido, Idempotency-Key y coincidencia exacta de
+        actor, sesión, operación, paramsSha256 y vigencia (TTL <= 300 s). Express revalida
+        propiedad, elegibilidad, cupo y estado en la misma transacción ACID que SPEC-004.
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      parameters:
+        - name: draftId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmDraftRequest'
+      responses:
+        '200':
+          description: Cancelación propia confirmada con resultado autoritativo de Express
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotency-Replayed:
+              schema:
+                type: string
+                enum: ['true']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmDraftResponse'
+        '201':
+          description: Reserva propia creada con resultado autoritativo de Express
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Idempotency-Replayed:
+              schema:
+                type: string
+                enum: ['true']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmDraftResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '503':
+          $ref: '#/components/responses/Error503'
+
+  /chatbot/session/clear:
+    post:
+      operationId: clearChatbotSessionState
+      summary: Invalida borradores pendientes de la sesión actual (Q2)
+      security:
+        - sessionCookie: []
+          csrfToken: []
+      responses:
+        '204':
+          description: Borradores pendientes de la sesión invalidados
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '503':
+          $ref: '#/components/responses/Error503'
+
+  /chatbot/faq:
+    get:
+      operationId: listChatbotFaqArticles
+      summary: Contingencia directa sobre FAQ curadas del prototipo (RF-046, RF-053, RF-055)
+      security:
+        - {}
+      parameters:
+        - name: locale
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['es', 'qu']
+            default: 'es'
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 48
+      responses:
+        '200':
+          description: Artículos curados del prototipo con fuente/procedimiento y ruta a formulario
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaqListResponse'
+
+  /admin/chatbot/metrics:
+    get:
+      operationId: getChatbotAnonymizedMetrics
+      summary: Consulta métricas agregadas anonimizadas por intención sin PII (RF-054)
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: fromDate
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Métricas agregadas sin PII
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatbotMetricsResponse'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: hra_session
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+
+  headers:
+    NoStore:
+      required: true
+      schema:
+        type: string
+        const: no-store
+    CorrelationId:
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+    RetryAfter:
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    Error400:
+      description: Solicitud inválida, longitud excedida o parámetros manipulados
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Error401:
+      description: Sesión ausente, expirada o revocada
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Error403:
+      description: Permiso insuficiente, CSRF inválido o acceso ajeno denegado
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Error404:
+      description: Borrador o recurso propio no encontrado
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Error409:
+      description: Borrador ya consumido/expirado/invalidado o conflicto concurrente de cupo
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Error429:
+      description: Límite por actor (5 req / 5 min) alcanzado
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+    Error503:
+      description: Error de infraestructura o control de cuota no disponible
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorBody'
+
+  schemas:
+    ChatbotTurnRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        locale:
+          type: string
+          enum: ['es', 'qu']
+          default: 'es'
+        externalProviderOptIn:
+          type: boolean
+          default: false
+          description: Opt-in informado requerido cuando el modo Gemini real esté habilitado
+        contextTurns:
+          type: array
+          maxItems: 12
+          description: Contexto temporal acotado (<= 6000 chars acumulados validados en servidor)
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, text]
+            properties:
+              role:
+                type: string
+                enum: ['user', 'assistant']
+              text:
+                type: string
+                minLength: 1
+                maxLength: 1000
+
+    ChatbotTurnResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - operationalMode
+        - intentCode
+        - message
+        - administrativeNotice
+        - fallbackActivated
+        - traditionalFormLinks
+      properties:
+        operationalMode:
+          type: string
+          enum: ['stub', 'gemini', 'faq_fallback']
+        intentCode:
+          type: string
+          maxLength: 64
+        message:
+          type: string
+          maxLength: 4000
+        administrativeNotice:
+          type: string
+        fallbackActivated:
+          type: boolean
+        fallbackReason:
+          type: [string, 'null']
+          enum:
+            - QUOTA_EXCEEDED
+            - CONCURRENCY_BUSY
+            - PROVIDER_TIMEOUT
+            - PROVIDER_UNAVAILABLE
+            - PROVIDER_DISABLED
+            - PRIVACY_LOCAL_ONLY
+            - null
+        clinicalRefusal:
+          type: boolean
+          default: false
+        procedureSource:
+          type: [string, 'null']
+        traditionalFormLinks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, route]
+            properties:
+              label:
+                type: string
+              route:
+                type: string
+        structuredData:
+          type: [object, 'null']
+          description: Proyecciones autoritativas de Express (especialidades, cupos, citas/referencias propias)
+        pendingDraft:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/PendingActionDraft'
+
+    PendingActionDraft:
+      type: object
+      additionalProperties: false
+      required:
+        - draftId
+        - operationType
+        - paramsSha256
+        - summary
+        - expiresAt
+        - doesNotReserveSlotNotice
+      properties:
+        draftId:
+          type: string
+          format: uuid
+        operationType:
+          type: string
+          enum: ['CONFIRM_APPOINTMENT', 'CANCEL_MY_APPOINTMENT']
+        paramsSha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        summary:
+          type: object
+          additionalProperties: false
+          required: [establishmentName, specialtyName, startsAt, modality]
+          properties:
+            establishmentName:
+              type: string
+            specialtyName:
+              type: string
+            physicianOrRoom:
+              type: [string, 'null']
+            startsAt:
+              type: string
+              format: date-time
+            modality:
+              type: string
+            fictionalTariffNotice:
+              type: [string, 'null']
+            appointmentId:
+              type: [string, 'null']
+              format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        doesNotReserveSlotNotice:
+          type: string
+
+    ConfirmDraftRequest:
+      type: object
+      additionalProperties: false
+      required: [humanConfirmed, paramsSha256]
+      properties:
+        humanConfirmed:
+          type: boolean
+          const: true
+        paramsSha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+
+    ConfirmDraftResponse:
+      type: object
+      additionalProperties: false
+      required: [operationType, authoritativeStatus, appointmentId, occurredAt]
+      properties:
+        operationType:
+          type: string
+          enum: ['CONFIRM_APPOINTMENT', 'CANCEL_MY_APPOINTMENT']
+        authoritativeStatus:
+          type: string
+          enum: ['CONFIRMED', 'CANCELLED']
+        appointmentId:
+          type: string
+          format: uuid
+        ticketCode:
+          type: [string, 'null']
+        occurredAt:
+          type: string
+          format: date-time
+
+    FaqListResponse:
+      type: object
+      additionalProperties: false
+      required: [locale, pilotLanguageAvailable, items]
+      properties:
+        locale:
+          type: string
+          enum: ['es', 'qu']
+        pilotLanguageAvailable:
+          type: boolean
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, category, title, answer, procedureSource, traditionalFormRoute]
+            properties:
+              id:
+                type: string
+              category:
+                type: string
+              title:
+                type: string
+              answer:
+                type: string
+              procedureSource:
+                type: string
+              traditionalFormRoute:
+                type: string
+
+    ChatbotMetricsResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - metricDateUtc
+              - intentCode
+              - operationalMode
+              - outcomeCode
+              - requestCount
+              - toolCallCount
+              - avgLatencyMs
+              - promptTokens
+              - outputTokens
+              - thoughtsTokens
+            properties:
+              metricDateUtc:
+                type: string
+                format: date
+              intentCode:
+                type: string
+              operationalMode:
+                type: string
+                enum: ['STUB', 'GEMINI', 'FAQ_FALLBACK']
+              outcomeCode:
+                type: string
+              requestCount:
+                type: integer
+                minimum: 0
+              toolCallCount:
+                type: integer
+                minimum: 0
+              avgLatencyMs:
+                type: number
+                minimum: 0
+              promptTokens:
+                type: integer
+                minimum: 0
+              outputTokens:
+                type: integer
+                minimum: 0
+              thoughtsTokens:
+                type: integer
+                minimum: 0
+
+    ApiErrorBody:
+      type: object
+      additionalProperties: false
+      required: [code, message, correlationId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        correlationId:
+          type: string
