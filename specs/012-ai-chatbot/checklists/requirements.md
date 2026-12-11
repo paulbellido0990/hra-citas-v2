@@ -1,35 +1,41 @@
 # Specification Quality Checklist: Asistente Virtual Administrativo HRA (SPEC-012)
 
-**Purpose**: Validate specification completeness and quality before proceeding to `/speckit-clarify` and `/speckit-plan`
+**Purpose**: Validate specification completeness, documentary traceability, and readiness before proceeding to `/speckit-plan`
 **Created**: 2026-12-10
+**Updated**: 2026-12-10 (Post-Clarify y remediación `OBS-012-01`–`OBS-012-07`)
 **Feature**: [spec.md](../spec.md)
 
-## Content Quality
+> **Distinción explícita de estados de madurez (`OBS-012-07`)**:
+> - **Definido**: especificado de forma inequívoca y trazable en `spec.md`.
+> - **Verificable**: cuenta con criterios de aceptación y éxito medibles y protocolo de prueba definido.
+> - **Implementado**: código, contratos y pruebas construidos (pendiente de `/speckit-plan`, `/speckit-tasks` y `/speckit-implement`).
+> - **Acreditado**: ejecutado y aprobado con evidencia real reproducible (pendiente; las pruebas stub no acreditan la evaluación generativa real de `D4 §18.5`, y `RF-055` requiere revisión humana por hablantes competentes).
 
-- [x] No implementation details (languages, frameworks, APIs) leak into acceptance criteria or success criteria *(Note: owner-ratified strategic constraints — Gemini API as primary provider, Gemini 3.1 Flash-Lite candidate, replaceable adapter, `google-genai` candidate, stub engine, no Ollama/vector DB/agent frameworks — are documented strictly in the Governance/Requirements boundary as explicitly authorized, while Success Criteria remain measurable and technology-agnostic)*
-- [x] Focused on user value and business needs
-- [x] Written for non-technical stakeholders
-- [x] All mandatory sections completed
+## 1. Content Quality (Estado: Definido)
 
-## Requirement Completeness
+- [x] No implementation details leak into measurable Success Criteria (`SC-001`–`SC-012`); owner-ratified strategic constraints (Gemini API, Gemini 3.1 Flash-Lite candidate, FastAPI auxiliary adapter, `google-genai` candidate, stub engine, no Ollama/vector DB/agent frameworks) are confined to Governance/Requirements/Plan-reserved sections
+- [x] Focused on user value, clinical safety boundary, and HRA administrative needs
+- [x] Written clearly for technical and non-technical stakeholders
+- [x] All mandatory sections completed (`Clarifications`, `User Scenarios & Testing`, `Requirements`, `Key Entities`, `Success Criteria`, `Trazabilidad Documental`, `Assumptions & Dependencies`)
 
-- [ ] No `[NEEDS CLARIFICATION]` markers remain *(3 intentional high-impact markers remain for `/speckit-clarify`: Q1 `FR-004` confirmable actions scope, Q2 `FR-009` conversation retention policy, Q3 `FR-011` exact rate/free-tier quota thresholds — within the maximum limit of 3)*
-- [x] Requirements are testable and unambiguous (aside from the 3 explicit clarification markers)
-- [x] Success criteria are measurable (`SC-001`–`SC-008`)
-- [x] Success criteria are technology-agnostic (no implementation details)
-- [x] All acceptance scenarios are defined (`AC-001`–`AC-018` across `US1`–`US6`)
-- [x] Edge cases are identified (8 explicit boundary/failure/security scenarios)
-- [x] Scope is clearly bounded (including explicit exclusions: clinical advice, Ollama, vector DBs, agent frameworks, paid fallbacks, real PII)
-- [x] Dependencies and assumptions identified (including constitutional alignment, `SPEC-001`–`SPEC-010` reuse, and non-interference with `SPEC-011`)
+## 2. Requirement Completeness & Clarify Closure (Estado: Definido y Verificable)
 
-## Feature Readiness
+- [x] No `[NEEDS CLARIFICATION]` markers remain (`Q1`, `Q2` y `Q3` ratificadas por el propietario e integradas en `## Clarifications` y en los FR/AC/SC correspondientes)
+- [x] Requirements are testable and unambiguous (`FR-001`–`FR-019`, `NFR-001`–`NFR-008`, 8 herramientas conceptuales de `D4 §18.2`, roles `D4 §18.7`)
+- [x] Exact D4 traceability restored for `RF-046`–`RF-055` and `UT-13`, `UT-15`, `E2E-11`, `E2E-12` (`OBS-012-01`, `OBS-012-03`)
+- [x] Success criteria are measurable and properly separated between deterministic stub/CI (`SC-001`–`SC-006`), controlled real Gemini evaluation `D4 §18.5` (`SC-007`–`SC-011`), and conditional Quechua pilot `RF-055` (`SC-012`)
+- [x] All acceptance scenarios (`AC-001`–`AC-024` across `US1`–`US7`) and edge cases (9 scenarios) are defined
+- [x] Scope, exclusions, dependencies, and constitutional alignment (`.specify/memory/constitution.md` v1.0.0, Principles I–VII) are explicitly bounded
 
-- [x] All functional requirements (`FR-001`–`FR-018`) and non-functional requirements (`NFR-001`–`NFR-008`) have clear acceptance criteria and `RF-046`–`RF-055` traceability
-- [x] User scenarios (`US1`–`US6`) cover primary flows (FAQ/orientation, clinical boundary & anti-injection, Express-authorized typed tools, privacy/minimization, free-tier quotas & FAQ fallback, deterministic CI evaluation)
-- [x] Feature meets measurable outcomes defined in Success Criteria
-- [x] Constitutional compliance verified against `.specify/memory/constitution.md` v1.0.0 (Principles I–VII)
+## 3. Implementation & Accreditation Gate (Estado: NO Implementado / NO Acreditado aún)
+
+- [ ] Technical plan, OpenAPI contracts, FastAPI adapter contract, shared draft/confirmation TTL, and verified free-tier quota limits completed (`/speckit-plan`)
+- [ ] Deterministic implementation and automated suites (`UT-13`, `UT-15`, `E2E-11`, `E2E-12`, WCAG 2.2 AA, multi-replica quotas) implemented and passing (`/speckit-implement`)
+- [ ] Controlled real Gemini evaluation (`D4 §18.5`: 100/50/30/25/20/20 sets + latency/tokens/cost) executed under authorized free-tier quota (never accredited via stub results)
+- [ ] Human linguistic review by competent Ayacucho Quechua speakers documented for `RF-055` (otherwise `RF-055` remains explicitly pending)
 
 ## Notes
 
-- **Score**: `15/16` items passed; `1/16` item (`No [NEEDS CLARIFICATION] markers remain`) is intentionally open with exactly **3** prioritized markers (`Q1`, `Q2`, `Q3`) ready to be resolved in `/speckit-clarify` before proceeding to `/speckit-plan`.
-- No code, migrations, workflows, or prior specifications (`SPEC-001`–`SPEC-011`) were modified.
+- **Documentary Readiness (`Specify + Clarify`)**: `10/10` documentary/verifiability items passing (`0` `[NEEDS CLARIFICATION]` markers remaining).
+- **Execution & Accreditation Gate**: `0/4` items (explicitly unchecked — NOT implemented and NOT accredited yet).
+- **Ready for next phase**: `/speckit-plan`. No code, migrations, workflows, constitution, or prior specs (`SPEC-001`–`SPEC-011`) were modified.

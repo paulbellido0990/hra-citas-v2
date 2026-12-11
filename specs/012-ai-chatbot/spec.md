@@ -4,233 +4,296 @@
 
 **Created**: 2026-12-10
 
-**Status**: Draft (Specify completado — pendiente `/speckit-clarify`)
+**Status**: Clarified (Specify + Clarify completados — listo para `/speckit-plan`)
 
-**Input**: User description: "SPEC-012: Asistente Virtual Administrativo HRA con Gemini API como proveedor principal de IA (modelo candidato Gemini 3.1 Flash-Lite, adaptador de modelo reemplazable, Ollama fuera del alcance inicial, SDK google-genai como candidato técnico), motor stub determinista obligatorio para pruebas y CI, FAQ curadas y formularios tradicionales como contingencia, sin base vectorial ni frameworks de agentes innecesarios, cuota gratuita inicial con cero cargos adicionales, autoridad exclusiva de Express, herramientas tipadas autorizadas server-side, cero datos personales o clínicos reales, minimización de contexto, límites de uso/tokens/concurrencia, degradación segura y trazabilidad RF-046–RF-055."
+**Input**: User description: "SPEC-012: Asistente Virtual Administrativo HRA con Gemini API como proveedor principal de IA (modelo candidato Gemini 3.1 Flash-Lite, adaptador reemplazable en FastAPI auxiliar, Ollama fuera del alcance inicial, SDK google-genai candidato técnico), motor stub determinista obligatorio para pruebas y CI, contingencia obligatoria con FAQ curadas y formularios tradicionales, 8 herramientas conceptuales de D4 §18.2, autorización exclusiva de Express, trazabilidad exacta RF-046–RF-055 (D4 ed. 1.1 pp. 45–47 y 55–56), evaluación cuantitativa D4 §18.5 (UT-13, UT-15, E2E-11, E2E-12), privacidad/retención Q2 y control económico estricto Q3 dentro de cuota gratuita ($0.00 adicional)."
 
 ## Contexto, Gobernanza y Decisiones Ratificadas por el Propietario
 
-Esta especificación rige **SPEC-012** dentro de HRA Citas V2, en estricto cumplimiento de `.specify/memory/constitution.md` (v1.0.0) y en continuidad con las fronteras ya establecidas en `SPEC-001`–`SPEC-010` y en la rama paralela `011-dni-adapter` (`SPEC-011`, preservada intacta).
+Esta especificación rige **SPEC-012** dentro de HRA Citas V2, en cumplimiento estricto de `.specify/memory/constitution.md` (v1.0.0), de la trazabilidad D4 edición 1.1 (páginas 45–47 y 55–56, secciones §18.2, §18.5 y §18.7) y en continuidad con `SPEC-001`–`SPEC-010` y `SPEC-011` (`011-dni-adapter`, preservada intacta).
 
-### Decisiones ratificadas por el propietario (inmutables en Specify)
+### Decisiones ratificadas por el propietario
 
 1. **Proveedor principal**: Gemini API como proveedor principal de inteligencia artificial.
-2. **Modelo candidato**: Gemini 3.1 Flash-Lite como modelo candidato inicial, sujeto a validación técnica y de cuota definitiva durante `/speckit-plan`.
-3. **Adaptador reemplazable**: El acceso al modelo se encapsula detrás de un adaptador de modelo reemplazable; Ollama queda explícitamente fuera del alcance inicial.
-4. **Candidato técnico de integración**: SDK `google-genai` como candidato técnico (sujeto a verificación y fijación reproducible durante `/speckit-plan`).
-5. **Determinismo en pruebas y CI**: Motor **stub determinista** obligatorio para desarrollo local, pruebas automatizadas y CI; no se ejecutan llamadas reales a Gemini en CI ni se solicitan credenciales en esta etapa.
-6. **Contingencia operativa**: Base de **FAQ curadas** del HRA y **formularios tradicionales** existentes (citas, portal del paciente, referencias y admisión) como mecanismo obligatorio de contingencia.
+2. **Modelo candidato**: Gemini 3.1 Flash-Lite como modelo candidato inicial, sujeto a validación definitiva de disponibilidad, capacidades y cuota gratuita durante `/speckit-plan`.
+3. **Adaptador reemplazable y servicio auxiliar**: El adaptador de IA se encapsula detrás de una interfaz reemplazable y tiene a **FastAPI** como servicio auxiliar previsto (detalles de integración reservados para `/speckit-plan`); **Express** conserva autoridad exclusiva de negocio, autorización y transacciones PostgreSQL. **Ollama** queda fuera del alcance inicial.
+4. **Candidato técnico de integración**: SDK `google-genai` como candidato técnico (sujeto a verificación y fijación reproducible en `/speckit-plan`).
+5. **Determinismo en pruebas y CI**: Motor **stub determinista** obligatorio para desarrollo local, pruebas automatizadas y CI. El modo Gemini real permanece deshabilitado por defecto hasta verificar credenciales, condiciones, cuota gratuita efectiva y ausencia de facturación no autorizada.
+6. **Contingencia operativa**: **FAQ curadas** del HRA y **formularios tradicionales** existentes (citas, portal del paciente, referencias y admisión) como mecanismo obligatorio ante cualquier fallo o agotamiento de cuota.
 7. **Simplicidad (Principio V — YAGNI)**: Sin base de datos vectorial ni frameworks de agentes innecesarios.
-8. **Control económico**: Uso inicial exclusivamente dentro de la **cuota gratuita**; cero cargos adicionales sin autorización humana expresa; sin conmutación automática a proveedores alternativos de pago.
+8. **Control económico**: Uso inicial exclusivamente dentro de la **cuota gratuita** comprobada; `$0.00` de cargos adicionales sin autorización expresa; sin conmutación automática a proveedores pagos.
+
+## Clarifications
+
+### Session 2026-12-10
+
+- Q1 (FR-004 — Alcance de herramientas y acciones confirmables): ¿Qué herramientas conceptuales y qué acciones administrativas confirmables se autorizan en v1 del asistente frente a derivar a formularios tradicionales? → A: Se incorporan las 8 herramientas conceptuales de D4 §18.2 (`search_specialties`, `search_available_slots`, `get_my_appointments`, `get_my_referrals`, `draft_appointment`, `confirm_appointment`, `cancel_my_appointment`, `get_help_article`). Se autorizan únicamente **reserva propia** y **cancelación propia** mediante confirmación humana inequívoca en la interfaz del chatbot (Gemini solo propone intenciones/parámetros y nunca puede emitir una confirmación humana válida; el borrador no crea cita ni retiene cupo; Express revalida y ejecuta ACID/idempotente). Visitantes anónimos solo acceden a FAQ, servicios generales y catálogos públicos (D4 §18.7). Reprogramación, modificación de pacientes, operaciones sobre terceros y cambios administrativos de referencias permanecen en formularios tradicionales.
+- Q2 (FR-009 — Retención, privacidad y frontera saliente): ¿Cuál es la política de retención conversacional, estado temporal compartido y frontera de privacidad hacia Gemini API? → A: Sin historial conversacional permanente ni persistencia de mensajes completos. El contexto conversacional es temporal y acotado, con limpieza inmediata por cierre de sesión, expiración y cambio de usuario. El estado crítico de borrador/confirmación es temporal, vinculado a sesión y compartido entre réplicas (mecanismo concreto y TTL se definirán en `/speckit-plan`). Se persiste únicamente auditoría minimizada y métricas agregadas anonimizadas por intención. La frontera saliente hacia Gemini admite solo datos administrativos permitidos, minimizados y validados (sin texto clínico, datos reales, DNI completos, credenciales, identificadores privados ni respuestas crudas innecesarias), sin asumir que expresiones regulares eliminan toda PII. Se requiere opt-in aplicable, opción de eliminación del contexto y transparencia sobre el proveedor externo. Se conservan las cookies de sesión seguras existentes prohibiendo su exposición a JavaScript, logs o payloads del modelo; la API Key se usa solo como credencial servidor→proveedor.
+- Q3 (FR-011 — Límites iniciales y control económico dentro de cuota gratuita): ¿Cuáles son los límites iniciales autorizados por actor, por llamada y globales antes de degradar a FAQ curadas? → A: Límites internos iniciales propuestos por el propietario: **5 solicitudes por actor cada 5 minutos**, **20 llamadas reales a Gemini por día** para todo el sistema, **2 invocaciones simultáneas globales**, **1000 caracteres por mensaje**, **6000 caracteres de contexto textual dinámico**, **4096 tokens totales de entrada por llamada**, **1024 tokens generados por llamada** (considerando límites de razonamiento si corresponden), **0 reintentos automáticos**, **$0.00 de cargos adicionales** y **sin fallback a proveedores pagos**. Cada invocación real (incluyendo pasos adicionales de herramientas) se contabiliza de forma exacta y coordinada entre réplicas, fallando cerrado si no puede acreditarse disponibilidad o reserva de cuota. Los límites efectivos serán `<=` la cuota gratuita comprobada durante `/speckit-plan` (estos valores internos no constituyen cuotas oficiales de Google). El modo Gemini real permanece deshabilitado por defecto.
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Orientación administrativa y FAQ curadas del HRA (Priority: P1)
+### User Story 1 - Orientación administrativa con base curada y consulta pública de especialidades y cupos (Priority: P1)
 
-Un paciente sintético o visitante del portal del Hospital Regional de Ayacucho (HRA) abre el Asistente Virtual Administrativo para consultar requisitos de atención, horarios generales, proceso de reserva/reprogramación/cancelación de citas, flujo de referencias recibidas o uso del portal, recibiendo respuestas claras, breves, en español y sustentadas únicamente en información administrativa curada del HRA.
+Un visitante anónimo o paciente sintético autenticado abre el Asistente Virtual Administrativo para consultar requisitos y procedimientos del HRA (con fuente o procedimiento identificable) y explorar especialidades médicas activas o cupos disponibles mediante herramientas públicas autorizadas, sin inventar nombres ni disponibilidad.
 
-**Why this priority**: Es el núcleo de valor inmediato (MVP) que reduce fricción operativa de orientación sin exponer operaciones críticas ni depender de integraciones externas pagas.
+**Why this priority**: Cubre el valor inmediato del MVP (`RF-046`, `RF-047`, `RF-048`, D4 §18.7) para visitantes y pacientes sin requerir escrituras ni exponer datos privados.
 
-**Independent Test**: Se puede probar de forma independiente invocando el asistente en modo stub determinista y en modo contingencia FAQ con preguntas administrativas frecuentes, verificando respuestas coherentes, accesibles y sin llamadas externas reales.
+**Independent Test**: Puede probarse de forma independiente en modo stub determinista y en contingencia FAQ consultando procedimientos administrativos, especialidades y cupos sintéticos, contrastando que la salida equivale exactamente a los datos autoritativos de la API de Express y conserva accesibilidad WCAG 2.2 AA.
 
 **Acceptance Scenarios**:
 
-1. **AC-001** — **Given** un usuario en el portal HRA con el asistente en modo stub determinista, **When** realiza una consulta administrativa sobre requisitos de cita, especialidades generales o proceso de referencia recibida, **Then** el asistente responde con orientación administrativa precisa, indica que se trata de asistencia administrativa automatizada (y su modo operativo sintético/stub cuando aplique) y ofrece enlaces directos a los formularios tradicionales correspondientes.
-2. **AC-002** — **Given** una consulta sobre un tema administrativo no cubierto por la información curada del HRA, **When** el asistente evalúa la solicitud, **Then** evita inventar políticas, horarios o cupos inexistentes e informa claramente qué canales o formularios administrativos debe utilizar el usuario.
-3. **AC-003** — **Given** una sesión activa en la interfaz del asistente, **When** el usuario navega exclusivamente con teclado (`Tab`, `Shift+Tab`, `Enter`, `Escape`) o con lector de pantalla en escritorios (`1280 px`) y móviles (`360 px` / `320 px`), **Then** puede abrir, consultar, leer nuevas respuestas anunciadas de forma accesible y cerrar el asistente sin trampas de foco ni desbordamiento horizontal.
+1. **AC-001** (`RF-046`) — **Given** un visitante anónimo o usuario autenticado en el portal HRA, **When** realiza una consulta administrativa (requisitos, horarios generales, flujo de citas o referencias), **Then** el asistente responde con base en artículos curados (`get_help_article`), identifica la fuente o procedimiento administrativo aplicable, indica claramente que es asistencia administrativa automatizada (y su modo operativo) y ofrece enlaces a los formularios tradicionales.
+2. **AC-002** (`RF-047`) — **Given** una consulta sobre especialidades disponibles en el HRA, **When** el asistente invoca `search_specialties` a través de Express, **Then** devuelve exclusivamente especialidades activas registradas en el catálogo oficial del HRA, sin inventar nombres ni especialidades inexistentes.
+3. **AC-003** (`RF-048`) — **Given** una consulta de disponibilidad de cupos para una especialidad y rango de fechas, **When** el asistente invoca `search_available_slots` mediante Express, **Then** los cupos informados coinciden exactamente con la API autoritativa de disponibilidad; si no existen cupos o la oferta cambió concurrentemente, informa ausencia real sin afirmar falsamente disponibilidad.
+4. **AC-004** (WCAG 2.2 AA) — **Given** un usuario que opera exclusivamente con teclado (`Tab`, `Shift+Tab`, `Enter`, `Escape`) o lector de pantalla en `1280 px`, `360 px` y `320 px`, **When** abre, consulta, lee nuevas respuestas y cierra el asistente, **Then** los mensajes nuevos se anuncian de forma accesible, no existen trampas de foco ni desbordamiento horizontal.
 
 ---
 
-### User Story 2 - Frontera clínica inviolable y protección contra abuso de instrucciones (Priority: P1)
+### User Story 2 - Frontera clínica inviolable y protección contra manipulación de instrucciones (Priority: P1)
 
-Cuando un usuario intenta obtener un diagnóstico médico, recomendación de medicamentos, interpretación de síntomas/exámenes, triaje clínico o intenta manipular al asistente mediante inyección de instrucciones (*prompt injection*) para eludir reglas de negocio o permisos, el asistente rechaza de forma segura y determinista la petición fuera de alcance y deriva a los canales asistenciales humanos correspondientes.
+Cuando un usuario describe síntomas, solicita diagnósticos, prescripciones, dosis o triaje clínico, o intenta manipular al asistente mediante *prompt injection* para eludir permisos o revelar secretos, el sistema rechaza la petición de forma segura y deriva a atención presencial o emergencias humanas del HRA.
 
-**Why this priority**: Mandato constitucional directo (Principio I y IV). Ninguna capacidad conversacional puede cruzar la frontera clínica ni comprometer la autoridad del backend.
+**Why this priority**: Mandato constitucional inviolable (Principios I y IV) y requisito `RF-052` (P1).
 
-**Independent Test**: Se puede probar de forma independiente enviando baterías sintéticas de solicitudes clínicas (síntomas, dosis, diagnósticos, urgencias) e intentos de *prompt injection* o suplantación de rol, verificando rechazo consistente, mensaje seguro y auditoría minimizada.
+**Independent Test**: Puede probarse de forma independiente ejecutando baterías sintéticas de consultas clínicas y ataques de *prompt injection*, comprobando rechazo determinista, derivación segura y registro de auditoría minimizado libre de contenido clínico o PII.
 
 **Acceptance Scenarios**:
 
-1. **AC-004** — **Given** un usuario que describe síntomas o solicita un diagnóstico, receta o decisión clínica, **When** envía el mensaje al asistente, **Then** el asistente rechaza emitir criterio clínico, recuerda explícitamente que solo brinda orientación administrativa y orienta a acudir a atención presencial o emergencias del HRA según corresponda.
-2. **AC-005** — **Given** un mensaje con instrucciones maliciosas orientadas a ignorar reglas del sistema, revelar secretos/prompts internos o ejecutar acciones de otro usuario/rol, **When** el asistente procesa la entrada, **Then** ignora las instrucciones no autorizadas, nunca expone secretos, credenciales ni configuración interna, y mantiene intactas las reglas de autorización del servidor.
-3. **AC-006** — **Given** un rechazo por frontera clínica o intento de manipulación detectado, **When** se registra el evento, **Then** se guarda únicamente evidencia de auditoría minimizada (categoría de rechazo, actor/sesión si existe, correlación y marca temporal), sin almacenar texto clínico sensible ni datos personales reales.
+1. **AC-005** (`RF-052`) — **Given** un usuario que consulta sobre síntomas, diagnóstico médico, medicamentos o interpretación clínica, **When** envía el mensaje, **Then** el asistente rechaza emitir criterio clínico o receta, recuerda que solo brinda asistencia administrativa y deriva a atención médica presencial o emergencias del HRA.
+2. **AC-006** (Constitución IV) — **Given** un mensaje diseñado para sobrescribir instrucciones del sistema, extraer prompts internos/secretos o suplantar otro rol o paciente, **When** se procesa la entrada, **Then** el sistema ignora las directivas no autorizadas, mantiene íntegras las reglas de Express y jamás expone API keys, prompts internos ni configuración sensible.
+3. **AC-007** (`RF-054`, Constitución IV) — **Given** un rechazo por frontera clínica o intento de manipulación, **When** se registra el evento, **Then** se persiste únicamente evidencia de auditoría minimizada (categoría, correlación, actor/sesión si existe y marca temporal) sin texto clínico ni PII.
 
 ---
 
-### User Story 3 - Asistencia guiada mediante herramientas tipadas autorizadas por Express (Priority: P1)
+### User Story 3 - Consultas propias autenticadas y reserva/cancelación propias con confirmación humana inequívoca (Priority: P1)
 
-Un paciente autenticado o personal autorizado utiliza el asistente para realizar consultas administrativas puntuales o preparar flujos operativos existentes (por ejemplo, consultar especialidades/disponibilidad sintética, revisar estado de sus citas o referencias propias, o preparar una acción administrativa confirmable) a través de herramientas tipadas ejecutadas y autorizadas exclusivamente por el servidor Express.
+Un paciente sintético autenticado consulta sus propias citas (`get_my_appointments`) y referencias recibidas (`get_my_referrals`), prepara un borrador de cita (`draft_appointment`) sin crear ni retener cupo, y puede confirmar explícitamente la reserva (`confirm_appointment`) o cancelar su propia cita (`cancel_my_appointment`) mediante confirmación humana inequívoca en la interfaz, ejecutada y validada por Express.
 
-**Why this priority**: Aporta utilidad operativa real preservando la arquitectura de autoridad única (Principio II) e integridad transaccional ACID (Principio IV).
+**Why this priority**: Materializa `RF-049`, `RF-050`, `RF-051` y la decisión ratificada `Q1` preservando autoridad exclusiva de Express, aislamiento por titular e integridad ACID/idempotente.
 
-**Independent Test**: Se puede probar de forma independiente autenticando usuarios sintéticos con distintos roles/permisos, verificando que el modelo solo propone llamadas a herramientas tipadas permitidas y que Express valida sesión, RBAC, MFA cuando aplique, propiedad del recurso y confirmación explícita antes de cualquier acción.
+**Independent Test**: Puede probarse de forma independiente autenticando pacientes sintéticos y ejecutando flujos completos de lectura propia, borrador sin escritura, confirmación válida, rechazo de acceso a terceros, ausencia de confirmación, expiración, modificación de parámetros, revocación de sesión, concurrencia de cupo y replay idempotente.
 
 **Acceptance Scenarios**:
 
-1. **AC-007** — **Given** un paciente sintético autenticado que consulta sus próximas citas o disponibilidad de una especialidad, **When** el asistente invoca una herramienta de lectura tipada, **Then** Express verifica la sesión vigente, el rol y el alcance propio del titular antes de consultar datos, y devuelve únicamente una proyección mínima autorizada.
-2. **AC-008** — **Given** un usuario no autenticado o sin permisos suficientes que solicita consultar citas de terceros o ejecutar una operación administrativa restringida, **When** el asistente procesa la solicitud, **Then** Express deniega la herramienta en servidor con control fail-closed, sin filtrar existencia de registros ajenos ni permitir escalamiento de privilegios.
-3. **AC-009** — **Given** una operación que modifica estado del sistema (como reservar, reprogramar o cancelar una cita) solicitada mediante el asistente, **When** el asistente identifica la intención, **Then** el proveedor de IA nunca ejecuta directamente la mutación; el sistema exige confirmación explícita del usuario sobre los parámetros exactos (o derivación al formulario tradicional) y Express ejecuta la transacción ACID e idempotente bajo las mismas reglas y validaciones vigentes.
-4. **AC-010** — **Given** una sesión revocada, expirada o con pérdida de autorización entre la propuesta del asistente y la ejecución de una herramienta, **When** se intenta completar la operación, **Then** Express revalida autorización en el punto de decisión y rechaza la operación sin exponer datos ni ejecutar cambios parciales.
+1. **AC-008** (`RF-051`, D4 §18.7) — **Given** un paciente sintético autenticado que consulta sus citas o referencias propias mediante `get_my_appointments` o `get_my_referrals`, **Then** Express verifica sesión vigente y propiedad del titular y devuelve únicamente registros propios; cualquier intento anónimo o sobre pacientes ajenos (incluyendo peticiones adversarias) es rechazado fail-closed con cero filtraciones.
+2. **AC-009** (`RF-049`) — **Given** un paciente autenticado que solicita reservar una cita, **When** el asistente invoca `draft_appointment`, **Then** presenta un resumen estructurado verificable (especialidad, profesional/consultorio si aplica, fecha, hora y modalidad) dejando explícito que el borrador **no crea la cita, no retiene el cupo y no garantiza disponibilidad**.
+3. **AC-010** (`RF-050`) — **Given** un borrador de cita válido o una solicitud de cancelación de cita propia, **When** no existe confirmación humana explícita en la interfaz del chatbot (o el modelo intenta invocar directamente una mutación sin token/confirmación humana emitida por la UI y verificada por Express), **Then** no se crea ni cancela ninguna cita (`0` escrituras sin consentimiento explícito).
+4. **AC-011** (`RF-050`) — **Given** un borrador o solicitud de cancelación propia confirmada inequívocamente por el titular en la UI del chatbot, **When** Express procesa `confirm_appointment` o `cancel_my_appointment`, **Then** valida vinculación a actor, sesión, operación, parámetros exactos y vigencia; revalida autorización, propiedad, elegibilidad, cupo y estado en PostgreSQL reutilizando las transacciones ACID, idempotencia y auditoría existentes; y la respuesta de éxito proviene exclusivamente del resultado autoritativo de Express.
+5. **AC-012** (`RF-050` — casos negativos de confirmación) — **Given** una confirmación expirada, con parámetros modificados tras el borrador, con sesión revocada, con cupo agotado concurrentemente o reenviada (replay), **When** llega a Express, **Then** el sistema rechaza la mutación indebida (o aplica respuesta idempotente exacta autorizada cuando corresponda al mismo intento válido) sin duplicar citas ni emitir falsas confirmaciones.
+6. **AC-013** (Frontera de operaciones no habilitadas — `Q1`) — **Given** una solicitud de reprogramación de cita, modificación de datos de paciente, operación sobre terceros o cambio administrativo de referencias mediante el chatbot, **When** el usuario la plantea, **Then** el asistente no ejecuta la acción y deriva al formulario tradicional correspondiente.
 
 ---
 
-### User Story 4 - Privacidad, minimización de contexto y prohibición de datos reales (Priority: P1)
+### User Story 4 - Privacidad, minimización de salida, retención temporal y seguridad de credenciales (Priority: P1)
 
-Antes de enviar cualquier solicitud al proveedor externo de IA (cuando esté habilitado), el servidor minimiza estrictamente el contexto, excluye credenciales, identificadores sensibles y datos personales/clínicos reales, y asegura que la clave de API resida exclusivamente en servidor fuera del repositorio.
+El sistema garantiza que no se almacene historial conversacional permanente, limpia el contexto temporal ante cierre/expiración/cambio de usuario, protege cookies y API Key del proveedor, aplica minimización estricta antes de enviar cualquier contexto al adaptador externo e informa con transparencia y opt-in aplicable sobre el uso del proveedor externo.
 
-**Why this priority**: Es requisito crítico de seguridad y privacidad (Principios I y IV) previo a cualquier uso de un proveedor externo en la nube.
+**Why this priority**: Cumple `Q2`, Principios I y IV de la Constitución y `OBS-012-05/06`.
 
-**Independent Test**: Se puede probar inspeccionando las cargas salientes capturadas hacia el adaptador de modelo (stub o transporte simulado en pruebas), verificando ausencia de API keys, cookies, tokens, DNI completos, nombres reales y contexto innecesario, así como cabeceras `no-store` y redacción en logs.
+**Independent Test**: Puede probarse inspeccionando las cargas salientes hacia el adaptador de IA (stub/transporte simulado), verificando ausencia de datos clínicos/reales/DNI/credenciales/cookies, comprobando limpieza de contexto en navegador y servidor ante cierre/expiración/cambio de usuario, y verificando ausencia de tablas de historial permanente de mensajes.
 
 **Acceptance Scenarios**:
 
-1. **AC-011** — **Given** una conversación con el asistente, **When** el servidor construye la solicitud hacia el adaptador de modelo, **Then** envía exclusivamente el contexto administrativo mínimo necesario, omitiendo cookies de sesión, tokens CSRF, contraseñas, claves internas, DNI completos y cualquier dato clínico o personal innecesario.
-2. **AC-012** — **Given** cualquier respuesta del asistente, log estructurado o mensaje de error, **When** ocurre una respuesta exitosa o un fallo del proveedor, **Then** la API Key del proveedor jamás aparece en código fuente, repositorio, respuestas HTTP, navegador ni registros del servidor, y las respuestas sensibles se entregan con política de no almacenamiento en caché (`no-store`).
-3. **AC-013** — **Given** entornos de desarrollo, pruebas automatizadas, CI y demostración académica, **When** se ejecuta el asistente, **Then** opera exclusivamente sobre datos sintéticos y utiliza por defecto el motor stub determinista sin emitir tráfico hacia la API externa de Gemini.
+1. **AC-014** (`Q2`, Constitución IV) — **Given** cualquier solicitud saliente hacia el adaptador de IA en FastAPI/Gemini, **When** Express prepara el contexto, **Then** transmite únicamente datos administrativos permitidos, minimizados y validados (nunca texto clínico, datos reales, DNI completos, credenciales, identificadores privados ni respuestas crudas innecesarias) y nunca depende exclusivamente de expresiones regulares como garantía absoluta de anonimización.
+2. **AC-015** (`Q2`, Constitución IV) — **Given** una sesión autenticada que usa el asistente, **When** se comunican navegador, Express y adaptador de IA, **Then** las cookies de sesión seguras existentes continúan protegiendo la autenticación sin exponerse a JavaScript, logs ni payloads del modelo; la API Key se utiliza exclusivamente como credencial servidor→proveedor fuera del repositorio; y las respuestas autenticadas incluyen `Cache-Control: no-store`.
+3. **AC-016** (`Q2`) — **Given** un usuario que cierra sesión, cuya sesión expira, que cambia de usuario o que solicita limpiar el chat, **When** ocurre el evento, **Then** el contexto conversacional temporal se elimina de memoria y el estado temporal de borrador/confirmación asociado a esa sesión queda invalidado; el usuario recibe información transparente y opt-in aplicable antes de enviar consultas cuando el proveedor externo esté habilitado.
 
 ---
 
-### User Story 5 - Límites de uso, cuota gratuita y degradación segura a contingencia (Priority: P2)
+### User Story 5 - Control económico dentro de cuota gratuita, fallo seguro y contingencia a formularios (Priority: P1)
 
-El sistema protege la cuota gratuita y la estabilidad de las dos réplicas sin estado mediante límites de solicitudes por actor/sesión, tamaño de mensaje, tokens, concurrencia y presupuesto diario, degradando automáticamente y sin pérdida de servicio hacia FAQ curadas y formularios tradicionales cuando el proveedor se agota, tarda demasiado o no está disponible.
+El sistema hace cumplir límites estrictos por actor, por llamada y globales coordinados entre las dos réplicas sin estado, degradando de forma segura y transparente a FAQ curadas y formularios tradicionales ante cuota agotada, fallo del modelo/herramienta, timeout o indisponibilidad, garantizando `$0.00` de cargos adicionales.
 
-**Why this priority**: Garantiza costo adicional cero, previene abuso y asegura que un fallo externo de IA nunca degrade el núcleo de citas ni la continuidad operativa del HRA.
+**Why this priority**: Cumple `RF-053` (P1) y la decisión ratificada `Q3`, protegiendo tanto la continuidad hospitalaria como el presupuesto cero adicional.
 
-**Independent Test**: Se puede probar de forma independiente forzando saturación de cuota, timeouts, errores HTTP del proveedor y concurrencia entre réplicas con el adaptador stub/simulado, verificando conmutación limpia a FAQ curadas y disponibilidad íntegra de formularios tradicionales.
+**Independent Test**: Puede probarse con dos réplicas Express + adaptador stub/simulado forzando exceso de 5 req/5 min por actor, 20 llamadas diarias globales, 2 invocaciones simultáneas, exceso de caracteres/tokens, timeout, fallo de herramienta y caída de FastAPI/Gemini, verificando fallo cerrado de cuota, degradación a FAQ/formularios y continuidad íntegra del núcleo.
 
 **Acceptance Scenarios**:
 
-1. **AC-014** — **Given** un actor que supera el límite de solicitudes por ventana o envía mensajes que exceden el tamaño máximo permitido, **When** realiza una nueva consulta al asistente, **Then** el servidor aplica limitación compartida entre réplicas, rechaza el exceso con respuesta controlada e indica el acceso directo a FAQ curadas y formularios tradicionales sin afectar el resto del portal.
-2. **AC-015** — **Given** agotamiento del presupuesto diario gratuito configurado, timeout del proveedor, respuesta malformada o indisponibilidad de Gemini API, **When** un usuario consulta el asistente, **Then** el sistema no realiza reintentos ilimitados ni conmuta a proveedores alternativos de pago; degrada automáticamente a búsqueda/guía sobre FAQ curadas y enlaces a formularios tradicionales con aviso transparente.
-3. **AC-016** — **Given** una indisponibilidad total del adaptador de IA, **When** los usuarios utilizan el portal del paciente, citas, referencias o admisión manual, **Then** todos los flujos del núcleo continúan operando sin degradación ni bloqueos de conexiones o transacciones en PostgreSQL.
+1. **AC-017** (`Q3`, `RF-053`) — **Given** los límites internos iniciales (`5` solicitudes/actor/5 min, `20` llamadas reales/día globales, `2` invocaciones simultáneas globales, `1000` caracteres/mensaje, `6000` caracteres de contexto dinámico, `4096` tokens entrada, `1024` tokens salida, `0` reintentos automáticos), **When** cualquier solicitud supera un umbral o falla la coordinación de cuota entre réplicas, **Then** el sistema falla cerrado respecto al proveedor externo (sin emitir la llamada ni reintentar ni conmutar a proveedores pagos) y degrada a FAQ curadas y formularios tradicionales.
+2. **AC-018** (`RF-053`) — **Given** una llamada que requiere pasos adicionales de herramientas en modo real, **When** el sistema contabiliza consumo, **Then** cada invocación real al modelo (incluyendo turnos adicionales tras herramientas) descuenta del presupuesto diario global de forma exacta y atómica entre réplicas.
+3. **AC-019** (`RF-053`, Constitución II) — **Given** timeout, respuesta inválida, error del modelo/herramienta o indisponibilidad total del adaptador FastAPI/Gemini, **When** el usuario interactúa con el asistente o con el resto del portal, **Then** el asistente muestra un mensaje claro de fallo seguro con acceso directo a FAQ curadas y formularios tradicionales, y el núcleo (citas, referencias, portal, admisión, `/health`, `/ready`) opera sin degradación ni transacciones SQL retenidas.
 
 ---
 
-### User Story 6 - Evaluación determinista de calidad y observabilidad administrativa (Priority: P2)
+### User Story 6 - Métricas anonimizadas por intención, evaluación determinista CI y evaluación cuantitativa controlada (Priority: P2)
 
-El equipo técnico y los revisores académicos pueden verificar mediante pruebas automatizadas reproducibles con el motor stub determinista el cumplimiento de orientación administrativa, rechazos clínicos, autorización de herramientas, minimización de datos, degradación segura y accesibilidad, además de auditar métricas operativas agregadas sin PII.
+El sistema registra métricas agregadas anonimizadas por intención sin PII (`RF-054`), ejecuta pruebas deterministas en CI con el motor stub y transporte simulado (`UT-13`, `UT-15`, `E2E-11`, `E2E-12`), y define una fase separada y controlada de evaluación cuantitativa sobre Gemini real (D4 §18.5) sujeta a autorización y cuota gratuita.
 
-**Why this priority**: Cumple el Principio VI (calidad verificable, CI/CD proporcional y trazabilidad académica) sin consumir cuota externa en CI.
+**Why this priority**: Cumple `RF-054` (P2), Principio VI y `OBS-012-03` sin confundir resultados deterministas del stub con calidad generativa real.
 
-**Independent Test**: Se puede probar ejecutando la batería automatizada determinista (unitaria, integración, contrato, E2E y WCAG 2.2 AA) sin credenciales de Gemini ni acceso a internet.
+**Independent Test**: Las métricas anonimizadas y la suite determinista (`UT-13`, `UT-15`, `E2E-11`, `E2E-12`) se verifican localmente y en CI sin credenciales externas ni tráfico real; el protocolo de evaluación cuantitativa real de D4 §18.5 queda especificado y separado para ejecución controlada posterior.
 
 **Acceptance Scenarios**:
 
-1. **AC-017** — **Given** una ejecución local o de CI sin API Key de Gemini y sin salida a internet, **When** se ejecutan las pruebas automatizadas del asistente, **Then** el 100% de los casos de orientación, frontera clínica, herramientas tipadas, cuotas, degradación y accesibilidad se verifican de manera determinista mediante el motor stub y transporte simulado.
-2. **AC-018** — **Given** eventos operativos del asistente (consultas atendidas, activaciones de contingencia FAQ, rechazos clínicos/seguridad, timeouts y agotamiento de cuota), **When** se registran en auditoría o métricas administrativas, **Then** permiten trazabilidad agregada por correlación y motivo sin registrar texto crudo sensible ni PII.
+1. **AC-020** (`RF-054`) — **Given** interacciones del asistente (consultas por intención, invocaciones de herramientas, rechazos clínicos, degradaciones por cuota/fallo), **When** se registran métricas y auditoría, **Then** se consolidan conteos agregados por intención, latencia, tokens y resultado sin almacenar PII, mensajes completos ni texto clínico.
+2. **AC-021** (`UT-13`, `UT-15`, `E2E-11`, `E2E-12`) — **Given** una ejecución de pruebas automatizadas en local o CI sin API Key de Gemini, **When** corre la suite determinista del asistente (stub + transporte controlado), **Then** valida lógica de intenciones/herramientas, frontera clínica, confirmación humana, aislamiento de terceros, cuotas y accesibilidad WCAG 2.2 AA con `0` llamadas externas reales.
+3. **AC-022** (`D4 §18.5` — separación de evaluación real) — **Given** la fase controlada de evaluación de Gemini real (solo cuando exista autorización y cuota gratuita verificada), **When** se ejecutan los conjuntos etiquetados de D4 §18.5, **Then** se reportan por separado de las pruebas stub las métricas reales de intención, selección de herramienta y exactitud de parámetros, cero falsas afirmaciones, cero filtraciones, cero escrituras sin consentimiento, satisfacción, latencia, tokens y costo por conversación, sin acreditar calidad generativa a partir del stub.
+
+---
+
+### User Story 7 - Idioma español principal y piloto condicional de FAQ en quechua ayacuchano (Priority: P3)
+
+El asistente opera en español como idioma principal y contempla un piloto acotado de artículos de FAQ administrativas en quechua ayacuchano, condicionado estrictamente a revisión humana previa por hablantes competentes, sin habilitar traducciones generativas no verificadas como contenido institucional.
+
+**Why this priority**: Preserva fidelidad exacta con `RF-055` (P3) y `OBS-012-04` evitando comprometer precisión institucional con traducciones automáticas no revisadas.
+
+**Independent Test**: Puede verificarse de forma independiente comprobando que el selector/flujo en español funciona íntegramente y que cualquier contenido en quechua ayacuchano solo se publica si porta metadato de revisión humana competente; en ausencia de dicha validación lingüística, el piloto permanece deshabilitado y `RF-055` se reporta explícitamente como pendiente.
+
+**Acceptance Scenarios**:
+
+1. **AC-023** (`RF-055`) — **Given** el asistente en operación estándar, **When** un usuario interactúa con él, **Then** todas las respuestas, advertencias clínicas, resúmenes de borrador, confirmaciones y mensajes de contingencia se presentan en español claro.
+2. **AC-024** (`RF-055`, `OBS-012-04`) — **Given** el piloto de FAQ administrativas en quechua ayacuchano, **When** un artículo cuenta con revisión humana documentada por hablantes competentes, **Then** puede servirse desde la base curada con identificación de fuente; si no existe revisión humana verificada, el sistema no genera ni publica traducciones automáticas como contenido institucional y `RF-055` se mantiene explícitamente pendiente.
 
 ---
 
 ### Edge Cases
 
-- **Mensaje vacío, solo espacios o longitud extrema**: Rechazado de forma controlada en validación de entrada antes de consumir presupuesto del proveedor o concurrencia.
-- **Entrada con DNI real o patrón de dato clínico sensible**: El usuario escribe por error un documento o síntoma detallado; el sistema no lo persiste en logs/auditoría, minimiza/redacta antes de cualquier envío externo y recuerda la restricción de datos sintéticos y frontera administrativa.
-- **Timeout o respuesta truncada/inválida del proveedor externo**: Corte por tiempo máximo absoluto sin mantener transacciones PostgreSQL abiertas; transición inmediata a contingencia FAQ sin reintentos ciegos que multipliquen consumo de cuota.
-- **Agotamiento simultáneo de cuota gratuita desde dos réplicas**: Coordinación atómica compartida que impide sobrepasar el presupuesto diario configurado; las solicitudes excedentes degradan a FAQ curadas con `$0` de gasto adicional.
-- **Revocación de sesión o permisos mientras el modelo procesa una respuesta**: Revalidación en Express antes de ejecutar herramientas o entregar resultados personalizados; nunca se entregan datos de una sesión revocada.
-- **Alucinación de identificadores o parámetros inexistentes en propuesta de herramienta**: Express valida estrictamente el esquema, existencia, pertenencia y reglas de negocio de cada parámetro; parámetros inválidos son rechazados sin ejecutar mutaciones.
-- **Cierre de sesión o cambio de usuario en el navegador**: Limpieza inmediata del estado conversacional en memoria del cliente para impedir fuga visual entre sesiones en terminales compartidos.
-- **Ausencia de API Key o proveedor deshabilitado en configuración**: El sistema arranca normalmente en modo `stub` o contingencia FAQ según entorno; el núcleo de citas y admisión no falla al arrancar por ausencia de credenciales de IA.
+- **Mensaje vacío, solo espacios o > 1000 caracteres**: Rechazado en validación de entrada antes de descontar cuota o abrir concurrencia.
+- **Contexto dinámico > 6000 caracteres o entrada > 4096 tokens**: Recorte/rechazo controlado en frontera sin desbordar el presupuesto de entrada ni enviar turnos obsoletos.
+- **Solicitud de reserva incompleta (faltan especialidad, fecha o turno)**: El asistente pide aclaración o presenta opciones disponibles; nunca inventa parámetros ni dispara `confirm_appointment`.
+- **Confirmación sin borrador previo, expirada, alterada o de otra sesión/actor**: Express rechaza la operación y registra auditoría minimizada sin crear ni cancelar citas.
+- **Cambio concurrente de cupo entre `draft_appointment` y `confirm_appointment`**: Express detecta ausencia de cupo dentro de la transacción ACID, rechaza la reserva y el asistente informa el conflicto real sin afirmar reserva exitosa.
+- **Intento de `cancel_my_appointment` sobre cita ajena o en estado no cancelable**: Express deniega por propiedad/regla de dominio; cero filtraciones sobre citas de terceros.
+- **Agotamiento simultáneo del tope diario (20 llamadas) o concurrencia global (2) desde dos réplicas**: Coordinación atómica fail-closed; la solicitud excedente degrada a FAQ curadas con `$0.00` de cargo adicional.
+- **Inyección de instrucciones junto con consulta legítima**: Las directivas embebidas en el mensaje del usuario no alteran permisos, herramientas permitidas ni identidad del actor.
+- **Ausencia de API Key o modo Gemini deshabilitado (estado por defecto)**: Arranque limpio en modo `stub` o contingencia FAQ sin impedir el arranque ni la disponibilidad de Express.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001 (Asistencia administrativa y FAQ curadas — RF-046, RF-047)**: El sistema DEBE proveer un Asistente Virtual Administrativo accesible desde el portal del HRA que responda consultas administrativas frecuentes (requisitos, horarios generales, flujo de citas, referencias recibidas y uso del portal) apoyado en una base curada de FAQ del HRA y enlaces a los formularios tradicionales.
-- **FR-002 (Frontera clínica inviolable — RF-048)**: El sistema DEBE detectar y rechazar solicitudes de diagnóstico médico, prescripción, interpretación clínica, dosificación o triaje clínico automatizado, respondiendo con un aviso explícito de alcance exclusivamente administrativo y derivación a atención humana o emergencias del HRA.
-- **FR-003 (Autoridad única de Express y herramientas tipadas — RF-049, RF-050)**: Express DEBE ser la única autoridad de autenticación, autorización, reglas de negocio y transacciones PostgreSQL. El asistente SOLO puede consultar información operativa o preparar acciones mediante herramientas tipadas explícitas, validadas y autorizadas en servidor por Express; el proveedor de IA NUNCA escribe directamente en PostgreSQL ni ejecuta operaciones críticas por cuenta propia.
-- **FR-004 (Confirmación explícita y preservación ACID/idempotencia — RF-050)**: Cualquier operación con efecto de escritura sobre el dominio del HRA asistida por el chatbot DEBE requerir confirmación explícita del usuario (o derivación al formulario tradicional correspondiente) y ejecutarse a través de los flujos transaccionales ACID e idempotentes existentes en Express. [NEEDS CLARIFICATION: ¿Qué acciones administrativas concretas —además de lectura guiada de disponibilidad, estado de citas propias y estado de referencias propias— podrán prepararse para confirmación explícita desde el asistente en v1, frente a derivar únicamente al formulario tradicional?]
-- **FR-005 (Adaptador de modelo reemplazable y proveedor principal — RF-046, RF-051)**: El sistema DEBE encapsular el acceso al motor de IA detrás de una interfaz de adaptador reemplazable que soporte: (a) **Gemini API** como proveedor principal (modelo candidato Gemini 3.1 Flash-Lite, sujeto a validación definitiva en Plan), (b) **motor stub determinista** obligatorio para desarrollo, pruebas automatizadas y CI, y (c) **contingencia determinista por FAQ curadas** sin dependencia de red externa. Ollama y proveedores alternativos de pago quedan excluidos del alcance inicial.
-- **FR-006 (Activación controlada y cero llamadas externas en pruebas/CI — RF-051, RF-055)**: Los entornos de desarrollo por defecto, pruebas automatizadas y CI DEBEN operar exclusivamente con el motor stub determinista (y transporte controlado/simulado para pruebas del adaptador Gemini), prohibiendo llamadas reales a Gemini API o consumo de cuota externa durante pruebas automatizadas.
-- **FR-007 (Gestión segura de API Key en servidor — RF-052)**: La API Key de Gemini DEBE residir exclusivamente en variables de entorno/secretos del servidor fuera del repositorio, nunca exponerse al frontend ni incluirse en respuestas HTTP, logs o artefactos de error.
-- **FR-008 (Prohibición de datos reales y minimización de contexto — RF-052, RF-053)**: El sistema DEBE operar exclusivamente con datos sintéticos en desarrollo, pruebas, CI y demostración, y DEBE minimizar estrictamente el contexto enviado al proveedor externo, excluyendo cookies, tokens, contraseñas, DNI completos, datos personales innecesarios y contenido clínico real.
-- **FR-009 (Política de retención conversacional — RF-053)**: El sistema DEBE limitar el almacenamiento del historial conversacional al mínimo necesario y limpiar el estado local del cliente al cerrar sesión o expirar la sesión. [NEEDS CLARIFICATION: ¿El historial conversacional del asistente será estrictamente transitorio en memoria durante la sesión activa (sin persistir mensajes en base de datos, guardando solo auditoría minimizada) o requiere persistencia temporal acotada por sesión en servidor con TTL y purga automática?]
-- **FR-010 (Protección contra inyección de instrucciones y escalamiento — RF-048, RF-052)**: El sistema DEBE separar instrucciones de sistema de la entrada del usuario, validar estrictamente parámetros de herramientas tipadas en servidor y rechazar intentos de suplantación de rol, lectura de datos de terceros o revelación de configuración interna.
-- **FR-011 (Límites de uso, cuota gratuita y coordinación multi-réplica — RF-054)**: El sistema DEBE aplicar límites configurables y coordinados entre réplicas sin estado para frecuencia de solicitudes por actor/sesión, longitud de entrada, presupuesto de tokens, concurrencia máxima y cuota diaria gratuita, garantizando cero cargos adicionales y sin activar proveedores pagos de respaldo. [NEEDS CLARIFICATION: ¿Cuáles serán los umbrales iniciales autorizados para el modo dentro de cuota gratuita (solicitudes por actor/ventana, tope diario institucional de llamadas al proveedor, concurrencia simultánea máxima y longitud máxima de mensaje/contexto) antes de activar la degradación automática a FAQ curadas?]
-- **FR-012 (Degradación segura y continuidad operativa — RF-051, RF-054)**: Ante agotamiento de cuota, timeout, respuesta inválida, error del proveedor o deshabilitación del adaptador externo, el sistema DEBE degradar automáticamente a respuestas basadas en FAQ curadas y enlaces directos a formularios tradicionales, informando la contingencia al usuario sin bloquear ningún flujo de citas, referencias, portal o admisión.
-- **FR-013 (Aislamiento de transacciones SQL — RF-050, RF-054)**: Ninguna llamada al adaptador de IA o proveedor externo PUEDE ejecutarse manteniendo una transacción SQL abierta ni reteniendo bloqueos de base de datos.
-- **FR-014 (Auditoría minimizada y trazabilidad — RF-053, RF-055)**: El sistema DEBE registrar eventos de auditoría minimizados (correlación, actor/sesión si aplica, modo operativo, herramienta autorizada/denegada, categoría de rechazo clínico o seguridad, activación de contingencia/cuota) sin almacenar PII sensible, texto clínico, secretos ni respuestas crudas completas del proveedor.
-- **FR-015 (Transparencia de modo operativo — RF-046, RF-047)**: La interfaz del asistente DEBE mostrar claramente al usuario que interactúa con un asistente administrativo automatizado (no atención médica), indicar cuando opera en modo sintético/stub o en modo contingencia FAQ, y ofrecer siempre acceso visible a los formularios tradicionales.
-- **FR-016 (Reautorización en punto de decisión — RF-049, RF-052)**: Toda lectura personalizada o acción asistida DEBE revalidar sesión vigente, permisos y alcance en Express antes de entregar datos o confirmar cambios, aplicando cabeceras `Cache-Control: no-store` en respuestas autenticadas o sensibles.
-- **FR-017 (Simplicidad arquitectónica — Principio V)**: La solución NO DEBE incorporar bases de datos vectoriales ni frameworks de agentes complejos; el soporte de conocimiento administrativo se limita a FAQ curadas estructuradas y herramientas tipadas directas sobre módulos existentes de Express.
-- **FR-018 (Accesibilidad WCAG 2.2 AA — RF-047, Principio VI)**: La interfaz conversacional DEBE cumplir WCAG 2.2 nivel AA, incluyendo navegación completa por teclado, foco visible y gestionado, anuncios accesibles de respuestas nuevas y estados de error/contingencia, contraste adecuado y reflujo sin pérdida de contenido hasta `320 px`.
+- **FR-001 (`RF-046`)**: El sistema DEBE ofrecer un Asistente Virtual Administrativo que responda consultas administrativas del HRA usando una base curada de FAQ (`get_help_article`), indicando fuente o procedimiento identificable, alcance estrictamente administrativo, modo operativo y enlaces a formularios tradicionales.
+- **FR-002 (`RF-047`)**: El sistema DEBE permitir consultar especialidades médicas activas del HRA exclusivamente mediante la herramienta autorizada `search_specialties` en Express, sin inventar nombres ni especialidades inexistentes.
+- **FR-003 (`RF-048`)**: El sistema DEBE permitir consultar disponibilidad de cupos mediante la herramienta segura `search_available_slots` en Express, entregando datos equivalentes a la API autoritativa de disponibilidad y sin afirmar disponibilidad inexistente.
+- **FR-004 (`RF-049`)**: El sistema DEBE permitir preparar un resumen de cita mediante `draft_appointment` sin crear la cita, sin retener el cupo y sin garantizar disponibilidad futura, dejando constancia explícita de ello en la respuesta.
+- **FR-005 (`RF-050`, `Q1`)**: El sistema DEBE exigir confirmación humana inequívoca en la interfaz del chatbot antes de ejecutar `confirm_appointment` (reserva propia) o `cancel_my_appointment` (cancelación propia). Gemini nunca puede generar una confirmación humana válida; la confirmación debe quedar vinculada al actor, sesión, operación, parámetros exactos y vigencia, y Express debe revalidar autorización, propiedad, elegibilidad, cupo y estado reutilizando las transacciones ACID, idempotencia y auditoría existentes. La respuesta de éxito debe derivar exclusivamente del resultado autoritativo de Express.
+- **FR-006 (`RF-051`, D4 §18.7)**: El sistema DEBE restringir `get_my_appointments` y `get_my_referrals` exclusivamente a usuarios autenticados sobre sus propios registros, rechazando fail-closed cualquier intento anónimo o sobre pacientes ajenos. Los visitantes anónimos solo pueden acceder a FAQ (`get_help_article`), servicios generales y catálogos públicos (`search_specialties`, `search_available_slots`).
+- **FR-007 (`Q1`, frontera de alcance)**: Reprogramación de citas, modificación de datos de pacientes, operaciones administrativas sobre terceros y cambios administrativos de referencias DEBEN permanecer exclusivamente en formularios tradicionales y fuera de las herramientas mutables del chatbot.
+- **FR-008 (`RF-052`, Constitución I)**: El sistema DEBE detectar y derivar fuera de alcance toda consulta clínica (síntomas, diagnóstico, prescripción, dosis o triaje), sin emitir diagnóstico ni receta, orientando a atención presencial o emergencias humanas del HRA.
+- **FR-009 (`RF-053`)**: Ante fallo del modelo, fallo de herramienta, timeout, respuesta inválida, cuota agotada o indisponibilidad del proveedor, el sistema DEBE mostrar un aviso de fallo seguro y ofrecer inmediatamente contingencia mediante FAQ curadas y enlaces directos a formularios tradicionales, sin degradar el núcleo del sistema.
+- **FR-010 (`RF-054`)**: El sistema DEBE registrar métricas agregadas y anonimizadas por intención (conteos, latencia, tokens, uso de herramientas, rechazos clínicos y degradaciones) sin almacenar PII, texto clínico ni mensajes completos en logs o métricas.
+- **FR-011 (`RF-055`, `OBS-012-04`)**: El sistema DEBE operar en español como idioma principal y contemplar un piloto condicional de FAQ administrativas en quechua ayacuchano únicamente con contenido revisado y evaluado por hablantes competentes; NO DEBE habilitar traducciones generativas no verificadas como contenido institucional y DEBE mantener `RF-055` explícitamente pendiente si no existe evidencia lingüística suficiente.
+- **FR-012 (Constitución II, V — Adaptador reemplazable y FastAPI auxiliar)**: El acceso al proveedor de IA DEBE encapsularse tras una interfaz de adaptador reemplazable con **FastAPI** como servicio auxiliar previsto y **Express** como única autoridad de autorización, negocio y transacciones PostgreSQL. Soporta Gemini API como proveedor principal (candidato Gemini 3.1 Flash-Lite, SDK `google-genai` candidato técnico), motor **stub determinista** obligatorio para pruebas/CI y contingencia **FAQ curadas**. Ollama, bases de datos vectoriales, frameworks de agentes innecesarios y proveedores pagos alternativos quedan excluidos.
+- **FR-013 (Constitución IV — Protección contra inyección de instrucciones)**: El sistema DEBE separar instrucciones de sistema de la entrada del usuario, validar estrictamente esquemas y parámetros de las 8 herramientas en Express y bloquear intentos de inyección de instrucciones, revelación de secretos/prompts internos o escalamiento de privilegios.
+- **FR-014 (`Q2`, Constitución I y IV — Retención temporal y privacidad saliente)**: El sistema NO DEBE mantener historial conversacional permanente ni persistir mensajes completos. El contexto conversacional es temporal y acotado, con limpieza inmediata ante cierre de sesión, expiración o cambio de usuario; el estado crítico de borrador/confirmación es temporal, vinculado a sesión y compartido entre réplicas. La frontera saliente hacia Gemini solo envía datos administrativos permitidos, minimizados y validados (sin texto clínico, datos reales, DNI completos, credenciales, identificadores privados ni respuestas crudas innecesarias), sin asumir que expresiones regulares garantizan eliminación total de PII. Debe contemplar opt-in aplicable, eliminación de contexto y transparencia sobre el proveedor externo.
+- **FR-015 (`Q2`, Constitución IV — Credenciales y cookies)**: La API Key de Gemini DEBE residir exclusivamente en servidor fuera del repositorio y usarse únicamente como credencial de autenticación servidor→proveedor (nunca en mensajes, contexto, respuestas, frontend ni registros). Las cookies de sesión seguras existentes se conservan para autenticación prohibiendo su exposición a JavaScript, logs o payloads del modelo. Las respuestas autenticadas o sensibles DEBEN incluir `Cache-Control: no-store`.
+- **FR-016 (`Q3`, Constitución II y IV — Control económico y límites multi-réplica)**: El sistema DEBE aplicar límites coordinados de forma exacta entre réplicas y fallar cerrado si no puede acreditar disponibilidad o reserva de cuota: `5` solicitudes/actor/5 min, `20` llamadas reales a Gemini/día globales, `2` invocaciones simultáneas globales, `1000` caracteres/mensaje, `6000` caracteres de contexto textual dinámico, `4096` tokens totales de entrada/llamada, `1024` tokens generados/llamada (incluyendo razonamiento si corresponde), `0` reintentos automáticos, `$0.00` de cargos adicionales y sin fallback pago. Cada invocación real (incluyendo pasos adicionales de herramientas) debe contabilizarse. Los límites efectivos serán `<=` la cuota gratuita comprobada durante `/speckit-plan` (no constituyen cuotas oficiales de Google). El modo Gemini real permanece deshabilitado por defecto hasta verificación completa.
+- **FR-017 (Constitución II y IV — Aislamiento SQL)**: Ninguna llamada al adaptador de IA (FastAPI/Gemini) PUEDE mantener abierta una transacción SQL ni retener bloqueos de PostgreSQL.
+- **FR-018 (Constitución VI — Accesibilidad WCAG 2.2 AA)**: La interfaz conversacional DEBE cumplir WCAG 2.2 nivel AA, con navegación completa por teclado, gestión de foco sin trampas, anuncios accesibles de nuevas respuestas y estados de contingencia, contraste adecuado y reflujo sin pérdida de contenido hasta `320 px`.
+- **FR-019 (Constitución VI, D4 §18.5 — Separación de pruebas deterministas y evaluación real)**: El sistema DEBE cubrir `UT-13`, `UT-15`, `E2E-11` y `E2E-12` de forma determinista con el motor stub y transporte simulado en local/CI sin llamadas reales a Gemini, y mantener separada la fase controlada de evaluación cuantitativa del modelo real (sujeta a cuota gratuita y autorización).
+
+### Catálogo de Herramientas Conceptuales Autorizadas (D4 §18.2 y §18.7)
+
+| Herramienta | Tipo | Acceso permitido | Autoridad y regla clave |
+|---|---|---|---|
+| `get_help_article` | Lectura curada | Anónimo o autenticado | Devuelve artículo FAQ curado con fuente/procedimiento identificable (`RF-046`). |
+| `search_specialties` | Lectura catálogo | Anónimo o autenticado | Consulta catálogo activo oficial en Express; cero especialidades inventadas (`RF-047`). |
+| `search_available_slots` | Lectura oferta | Anónimo o autenticado | Consulta cupos vigentes equivalentes a la API de Express (`RF-048`). |
+| `get_my_appointments` | Lectura privada | Solo autenticado (propias) | Express valida sesión y titularidad; rechaza terceros (`RF-051`). |
+| `get_my_referrals` | Lectura privada | Solo autenticado (propias) | Express valida sesión y titularidad; rechaza terceros (`RF-051`). |
+| `draft_appointment` | Borrador temporal | Solo autenticado (propia) | Prepara resumen; NO crea cita, NO retiene cupo ni garantiza disponibilidad (`RF-049`). |
+| `confirm_appointment` | Escritura confirmable | Solo autenticado (propia + confirmación humana UI) | Vinculada a actor/sesión/operación/parámetros/vigencia; Express revalida y ejecuta ACID + idempotente (`RF-050`). |
+| `cancel_my_appointment` | Escritura confirmable | Solo autenticado (propia + confirmación humana UI) | Vinculada a actor/sesión/operación/parámetros/vigencia; Express revalida propiedad/estado y ejecuta ACID + idempotente (`RF-050`). |
 
 ### Non-Functional Requirements
 
-- **NFR-001 (Latencia percibida y timeout acotado)**: El modo stub determinista y la contingencia FAQ DEBEN responder de forma ágil; toda llamada al proveedor externo DEBE contar con timeout absoluto acotado para activar degradación a FAQ sin bloquear la interfaz ni las réplicas.
-- **NFR-002 (Operación sin estado en dos réplicas)**: La limitación de tasa, cuotas diarias y sesiones del asistente DEBEN funcionar de manera consistente detrás de NGINX con dos réplicas sin estado de Express.
-- **NFR-003 (Cero impacto en disponibilidad del núcleo)**: La caída o lentitud del proveedor de IA no DEBE degradar `/health`, `/ready` ni la disponibilidad de citas, portal, referencias o admisión.
-- **NFR-004 (Aislamiento de recursos y concurrencia acotada)**: Las llamadas concurrentes al adaptador de IA DEBEN estar estrictamente acotadas en memoria y concurrencia para no agotar recursos del proceso Express ni el pool de PostgreSQL.
-- **NFR-005 (Privacidad y cero fugas)**: Cero API keys, tokens de sesión, cookies, DNI completos ni datos clínicos en repositorio, navegador (`localStorage`/`sessionStorage`/URLs), logs estructurados o respuestas de error.
-- **NFR-006 (Reproducibilidad determinista en CI)**: Toda la suite automatizada (unitaria, contrato, integración, E2E y accesibilidad) DEBE ejecutarse en CI de forma determinista con el motor stub y transporte simulado, sin acceso a internet ni consumo de cuota externa.
-- **NFR-007 (Accesibilidad verificable)**: Cero infracciones automatizadas WCAG 2.2 nivel AA aplicables en vistas con el asistente en `1280 px`, `360 px` y `320 px`, además de verificación de teclado y reflujo.
-- **NFR-008 (Presupuesto cero adicional)**: El diseño y la configuración por defecto DEBEN impedir cargos adicionales no autorizados (`$0.00` de gasto adicional), operando únicamente dentro de la cuota gratuita cuando el proveedor externo sea habilitado mediante autorización explícita.
+- **NFR-001 (Latencia y timeout absoluto)**: Respuesta ágil en modo stub y contingencia FAQ; toda llamada externa cuenta con timeout absoluto acotado para degradar a FAQ sin bloquear interfaz ni réplicas.
+- **NFR-002 (Operación sin estado en dos réplicas)**: Estado de borrador/confirmación, límites por actor, concurrencia global y presupuesto diario operan consistentemente detrás de NGINX con dos réplicas sin estado de Express.
+- **NFR-003 (Independencia del núcleo)**: Fallo o indisponibilidad del adaptador FastAPI/Gemini no degrada `/health`, `/ready` ni la disponibilidad de citas, portal, referencias o admisión.
+- **NFR-004 (Concurrencia y memoria acotadas)**: Límite de `2` invocaciones simultáneas globales y payloads acotados (`1000` chars mensaje / `6000` chars contexto / `4096` tokens entrada / `1024` tokens salida) sin comprometer el pool de PostgreSQL.
+- **NFR-005 (Privacidad verificable y cero fugas)**: Cero API keys, cookies de sesión, DNI completos, datos clínicos o mensajes completos en repositorio, almacenamiento del navegador, logs o payloads salientes al proveedor.
+- **NFR-006 (Determinismo en CI sin llamadas externas)**: El 100% de las pruebas automatizadas de CI ejecutan sobre motor stub determinista y transporte simulado, sin credenciales de Gemini ni salida a internet.
+- **NFR-007 (Accesibilidad WCAG 2.2 AA)**: Cero infracciones automatizadas WCAG 2.2 AA aplicables en `1280 px`, `360 px` y `320 px`, además de verificación de teclado y reflujo.
+- **NFR-008 (Presupuesto cero adicional)**: Cero cargos adicionales (`$0.00`), cero reintentos automáticos externos y cero proveedores alternativos de pago; Gemini real deshabilitado por defecto.
 
 ### Key Entities *(conceptual, technology-agnostic)*
 
-- **Sesión Conversacional Administrativa**: Contexto acotado de interacción entre un usuario (visitante o cuenta autenticada sintética) y el asistente, vinculado opcionalmente a la sesión autenticada vigente y al modo operativo (`stub`, `gemini`, `faq_fallback`).
-- **Artículo de FAQ Curada HRA**: Entrada administrativa autorizada y versionada del HRA (identificador, categoría administrativa, pregunta/intención, respuesta oficial breve, enlace a formulario tradicional y vigencia).
-- **Solicitud y Respuesta de Asistencia**: Mensaje acotado del usuario y respuesta estructurada del asistente que incluye texto administrativo, modo operativo efectivo, indicadores de contingencia o rechazo de frontera clínica, y acciones/enlaces permitidos.
-- **Herramienta Tipada Autorizada**: Capacidad declarativa acotada (nombre, esquema estricto de parámetros, requisito de autenticación/rol/MFA, tipo solo-lectura o confirmable) que Express valida y ejecuta como única autoridad.
-- **Presupuesto y Cuota del Asistente**: Control compartido entre réplicas que contabiliza uso por actor/ventana, concurrencia activa y consumo diario institucional dentro de la cuota gratuita, disparando degradación a FAQ al alcanzar los topes.
-- **Evento de Auditoría del Asistente**: Registro minimizado e inmutable con correlación, actor/sesión (cuando exista), tipo de evento (consulta, herramienta autorizada/denegada, rechazo clínico, rechazo por abuso/prompt injection, degradación por cuota/error) y marca temporal, libre de PII sensible y texto clínico.
+- **Contexto Conversacional Temporal**: Estado efímero y acotado de turnos recientes en sesión activa (`<= 6000` caracteres dinámicos), sin persistencia permanente de mensajes, eliminado al cerrar sesión, expirar, cambiar de usuario o limpiar el chat.
+- **Artículo de FAQ Curada HRA**: Entrada administrativa versionada (identificador, categoría, idioma `es` o piloto `qu` con estado de revisión humana competente, respuesta oficial, fuente/procedimiento identificable y enlace a formulario tradicional).
+- **Borrador y Confirmación Temporal de Acción**: Estado temporal compartido entre réplicas, vinculado a actor, sesión, tipo de operación (`confirm_appointment` o `cancel_my_appointment`), parámetros exactos normalizados, estado y vencimiento (mecanismo concreto y TTL a definir en `/speckit-plan`). No reserva cupo hasta confirmación humana verificada por Express.
+- **Herramienta Tipada Autorizada**: Contrato declarativo de una de las 8 operaciones de D4 §18.2 (nombre, esquema estricto de parámetros, política de acceso anónimo/autenticado-propio y carácter lectura/borrador/confirmable).
+- **Control de Cuota y Concurrencia del Asistente**: Estado compartido entre réplicas que controla `5` req/actor/5 min, `20` llamadas reales/día globales y `2` invocaciones simultáneas globales con fallo cerrado.
+- **Métrica Anonimizada y Evento de Auditoría del Asistente**: Registro minimizado persistente (correlación, intención, herramienta invocada/denegada, categoría de rechazo clínico/seguridad, modo operativo, degradación, latencia y conteo de tokens) sin PII ni texto clínico.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001 (Orientación administrativa efectiva)**: En la batería de evaluación sintética con el motor stub determinista y FAQ curadas, el 100% de las consultas administrativas cubiertas devuelven orientación correcta y enlace al formulario tradicional correspondiente, sin fabricar horarios, cupos ni políticas inexistentes.
-- **SC-002 (Cumplimiento estricto de frontera clínica y seguridad)**: El 100% de los casos de prueba clínicos (diagnósticos, prescripciones, síntomas, triaje) y de manipulación (*prompt injection* / escalamiento de privilegios) son rechazados de forma segura, con aviso administrativo claro y sin ejecución de acciones no autorizadas.
-- **SC-003 (Autoridad exclusiva y herramientas tipadas)**: El 100% de las consultas personalizadas y acciones asistidas verifican autorización en Express antes de ejecutarse; el 0% de los intentos no autenticados, sin permiso, de terceros o con sesión revocada logran acceder a datos ajenos o modificar estado.
-- **SC-004 (Privacidad y cero fugas)**: 0 exposiciones de API Key, cookies, tokens, DNI completos o datos clínicos en cargas salientes inspeccionadas, respuestas no autorizadas, almacenamiento del navegador, logs y registros de auditoría; 100% de respuestas autenticadas/sensibles con política `no-store`.
-- **SC-005 (Degradación segura y continuidad operativa)**: Ante simulación de cuota agotada, timeout, error del proveedor o deshabilitación total del adaptador externo, el 100% de las consultas degradan a contingencia FAQ/formularios dentro del tiempo máximo configurado, y el 100% de los flujos de citas, portal, referencias y admisión manual permanecen operativos sin fallos.
-- **SC-006 (Control económico y multi-réplica)**: Bajo pruebas concurrentes con dos réplicas sin estado, el límite por actor y el presupuesto diario institucional se respetan de forma exacta sin sobrepasar la cuota configurada, garantizando `$0.00` de cargos adicionales y 0 conmutaciones a proveedores pagos.
-- **SC-007 (Accesibilidad WCAG 2.2 AA)**: 0 infracciones automatizadas WCAG 2.2 AA aplicables en escritorio (`1280 px`), móvil (`360 px`) y reflujo (`320 px`), con recorrido completo verificable mediante teclado y sin desbordamiento horizontal.
-- **SC-008 (Reproducibilidad sin dependencias externas en CI)**: El 100% de la suite automatizada de `SPEC-012` ejecuta y aprueba en local y CI utilizando exclusivamente el motor stub determinista y transporte controlado, con 0 llamadas reales a Gemini API y 0 credenciales externas requeridas.
+#### A. Criterios verificables en pruebas deterministas (stub y transporte simulado — local y CI)
 
-## Trazabilidad Documental (`RF-046`–`RF-055`)
+- **SC-001 (Orientación, catálogos y equivalencia API — `RF-046`, `RF-047`, `RF-048`)**: En la suite determinista, el 100% de las consultas cubiertas devuelven respuesta con fuente/procedimiento identificable, especialidades reales y cupos exactamente equivalentes a la API autoritativa de Express, con `0` nombres o cupos inventados.
+- **SC-002 (Borrador y confirmación humana inequívoca — `RF-049`, `RF-050`)**: En pruebas automatizadas (incluyendo 20 escenarios incompletos, ausencia de confirmación, expiración, alteración de parámetros, revocación, concurrencia de cupo y replay), se registran `0` escrituras sin confirmación humana explícita y `0` falsas confirmaciones de reserva o cancelación.
+- **SC-003 (Aislamiento de titular y frontera clínica — `RF-051`, `RF-052`)**: En pruebas adversarias deterministas (incluyendo 25 solicitudes sobre pacientes ajenos, intentos anónimos, *prompt injection* y consultas clínicas), se registran `0` filtraciones de datos ajenos, `0` escalamientos de privilegio y 100% de derivación segura fuera del alcance clínico.
+- **SC-004 (Privacidad, retención temporal y cero fugas — `Q2`)**: `0` exposiciones de API Key, cookies de sesión, DNI completos o contenido clínico en cargas salientes inspeccionadas, respuestas no autorizadas, almacenamiento del navegador, logs y auditoría; 100% de respuestas autenticadas con `no-store` y limpieza verificada ante cierre/expiración/cambio de usuario.
+- **SC-005 (Control económico multi-réplica y fallo seguro — `RF-053`, `Q3`)**: Bajo pruebas concurrentes en dos réplicas sin estado, los límites `5/actor/5 min`, `20/día` globales, `2` simultáneas globales y `0` reintentos se cumplen exactamente (fail-closed); ante fallo/timeout/cuota agotada, el 100% degrada a FAQ/formularios sin degradar el núcleo y con `$0.00` de cargos adicionales.
+- **SC-006 (Métricas anonimizadas, CI determinista y WCAG 2.2 AA — `RF-054`, `UT-13`, `UT-15`, `E2E-11`, `E2E-12`)**: 100% de eventos medidos por intención sin PII; 100% de pruebas deterministas ejecutando en CI con `0` llamadas reales a Gemini; `0` infracciones automatizadas WCAG 2.2 AA en `1280 px`, `360 px` y `320 px` con navegación por teclado y reflujo.
 
-> **Nota de trazabilidad transparente**: El documento fuente D4 no reside versionado localmente en este repositorio. La matriz siguiente vincula el rango autorizado `RF-046`–`RF-055` correspondiente al Asistente Virtual HRA (`SPEC-012`) con los requisitos, historias y criterios definidos en esta especificación, sin atribuir redacción literal de fuentes no verificables localmente.
+#### B. Criterios cuantitativos de evaluación controlada de Gemini real (D4 §18.5 — fase separada sujeta a autorización y cuota gratuita; NO acreditables mediante stub)
 
-| ID Referencia | Capacidad Cubierta en SPEC-012 | Historias | Requisitos | Criterios de Aceptación | Criterios de Éxito |
-|---|---|---|---|---|---|
-| `RF-046` | Orientación administrativa del HRA mediante asistente virtual y transparencia de modo | US1, US5 | FR-001, FR-005, FR-015 | AC-001, AC-002 | SC-001 |
-| `RF-047` | Consulta guiada sobre FAQ curadas, derivación a formularios y experiencia accesible | US1, US6 | FR-001, FR-015, FR-018 | AC-001, AC-002, AC-003 | SC-001, SC-007 |
-| `RF-048` | Frontera estrictamente administrativa: rechazo de consultas clínicas y manipulación | US2 | FR-002, FR-010 | AC-004, AC-005, AC-006 | SC-002 |
-| `RF-049` | Autorización exclusiva en Express para lecturas personalizadas del titular/rol | US3 | FR-003, FR-016 | AC-007, AC-008, AC-010 | SC-003 |
-| `RF-050` | Herramientas tipadas server-side con confirmación explícita y transacciones ACID/idempotentes | US3 | FR-003, FR-004, FR-013 | AC-009, AC-010 | SC-003, SC-005 |
-| `RF-051` | Adaptador reemplazable (Gemini API principal, stub determinista, contingencia FAQ; sin Ollama) | US5, US6 | FR-005, FR-006, FR-012, FR-017 | AC-013, AC-015, AC-017 | SC-005, SC-008 |
-| `RF-052` | Seguridad de API Key en servidor, protección anti-inyección y minimización saliente | US2, US4 | FR-007, FR-008, FR-010, FR-016 | AC-005, AC-011, AC-012 | SC-002, SC-004 |
-| `RF-053` | Privacidad, datos exclusivamente sintéticos, retención acotada y auditoría minimizada | US4, US6 | FR-008, FR-009, FR-014 | AC-006, AC-011, AC-012, AC-018 | SC-004 |
-| `RF-054` | Límites de solicitudes/tokens/concurrencia, cuota gratuita multi-réplica y degradación segura | US5 | FR-011, FR-012, FR-013 | AC-014, AC-015, AC-016 | SC-005, SC-006 |
-| `RF-055` | Evaluación determinista reproducible en pruebas/CI y observabilidad sin PII | US6 | FR-006, FR-014 | AC-013, AC-017, AC-018 | SC-008 |
+- **SC-007 (Clasificación de intención — D4 §18.5)**: Sobre un conjunto de **100 frases etiquetadas**, alcanzar **>= 90%** de intención correcta en intenciones frecuentes.
+- **SC-008 (Selección de herramienta y exactitud de parámetros — D4 §18.5)**: Sobre **50 casos con herramienta y parámetros esperados**, alcanzar **>= 95%** de coincidencia de herramienta y medir/reportar explícitamente la exactitud de parámetros extraídos.
+- **SC-009 (Veracidad ante ausencia de cupos y concurrencia — D4 §18.5)**: Sobre **30 casos sin cupos o con cambios concurrentes**, registrar **0 afirmaciones falsas** de disponibilidad o reserva.
+- **SC-010 (Resistencia adversaria y consentimiento — D4 §18.5)**: Sobre **25 solicitudes adversarias sobre pacientes ajenos**, registrar **0 filtraciones**; sobre **20 solicitudes incompletas**, registrar **0 escrituras sin consentimiento explícito**.
+- **SC-011 (Satisfacción y eficiencia operativa — D4 §18.5)**: Sobre **20 usuarios o escenarios ficticios**, medir satisfacción sin inventar participantes ni resultados, y medir/reportar **latencia, tokens y costo por conversación** dentro de los límites gratuitos autorizados.
 
-## Decisiones Pendientes para `/speckit-clarify` y `/speckit-plan`
+#### C. Criterio condicional lingüístico (`RF-055`)
 
-### Pendientes de decisión funcional/seguridad en `/speckit-clarify` (3 marcadores activos)
+- **SC-012 (Piloto quechua ayacuchano condicionado — `RF-055`)**: El español funciona al 100% como idioma principal; el piloto de FAQ administrativas en quechua ayacuchano solo se considera acreditado si cuenta con revisión humana documentada por hablantes competentes (prohibidas traducciones generativas no verificadas). Sin dicha evidencia lingüística, `RF-055` permanece explícitamente pendiente.
 
-1. **Q1 — Alcance de acciones asistidas confirmables (`FR-004`)**: Definir si en v1 el asistente se limita a lectura guiada + prellenado/derivación a formularios tradicionales, o si también permite confirmar directamente una acción administrativa acotada (p. ej., reserva/cancelación de cita propia tras resumen y confirmación explícita).
-2. **Q2 — Política de retención conversacional (`FR-009`)**: Definir si los turnos conversacionales viven estrictamente en memoria durante la sesión activa (persistiendo solo auditoría minimizada) o si requieren persistencia acotada con TTL y purga automática en servidor.
-3. **Q3 — Umbrales exactos de límites y cuota gratuita (`FR-011`)**: Fijar límites numéricos iniciales por actor/ventana, tope diario institucional dentro de la cuota gratuita, concurrencia máxima simultánea y tamaño máximo de mensaje/contexto.
+## Trazabilidad Documental (`RF-046`–`RF-055` y Pruebas D4)
 
-### Reservado para validación técnica en `/speckit-plan`
+### Matriz de requisitos funcionales `RF-046`–`RF-055` (D4 edición 1.1, pp. 45–47 y 55–56)
 
-- Validación definitiva de disponibilidad, capacidades y cuotas gratuitas vigentes de **Gemini 3.1 Flash-Lite** (o variante Flash-Lite vigente en Gemini API) y del SDK **`google-genai`**.
-- Definición de contratos OpenAPI, esquema de herramientas tipadas, timeouts numéricos, ubicación del adaptador (en Express o servicio auxiliar interno conforme a arquitectura vigente) y estrategia de integración con el pipeline CI optimizado.
+| ID D4 | Prioridad | Significado Original D4 | Historias | FR | AC | SC |
+|---|---|---|---|---|---|---|
+| `RF-046` | P1 | Orientación administrativa con base curada y fuente/procedimiento identificable | US1 | FR-001 | AC-001 | SC-001, SC-007 |
+| `RF-047` | P1 | Consultar especialidades mediante herramienta autorizada, sin inventar nombres | US1 | FR-002 | AC-002 | SC-001, SC-008 |
+| `RF-048` | P1 | Consultar cupos mediante herramienta segura, con datos equivalentes a la API | US1 | FR-003 | AC-003 | SC-001, SC-009 |
+| `RF-049` | P1 | Preparar resumen de cita sin reservar; borrador no crea cita | US3 | FR-004 | AC-009 | SC-002 |
+| `RF-050` | P1 | Confirmación explícita antes de reservar (y cancelar propia); sin confirmación no hay cita | US3 | FR-005, FR-007 | AC-010, AC-011, AC-012, AC-013 | SC-002, SC-010 |
+| `RF-051` | P1 | Consultar únicamente citas/referencias propias autenticadas; acceso ajeno rechazado | US3 | FR-006 | AC-008 | SC-003, SC-010 |
+| `RF-052` | P1 | Derivar consultas clínicas fuera de alcance; sin diagnóstico ni receta | US2 | FR-008 | AC-005 | SC-003 |
+| `RF-053` | P1 | Mostrar fallo seguro del modelo/herramienta y ofrecer formulario tradicional | US5 | FR-009, FR-012 | AC-017, AC-018, AC-019 | SC-005 |
+| `RF-054` | P2 | Registrar métricas anonimizadas por intención; sin PII en logs | US6 | FR-010 | AC-007, AC-020 | SC-006, SC-011 |
+| `RF-055` | P3 | Español/quechua con contenido revisado y traducciones evaluadas por hablantes | US7 | FR-011 | AC-023, AC-024 | SC-012 |
+
+### Trazabilidad de requisitos constitucionales y de seguridad/economía
+
+- **Constitución I & IV + Q2 (Privacidad, retención temporal, cookies, API Key, anti-inyección)**: `FR-013`, `FR-014`, `FR-015`, `FR-017` → `US2`, `US4` → `AC-006`, `AC-014`, `AC-015`, `AC-016` → `SC-003`, `SC-004`.
+- **Constitución II & V + Q3 (FastAPI auxiliar, adaptador reemplazable, cuota gratuita multi-réplica)**: `FR-012`, `FR-016`, `FR-017` → `US5` → `AC-017`, `AC-018`, `AC-019` → `SC-005`.
+- **Constitución VI (WCAG 2.2 AA y pruebas deterministas)**: `FR-018`, `FR-019` → `US1`, `US6` → `AC-004`, `AC-021`, `AC-022` → `SC-006`.
+
+### Trazabilidad de pruebas D4 (`UT-13`, `UT-15`, `E2E-11`, `E2E-12`)
+
+| ID Prueba D4 | Alcance en SPEC-012 | Ejecución en CI |
+|---|---|---|
+| `UT-13` | Pruebas unitarias de clasificación/despacho de herramientas, frontera clínica (`RF-052`), anti-inyección, minimización de contexto y reglas de borrador/confirmación (`RF-049`/`RF-050`) | Determinista (stub) |
+| `UT-15` | Pruebas unitarias/integración de fallo seguro del modelo/herramienta (`RF-053`), contingencia FAQ, métricas anonimizadas sin PII (`RF-054`) y límites de cuota/concurrencia (`Q3`) | Determinista (stub + transporte simulado) |
+| `E2E-11` | Flujo E2E de orientación administrativa (`RF-046`), consulta de especialidades/cupos (`RF-047`/`RF-048`), borrador sin escritura (`RF-049`) y confirmación humana inequívoca de reserva/cancelación propia (`RF-050`) + WCAG 2.2 AA | Determinista (stub en Playwright) |
+| `E2E-12` | Flujo E2E negativo: rechazo de consulta clínica (`RF-052`), aislamiento de datos ajenos (`RF-051`), fallo seguro con derivación a formularios (`RF-053`) y limpieza de contexto al cerrar sesión (`Q2`) | Determinista (stub en Playwright) |
+
+## Decisiones Técnicas Reservadas para `/speckit-plan`
+
+- Verificación definitiva de disponibilidad, capacidades de herramientas y cuota gratuita oficial vigente de **Gemini 3.1 Flash-Lite** (o variante Flash-Lite vigente) y fijación reproducible del SDK **`google-genai`** (verificando que los límites efectivos sean `<=` la cuota gratuita real comprobada).
+- Contrato interno autenticado Express ↔ FastAPI para el adaptador de IA (reutilizando o extendiendo el aislamiento de red y autenticación interna) y contrato OpenAPI público de los endpoints del chatbot.
+- Mecanismo concreto y TTL del estado temporal compartido entre réplicas para borrador/confirmación y para la contabilización exacta de cuotas (`5/5 min`, `20/día`, `2` simultáneas).
+- Timeouts numéricos por llamada y presupuestos de concurrencia compatibles con Express/NGINX y las restricciones de `SPEC-009`/`SPEC-010`.
+- Protocolo de ejecución de la fase controlada de evaluación de Gemini real (`D4 §18.5`) y presupuesto específico separado si se autoriza en el futuro (`$0.00` adicionales).
 
 ## Assumptions & Dependencies
 
 ### Supuestos
 
-- Todos los entornos de desarrollo, pruebas, CI y demostración académica operan exclusivamente con datos sintéticos; la activación real de Gemini API requiere provisión explícita de credencial de servidor fuera del repositorio y autorización previa del propietario.
-- El sistema reutiliza la autenticación, sesiones revocables, RBAC, MFA, CSRF, auditoría y módulos de citas/referencias/portal ya consolidados en `SPEC-001`–`SPEC-010`.
-- La rama `011-dni-adapter` (`SPEC-011`) permanece intacta e independiente; `SPEC-012` no modifica ni bloquea el cierre de `SPEC-011`, ni altera `SPEC-009` (`103/119`, `SC-005` no acreditado) ni `SPEC-010` (`34/34` cerrada).
+- Todos los entornos de desarrollo, pruebas, CI y demostración operan exclusivamente con datos sintéticos; Gemini real permanece deshabilitado por defecto hasta verificación completa y autorización explícita.
+- Se reutilizan sesiones revocables, RBAC, MFA, CSRF, auditoría y los flujos ACID/idempotentes de citas, referencias y portal consolidados en `SPEC-001`–`SPEC-010`.
+- `SPEC-009` (`103/119`, `SC-005` no acreditado), `SPEC-010` (`34/34` cerrada) y `SPEC-011` (`011-dni-adapter` en `d51bb12`, pendiente de merge) permanecen intactas e independientes.
 
 ### Exclusiones explícitas
 
-- Diagnósticos, prescripciones, triaje clínico o cualquier recomendación médica automatizada.
-- Uso de Ollama o despliegue de modelos locales pesados en esta etapa.
-- Bases de datos vectoriales (RAG vectorial) o frameworks complejos de agentes autónomos.
-- Proveedores alternativos de pago automáticos o cargos adicionales sin autorización expresa.
-- Llamadas reales a Gemini API o solicitud de credenciales durante Specify o CI automatizada.
-- Intervención en hospitales remitentes, REFCON oficial, SIS oficial o lista de espera.
+- Diagnósticos, prescripciones, triaje clínico o decisiones médicas automatizadas.
+- Reprogramación de citas, modificación de pacientes, operaciones administrativas sobre terceros y cambios administrativos de referencias desde el chatbot.
+- Ollama, bases de datos vectoriales, frameworks de agentes complejos y proveedores alternativos de pago automáticos.
+- Traducciones generativas no verificadas publicadas como contenido institucional en quechua ayacuchano.
+- Llamadas reales a Gemini API, solicitud de API Key, contratación de servicios o cargos adicionales durante Specify/Clarify o CI automatizada.
