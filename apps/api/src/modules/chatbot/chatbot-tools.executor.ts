@@ -186,7 +186,7 @@ export class ChatbotToolsExecutor {
         orderBy: { startsAt: 'asc' },
         take: 20,
         include: {
-          physician: { select: { fullName: true } },
+          physician: { select: { displayName: true } },
           room: { select: { name: true } },
         },
       });
@@ -205,7 +205,7 @@ export class ChatbotToolsExecutor {
           opaqueHandle: handle,
           slotId: s.id,
           specialtyName: specialty.name,
-          physicianOrRoom: s.physician?.fullName ?? s.room?.name ?? null,
+          physicianOrRoom: s.physician?.displayName ?? s.room?.name ?? null,
           startsAt: s.startsAt.toISOString(),
           endsAt: s.endsAt.toISOString(),
           modality,
@@ -236,15 +236,37 @@ export class ChatbotToolsExecutor {
 
     if (toolName === 'get_my_appointments') {
       const limit = typeof args.limit === 'number' ? Math.min(10, Math.max(1, args.limit)) : 10;
+      const link = await this.prisma.accountHospitalLink.findUnique({
+        where: { accountId: freshSession.accountId },
+        select: { hospitalRecordId: true },
+      });
+      if (!link) {
+        return {
+          allowed: true,
+          authoritativeResult: { kind: 'MY_APPOINTMENTS', items: [] },
+          procedureSource: 'Portal del Paciente — Citas Propias (Express / SPEC-004)',
+        };
+      }
       const rows = await this.prisma.appointment.findMany({
-        where: { patientAccountId: freshSession.accountId },
-        orderBy: { startsAt: 'desc' },
+        where: { patientId: link.hospitalRecordId },
+        orderBy: { createdAt: 'desc' },
         take: limit,
-        include: { specialty: { select: { name: true } } },
+        include: {
+          assignments: {
+            orderBy: { ordinal: 'desc' },
+            take: 1,
+            include: {
+              ticket: true,
+              slot: { include: { specialty: { select: { name: true } } } },
+            },
+          },
+        },
       });
 
       const items = [];
       for (const a of rows) {
+        const current = a.assignments[0];
+        if (!current) continue;
         const handle = await this.epochHandleRepo.issueHandle({
           actorAccountId: freshSession.accountId,
           sessionId: freshSession.sessionId,
@@ -256,11 +278,13 @@ export class ChatbotToolsExecutor {
         items.push({
           opaqueHandle: handle,
           appointmentId: a.id,
-          specialtyName: a.specialty.name,
-          startsAt: a.startsAt.toISOString(),
+          specialtyName: current.slot.specialty.name,
+          startsAt: current.startsAt.toISOString(),
           modality: a.modality,
           status: a.state,
-          ticketCode: a.ticketCode ?? null,
+          ticketCode: current.ticket?.id
+            ? `HRA-${current.ticket.id.slice(0, 8).toUpperCase()}`
+            : null,
           cancellable: a.state === 'CONFIRMED',
         });
       }
@@ -273,15 +297,33 @@ export class ChatbotToolsExecutor {
 
     if (toolName === 'get_my_referrals') {
       const limit = typeof args.limit === 'number' ? Math.min(10, Math.max(1, args.limit)) : 10;
+      const link = await this.prisma.accountHospitalLink.findUnique({
+        where: { accountId: freshSession.accountId },
+        select: { hospitalRecordId: true },
+      });
+      if (!link) {
+        return {
+          allowed: true,
+          authoritativeResult: { kind: 'MY_REFERRALS', items: [] },
+          procedureSource: 'Portal del Paciente — Referencias Propias (Express / SPEC-005)',
+        };
+      }
       const rows = await this.prisma.referral.findMany({
-        where: { patientAccountId: freshSession.accountId },
-        orderBy: { createdAt: 'desc' },
+        where: { patientId: link.hospitalRecordId },
+        orderBy: { receivedAt: 'desc' },
         take: limit,
-        include: { targetSpecialty: { select: { name: true } } },
+        include: {
+          revisions: {
+            orderBy: { ordinal: 'desc' },
+            take: 1,
+            include: { requestedSpecialty: { select: { name: true } } },
+          },
+        },
       });
 
       const items = [];
       for (const r of rows) {
+        const rev = r.revisions[0];
         const handle = await this.epochHandleRepo.issueHandle({
           actorAccountId: freshSession.accountId,
           sessionId: freshSession.sessionId,
@@ -293,9 +335,9 @@ export class ChatbotToolsExecutor {
         items.push({
           opaqueHandle: handle,
           referralId: r.id,
-          specialtyName: r.targetSpecialty.name,
+          specialtyName: rev?.requestedSpecialty.name ?? 'Especialidad HRA',
           status: r.state,
-          validUntil: r.validUntil ? r.validUntil.toISOString() : null,
+          validUntil: null,
         });
       }
       return {

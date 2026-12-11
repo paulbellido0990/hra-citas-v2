@@ -48,6 +48,8 @@ import { DniLookupService } from './modules/hospital-records/dni-lookup.service.
 import { DniProvenanceService } from './modules/hospital-records/dni-provenance.service.js';
 import { DniQuotaRepository } from './modules/hospital-records/dni-quota.repository.js';
 import { AiAdapterClient } from './modules/chatbot/ai-adapter.client.js';
+import { ChatbotConfirmationService } from './modules/chatbot/chatbot-confirmation.service.js';
+import { ChatbotDraftRepository } from './modules/chatbot/chatbot-draft.repository.js';
 import { ChatbotEpochHandleRepository } from './modules/chatbot/chatbot-epoch-handle.repository.js';
 import { ChatbotQuotaRepository } from './modules/chatbot/chatbot-quota.repository.js';
 import { ChatbotToolsExecutor } from './modules/chatbot/chatbot-tools.executor.js';
@@ -566,6 +568,15 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     }),
   );
   const chatbotEpochHandleRepo = new ChatbotEpochHandleRepository(db.prisma);
+  const chatbotDraftRepo = new ChatbotDraftRepository(db.prisma, chatbotEpochHandleRepo);
+  const chatbotConfirmationService = new ChatbotConfirmationService({
+    prisma: db.prisma,
+    auditRepository,
+    epochHandleRepo: chatbotEpochHandleRepo,
+    draftRepo: chatbotDraftRepo,
+    notificationSource,
+    clock,
+  });
   const chatbotFaqService = new FaqCatalogService();
   const chatbotQuotaRepo = new ChatbotQuotaRepository(db.prisma);
   const chatbotToolsExecutor = new ChatbotToolsExecutor(
@@ -585,6 +596,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     toolsExecutor: chatbotToolsExecutor,
     aiClient: AiAdapterClient.fromEnv(env),
     sessionCookieName: csrf.cookieNames.sessionCookieName,
+    createBookingDraft: (input) => chatbotConfirmationService.createBookingDraft(input),
   });
   apiRouter.use(
     createChatbotRouter({
@@ -601,6 +613,21 @@ export function createApp(options: CreateAppOptions): CreatedApp {
                 : undefined,
             ipAddress: req.ip,
             body,
+            correlationId,
+          }),
+        createCancellationDraft: ({ req, appointmentOpaqueHandle, correlationId }) =>
+          chatbotConfirmationService.createCancellationDraft({
+            session: req.authSession!,
+            appointmentOpaqueHandle,
+            correlationId,
+          }),
+        confirmDraft: ({ req, draftId, idempotencyKey, body, correlationId }) =>
+          chatbotConfirmationService.confirmDraft({
+            session: req.authSession!,
+            draftId,
+            idempotencyKey,
+            body,
+            ipAddress: req.ip,
             correlationId,
           }),
       },

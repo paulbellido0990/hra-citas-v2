@@ -117,15 +117,15 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 ### Tests for User Story 3 (RED first)
 
-- [ ] T026 [P] [US3] Write RED integration tests covering `UT-15`, `get_my_appointments`/`get_my_referrals` (owner-only, 25 adversarial third-party attempts -> `0` leaks, causal reauthorization after external I/O + concurrent revocation), `draft_appointment` (establishment + fictional tariff notice, `0` slot hold), `POST /chatbot/drafts/cancel-appointment` (validated `appt_<8hex>`), `POST /chatbot/confirmations/{draftId}` (`201` with mandatory `ticketCode`, `200` cancellation, `TTL 300s` expiry, `paramsSha256`/`summarySha256` mismatch, concurrent booking conflict, idempotent replay, `clear`/`logout` vs late-turn `sessionEpoch` race, and deferral of rescheduling/patient-edits/third-party ops to forms) in `apps/api/tests/integration/chatbot-us3-confirmations.test.ts`
+- [x] T026 [P] [US3] Write RED integration tests covering `UT-15`, `get_my_appointments`/`get_my_referrals` (owner-only, 25 adversarial third-party attempts -> `0` leaks, causal reauthorization after external I/O + concurrent revocation), `draft_appointment` (establishment + fictional tariff notice, `0` slot hold), `POST /chatbot/drafts/cancel-appointment` (validated `appt_<8hex>`), `POST /chatbot/confirmations/{draftId}` (`201` with mandatory `ticketCode`, `200` cancellation, `TTL 300s` expiry, `paramsSha256`/`summarySha256` mismatch, concurrent booking conflict, idempotent replay, `clear`/`logout` vs late-turn `sessionEpoch` race, and deferral of rescheduling/patient-edits/third-party ops to forms) in `apps/api/tests/integration/chatbot-us3-confirmations.test.ts`
 
 ### Implementation for User Story 3
 
-- [ ] T027 [US3] Implement `apps/api/src/modules/chatbot/chatbot-draft.repository.ts` (draft creation serialized on `chatbot_session_epochs FOR UPDATE`, `TTL 300s`, `summary_sha256` check, atomic consumption, and terminal `params_json = NULL` purge, citing `data-model.md` `chatbot_action_drafts.*`)
-- [ ] T028 [US3] Implement `get_my_appointments`, `get_my_referrals`, and `draft_appointment` in `apps/api/src/modules/chatbot/chatbot-tools.executor.ts` (direct Express structured projections without sending raw private records to Gemini, issuing `appt_<8hex>`/`ref_<8hex>` handles, and explicit reauthorization before private delivery)
-- [ ] T029 [US3] Implement `createCancellationDraft` (`POST /api/v1/chatbot/drafts/cancel-appointment`) and `confirmChatbotDraft` (`POST /api/v1/chatbot/confirmations/{draftId}`) inside single `SPEC-004` `withHraWriteGate` ACID transaction (revalidating session, ownership, eligibility, slot/state, material summary, and `Idempotency-Key`) in `apps/api/src/modules/chatbot/chatbot-confirmation.service.ts`
-- [ ] T030 [US3] Implement `POST /api/v1/chatbot/session/clear` incrementing `chatbot_session_epochs` and invalidating `PENDING` drafts and handles atomically in `apps/api/src/modules/chatbot/chatbot.service.ts`
-- [ ] T031 [US3] Validate real HTTP confirmation responses (`ConfirmedBookingResponse` 201 + `ticketCode`, `ConfirmedCancellationResponse` 200, error codes) against Ajv 2020 contract and verify `T026` GREEN in `apps/api/tests/integration/chatbot-us3-confirmations.test.ts`
+- [x] T027 [US3] Implement `apps/api/src/modules/chatbot/chatbot-draft.repository.ts` (draft creation serialized on `chatbot_session_epochs FOR UPDATE`, `TTL 300s`, `summary_sha256` check, atomic consumption, and terminal `params_json = NULL` purge, citing `data-model.md` `chatbot_action_drafts.*`)
+- [x] T028 [US3] Implement `get_my_appointments`, `get_my_referrals`, and `draft_appointment` in `apps/api/src/modules/chatbot/chatbot-tools.executor.ts` (direct Express structured projections without sending raw private records to Gemini, issuing `appt_<8hex>`/`ref_<8hex>` handles, and explicit reauthorization before private delivery)
+- [x] T029 [US3] Implement `createCancellationDraft` (`POST /api/v1/chatbot/drafts/cancel-appointment`) and `confirmChatbotDraft` (`POST /api/v1/chatbot/confirmations/{draftId}`) inside single `SPEC-004` `withHraWriteGate` ACID transaction (revalidating session, ownership, eligibility, slot/state, material summary, and `Idempotency-Key`) in `apps/api/src/modules/chatbot/chatbot-confirmation.service.ts`
+- [x] T030 [US3] Implement `POST /api/v1/chatbot/session/clear` incrementing `chatbot_session_epochs` and invalidating `PENDING` drafts and handles atomically in `apps/api/src/modules/chatbot/chatbot.service.ts`
+- [x] T031 [US3] Validate real HTTP confirmation responses (`ConfirmedBookingResponse` 201 + `ticketCode`, `ConfirmedCancellationResponse` 200, error codes) against Ajv 2020 contract and verify `T026` GREEN in `apps/api/tests/integration/chatbot-us3-confirmations.test.ts`
 
 **Checkpoint**: User Story 3 independently verified (`RF-049`, `RF-050`, `RF-051`, `UT-15`, `AC-008`–`AC-013`, `SC-002`, `SC-003`).
 
@@ -139,12 +139,12 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 
 ### Tests for User Story 4 (RED first)
 
-- [ ] T032 [P] [US4] Write RED integration tests capturing outbound Express→FastAPI payloads, Pino logs, HTTP headers (`no-store`), and database state to prove zero raw user text, zero cookies (`hra_sid`/`__Host-hra_sid`), zero `GEMINI_API_KEY`, zero DNI/clinical PII, zero permanent message history, and immediate invalidation on logout/revocation/account-switch in `apps/api/tests/integration/chatbot-us4-privacy.test.ts`
+- [x] T032 [P] [US4] Write RED integration tests capturing outbound Express→FastAPI payloads, Pino logs, HTTP headers (`no-store`), and database state to prove zero raw user text, zero cookies (`hra_sid`/`__Host-hra_sid`), zero `GEMINI_API_KEY`, zero DNI/clinical PII, zero permanent message history, and immediate invalidation on logout/revocation/account-switch in `apps/api/tests/integration/chatbot-us4-privacy.test.ts`
 
 ### Implementation for User Story 4
 
-- [ ] T033 [US4] Add Pino redaction paths for chatbot secrets/fields in `apps/api/src/shared/observability/logger.ts` and implement scheduled/on-demand purge of expired `chatbot_opaque_handles`, terminal `chatbot_action_drafts`, and `> 24 h` `chatbot_quota_dispatch_log` rows in `apps/api/src/modules/chatbot/chatbot-purge.service.ts`
-- [ ] T034 [US4] Verify `T032` privacy and retention suite GREEN in `apps/api/tests/integration/chatbot-us4-privacy.test.ts`
+- [x] T033 [US4] Add Pino redaction paths for chatbot secrets/fields in `apps/api/src/shared/observability/logger.ts` and implement scheduled/on-demand purge of expired `chatbot_opaque_handles`, terminal `chatbot_action_drafts`, and `> 24 h` `chatbot_quota_dispatch_log` rows in `apps/api/src/modules/chatbot/chatbot-purge.service.ts`
+- [x] T034 [US4] Verify `T032` privacy and retention suite GREEN in `apps/api/tests/integration/chatbot-us4-privacy.test.ts`
 
 **Checkpoint**: User Story 4 independently verified (`Q2`, `AC-014`–`AC-016`, `SC-004`).
 
