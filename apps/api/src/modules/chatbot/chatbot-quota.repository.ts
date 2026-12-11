@@ -55,7 +55,9 @@ export class ChatbotQuotaRepository {
         // Serialize global reservation across replicas using PostgreSQL transaction advisory lock
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(901201)`;
 
-        const refNowSql = input.now ? input.now : null;
+        const refNowSql =
+          input.now ??
+          (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
 
         // 1. Transition any expired IN_FLIGHT leases to UNCERTAIN (NEVER auto-release to AVAILABLE!)
         if (refNowSql) {
@@ -108,19 +110,32 @@ export class ChatbotQuotaRepository {
         const quotaDatePt = dateRows[0]!.qd;
 
         await tx.$executeRaw`
-          INSERT INTO chatbot_quota_daily (quota_date_pt, daily_limit, used_count, uncertain_count, updated_at)
-          VALUES (${quotaDatePt}::date, ${input.dailyLimit}, 0, 0, now())
+          INSERT INTO chatbot_quota_daily (quota_date_pt, daily_limit, used_count, uncertain_count, updated_at, rpm_limit, tpm_limit, concurrency_limit)
+          VALUES (${quotaDatePt}::date, ${input.dailyLimit}, 0, 0, clock_timestamp(), ${input.rpmLimit}, ${input.tpmLimit}, ${input.maxConcurrency})
           ON CONFLICT (quota_date_pt) DO NOTHING
         `;
 
-        const dailyRows = await tx.$queryRaw<Array<{ daily_limit: number; used_count: number }>>`
-          SELECT daily_limit, used_count
+        const dailyRows = await tx.$queryRaw<
+          Array<{
+            daily_limit: number;
+            used_count: number;
+            rpm_limit: number;
+            tpm_limit: number;
+            concurrency_limit: number;
+          }>
+        >`
+          SELECT daily_limit, used_count, rpm_limit, tpm_limit, concurrency_limit
           FROM chatbot_quota_daily
           WHERE quota_date_pt = ${quotaDatePt}::date
           FOR UPDATE
         `;
         const daily = dailyRows[0]!;
-        if (daily.daily_limit !== input.dailyLimit) {
+        if (
+          daily.daily_limit !== input.dailyLimit ||
+          daily.rpm_limit !== input.rpmLimit ||
+          daily.tpm_limit !== input.tpmLimit ||
+          daily.concurrency_limit !== input.maxConcurrency
+        ) {
           return {
             admitted: false,
             reason: 'CONFIG_MISMATCH',
@@ -171,8 +186,8 @@ export class ChatbotQuotaRepository {
 
         if (refNowSql) {
           await tx.$executeRaw`
-            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status)
-            VALUES (${dispatchLogId}::uuid, ${refNowSql}::timestamptz, ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus")
+            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status, lease_id, quota_date_pt)
+            VALUES (${dispatchLogId}::uuid, ${refNowSql}::timestamptz, ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus", ${leaseId}::uuid, ${quotaDatePt}::date)
           `;
           await tx.$executeRaw`
             UPDATE chatbot_concurrency_leases
@@ -188,8 +203,8 @@ export class ChatbotQuotaRepository {
           `;
         } else {
           await tx.$executeRaw`
-            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status)
-            VALUES (${dispatchLogId}::uuid, now(), ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus")
+            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status, lease_id, quota_date_pt)
+            VALUES (${dispatchLogId}::uuid, now(), ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus", ${leaseId}::uuid, ${quotaDatePt}::date)
           `;
           await tx.$executeRaw`
             UPDATE chatbot_concurrency_leases
@@ -248,10 +263,18 @@ export class ChatbotQuotaRepository {
       : 'DISPATCH_UNCERTAIN';
 
     return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(901201)`;
+      const [evidence] = await tx.$queryRaw<{ quota_date_pt: Date }[]>`
+        SELECT d.quota_date_pt FROM chatbot_quota_dispatch_log d
+        JOIN chatbot_concurrency_leases l ON l.lease_id=d.lease_id
+        WHERE d.id=${params.dispatchLogId}::uuid AND d.lease_id=${params.leaseId}::uuid
+          AND l.slot_no=${params.slotNo} AND l.state='IN_FLIGHT'::"ChatbotLeaseState"
+        FOR UPDATE OF d,l
+      `;
+      if (!evidence) return 'STALE_IGNORED';
       await tx.$executeRaw`
         UPDATE chatbot_quota_dispatch_log
-        SET dispatch_status = ${effectiveStatus}::"ChatbotDispatchStatus",
-            actual_tokens = ${params.actualTokens ?? null}
+        SET dispatch_status = ${effectiveStatus}::"ChatbotDispatchStatus", actual_tokens = ${params.actualTokens ?? null}
         WHERE id = ${params.dispatchLogId}::uuid
       `;
 
@@ -297,7 +320,7 @@ export class ChatbotQuotaRepository {
         await tx.$executeRaw`
           UPDATE chatbot_quota_daily
           SET uncertain_count = uncertain_count + 1, updated_at = now()
-          WHERE quota_date_pt = (now() AT TIME ZONE 'America/Los_Angeles')::date
+          WHERE quota_date_pt = ${evidence.quota_date_pt}::date
         `;
         return 'UNCERTAIN';
       }

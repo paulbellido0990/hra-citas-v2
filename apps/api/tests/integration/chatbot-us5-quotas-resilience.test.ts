@@ -102,12 +102,28 @@ describe('T035/T037 — US5 Q3 quotas (5/5m, 20 RPD PT/DST, 60s rolling RPM/TPM)
     expect(rMismatch.admitted).toBe(false);
     if (!rMismatch.admitted) expect(rMismatch.reason).toBe('CONFIG_MISMATCH');
 
+    for (const mismatch of [{ rpmLimit: 3 }, { tpmLimit: 10_000 }, { maxConcurrency: 1 }]) {
+      const denied = await repo.reserveBeforeDispatch({
+        dailyLimit: 20,
+        rpmLimit: 2,
+        tpmLimit: 20_000,
+        maxConcurrency: 2,
+        reservedTokens: 5120,
+        holderReplica: 'rep-2',
+        deadlineMs: 10_000,
+        now: t4,
+        ...mismatch,
+      });
+      expect(denied.admitted).toBe(false);
+      if (!denied.admitted) expect(denied.reason).toBe('CONFIG_MISMATCH');
+    }
+
     // 5. UNCERTAIN lease on DISPATCH_UNCERTAIN (HTTP 504): blocks slot even AFTER 60s quarantine expires!
     const r5 = await repo.reserveBeforeDispatch({
       dailyLimit: 20,
-      rpmLimit: 5,
+      rpmLimit: 2,
       tpmLimit: 20_000,
-      maxConcurrency: 1,
+      maxConcurrency: 2,
       reservedTokens: 5120,
       holderReplica: 'rep-1',
       deadlineMs: 10_000,
@@ -126,6 +142,13 @@ describe('T035/T037 — US5 Q3 quotas (5/5m, 20 RPD PT/DST, 60s rolling RPM/TPM)
       now: t4,
     });
     expect(stale).toBe('STALE_IGNORED');
+    expect(
+      (
+        await lab.db.prisma.chatbotQuotaDispatchLog.findUniqueOrThrow({
+          where: { id: r5.dispatchLogId },
+        })
+      ).dispatchStatus,
+    ).toBe('DISPATCH_UNCERTAIN');
 
     // Finalize with DISPATCH_UNCERTAIN -> transitions to UNCERTAIN (quarantine_until = +60s)
     const unc = await repo.finalizeLease({
@@ -137,14 +160,35 @@ describe('T035/T037 — US5 Q3 quotas (5/5m, 20 RPD PT/DST, 60s rolling RPM/TPM)
       now: t4,
     });
     expect(unc).toBe('UNCERTAIN');
+    const other = await repo.reserveBeforeDispatch({
+      dailyLimit: 20,
+      rpmLimit: 2,
+      tpmLimit: 20_000,
+      maxConcurrency: 2,
+      reservedTokens: 5120,
+      holderReplica: 'rep-2',
+      deadlineMs: 10_000,
+      now: t4,
+    });
+    expect(other.admitted).toBe(true);
+    if (!other.admitted) throw new Error('Second configured slot unavailable');
+    expect(other.slotNo).not.toBe(r5.slotNo);
+    expect(
+      await repo.finalizeLease({
+        ...other,
+        authenticated: true,
+        dispatchStatus: 'DISPATCH_UNCERTAIN',
+        now: t4,
+      }),
+    ).toBe('UNCERTAIN');
 
     // Even 120s later (past 60s quarantine!), slot 1 remains UNCERTAIN and MUST NOT auto-release!
     const tAfterQuarantine = new Date(t4.getTime() + 120_000);
     const rBlocked = await repo.reserveBeforeDispatch({
       dailyLimit: 20,
-      rpmLimit: 5,
+      rpmLimit: 2,
       tpmLimit: 20_000,
-      maxConcurrency: 1,
+      maxConcurrency: 2,
       reservedTokens: 5120,
       holderReplica: 'rep-2',
       deadlineMs: 10_000,

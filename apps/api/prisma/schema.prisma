@@ -1669,6 +1669,9 @@ model ChatbotActionDraft {
 model ChatbotQuotaDaily {
   quotaDatePt    DateTime @id @map("quota_date_pt") @db.Date
   dailyLimit     Int      @map("daily_limit")
+  rpmLimit       Int?     @map("rpm_limit")
+  tpmLimit       Int?     @map("tpm_limit")
+  concurrencyLimit Int?   @map("concurrency_limit")
   usedCount      Int      @default(0) @map("used_count")
   uncertainCount Int      @default(0) @map("uncertain_count")
   updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
@@ -1677,6 +1680,8 @@ model ChatbotQuotaDaily {
 }
 
 model ChatbotQuotaDispatchLog {
+  leaseId        String?               @map("lease_id") @db.Uuid
+  quotaDatePt    DateTime?             @map("quota_date_pt") @db.Date
   id             String                @id @db.Uuid
   dispatchedAt   DateTime              @default(now()) @map("dispatched_at") @db.Timestamptz(6)
   reservedTokens Int                   @map("reserved_tokens")
