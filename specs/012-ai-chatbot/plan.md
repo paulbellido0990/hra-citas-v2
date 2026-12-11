@@ -14,7 +14,7 @@ Implementar el **Asistente Virtual Administrativo HRA (`SPEC-012`)** sobre la to
 
 **Primary Dependencies**: Express, Prisma 7, Zod, Ajv 2020 (`apps/api`); React 19, Vite, Tailwind CSS (`apps/web`); FastAPI, Uvicorn, Pydantic v2, `google-genai` (gate previo a Implement: fijar versión exacta reproducible y hashes SHA-256 en `services/ai-assistant/requirements.lock`). Sin base vectorial, sin frameworks de agentes, sin Ollama, sin WebSockets/streaming.
 
-**Storage**: PostgreSQL 16 (migraciones aditivas reservadas `0025`/`0026`: `chatbot_session_epochs`, `chatbot_action_drafts`, `chatbot_quota_daily`, `chatbot_quota_minute`, `chatbot_concurrency_leases`, `chatbot_intent_metrics` y enums cerrados; cero tablas de historial permanente). Catálogo curado del prototipo en `faq-catalog.json`.
+**Storage**: PostgreSQL 16 (migraciones aditivas reservadas `0025`/`0026`: `chatbot_session_epochs`, `chatbot_opaque_handles`, `chatbot_action_drafts`, `chatbot_quota_daily`, `chatbot_quota_dispatch_log`, `chatbot_concurrency_leases`, `chatbot_intent_metrics` y enums cerrados; cero tablas de historial permanente). Catálogo curado del prototipo en `faq-catalog.json`.
 
 **Testing**: `pytest` + `ruff` (`services/ai-assistant/`), Vitest + Supertest + Ajv 2020 (`apps/api`: `UT-13`, `UT-15`, contratos reales, multi-réplica, `UNCERTAIN` leases, `sessionEpoch`, adversarias PII/prompt-injection y topología Docker), Playwright + `@axe-core/playwright` (`apps/web`: `E2E-11`, `E2E-12`, WCAG 2.2 AA en `1280/360/320 px`). Evaluación controlada `D4 §18.5` separada (`13` jornadas mínimas para `245` casos a `<= 20/día`).
 
@@ -24,7 +24,7 @@ Implementar el **Asistente Virtual Administrativo HRA (`SPEC-012`)** sobre la to
 
 **Performance Goals**: Deadlines monotónicos absolutos compatibles con NGINX `15 s` (`OBS-012-08`): SDK `google-genai` **`8,000 ms` (`8 s`)**, HTTP Express→FastAPI **`10,000 ms` (`10 s`)**, turno completo **`12,000 ms` (`12 s`)** (margen `3 s` para SQL/validación/fallback). Cero impacto en `/health`, `/ready` y núcleo con `ai-assistant` detenido.
 
-**Constraints**: `$0.00` cargos adicionales; `0` reintentos externos; `1000` chars/mensaje; `6000` chars contexto; `4096` tokens entrada (cota conservadora local sin llamadas auxiliares `countTokens`); `1024` tokens salida (`candidate_count=1`, `thinking_level=minimal`); `5 req/actor/5 min`; `20 RPD` (`America/Los_Angeles`); RPM/TPM globales; `2` slots concurrencia con estado `UNCERTAIN`; WCAG 2.2 AA; solo datos sintéticos y evaluadores adultos (18+).
+**Constraints**: `$0.00` cargos adicionales; `0` reintentos externos; `1000` chars/mensaje; `6000` chars contexto; `4096` tokens entrada (cota verificable por tokenizador local compatible o cota probada sobre el vocabulario reconstruido — sin llamadas auxiliares `countTokens`; gate Gemini cerrado si no se demuestra); `1024` tokens salida (`candidate_count=1`, `thinking_level=minimal`); `5 req/actor/5 min`; `20 RPD` (`America/Los_Angeles`); ventana rodante real 60 s RPM/TPM; `2` slots concurrencia con `dispatchStatus` autenticado y `UNCERTAIN` sin autoliberación; WCAG 2.2 AA; solo datos sintéticos y evaluadores adultos (18+).
 
 **Scale/Scope**: 8 herramientas D4 §18.2 (6 declaradas al modelo; `confirm_appointment` y `cancel_my_appointment` nunca expuestas a Gemini), 6 endpoints Express + 2 endpoints internos FastAPI, 2 réplicas Express sin estado.
 
@@ -122,7 +122,7 @@ docker/
 
 ### 2. Límites Residuales Declarados Honestamente
 - **Anti-replay inter-reinicio (`OBS-012-14`)**: sin persistencia en FastAPI, la protección tras reinicio depende de la cuarentena `65 s` y reloj de host sin retroceso `>= 5 s` (no se afirma inmunidad absoluta).
-- **Concurrencia upstream (`OBS-012-09`)**: el estado `UNCERTAIN` + `quarantine_until = 60 s` acota la admisión local de forma fail-closed, pero no existe confirmación de cancelación remota en servidores de Google; la cuota diaria permanece descontada sin reembolso.
+- **Concurrencia upstream (`OBS-012-09-R1`)**: solo `NOT_DISPATCHED` o `TERMINAL_PROVIDER_RESPONSE` autenticados liberan un lease; `DISPATCH_UNCERTAIN` (incl. HTTP `504` de FastAPI) bloquea el slot en `UNCERTAIN` con `quarantine_until = 60 s` como mínimo de espera sin autoliberación por tiempo, reinicio ni cambio de día; ante ausencia de prueba remota de Google, el slot permanece cerrado degradando a FAQ y la cuota diaria permanece descontada sin reembolso.
 - **Términos de Gemini (`OBS-012-16`)**: restricción 18+ y prohibición clínica aplicables al proveedor; Free Tier usa datos para mejora de productos; no apto para despliegue hospitalario público ni PaaS gratuitos que no reproduzcan aislamiento (en ese caso usar `faq_fallback` o `stub` rotulado).
 - **Evaluación real y quechua (`OBS-012-17`)**: `SC-007`–`SC-011` requieren al menos `13` jornadas controladas (`245` casos a `<= 20/día`) y no se acreditan con `stub`; `SC-012` (`RF-055`) requiere revisión humana competente de quechua ayacuchano.
 

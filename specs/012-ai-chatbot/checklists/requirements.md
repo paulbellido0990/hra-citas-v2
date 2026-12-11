@@ -23,7 +23,7 @@
 - [x] No `[NEEDS CLARIFICATION]` markers remain (`Q1` → `FR-004/005/007`, `Q2` → `FR-014/015`, `Q3` → `FR-016`)
 - [x] Requirements are testable and unambiguous (`FR-001`–`FR-019`, `NFR-001`–`NFR-008`, 8 herramientas `D4 §18.2`, roles `D4 §18.7`, reautorización tras I/O externo)
 - [x] Exact D4 traceability restored for `RF-046`–`RF-055` and original test semantics `UT-13`, `UT-15`, `E2E-11`, `E2E-12`
-- [x] Plan artifacts completed and reconciled (`plan.md`, `research.md`, `data-model.md`, `contracts/chatbot-openapi.yaml`, `contracts/internal-ai-adapter-contract.md`, `quickstart.md`) closing `OBS-012-08`–`OBS-012-17`
+- [x] Plan artifacts completed and reconciled (`plan.md`, `research.md`, `data-model.md`, `contracts/chatbot-openapi.yaml`, `contracts/internal-ai-adapter-contract.md`, `quickstart.md`) closing `OBS-012-08`–`OBS-012-17` y hallazgos residuales `R1` (`dispatchStatus` autenticado sin autoliberación `UNCERTAIN`, reconstrucción administrativa positiva, cota verificable de `4096` tokens + ventana rodante 60 s, unión discriminada OpenAPI + modalidades `SIS`/`PARTICULAR`/`REFERRED`, `chatbot_opaque_handles` multi-réplica, `X-Hra-Deadline-Ms` firmado)
 - [x] Timeouts (`8 s` SDK ms / `10 s` HTTP / `12 s` turn) compatible with NGINX `proxy_read_timeout = 15 s`; auth reconciled with `hra_sid` / `__Host-hra_sid` / `x-csrf-token` and `SPEC-008` `diagnostics_read` + MFA
 - [x] Scope, exclusions, dependencies on `SPEC-011` merge, residual limits, and Constitution Check (`0` design violations) explicitly bounded
 
