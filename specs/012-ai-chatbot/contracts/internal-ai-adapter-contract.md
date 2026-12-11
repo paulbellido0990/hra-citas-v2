@@ -2,20 +2,27 @@
 
 **Versión**: `HRA_AI_INTERNAL_V1` | **Red**: `ai_net` (`internal: true`, aislada de `edge_net`, `data_net` e `identity_net`)
 
-## 1. Frontera, Timeouts y Firma Canónica con Deadline Autenticado (`OBS-012-08`, `OBS-012-14-R1`)
+## 1. Frontera, Timeouts y Firma Canónica con Deadline Absoluto Autenticado (`OBS-012-08`, `OBS-012-14-R1`, `AN-012-02`)
 
 - **FastAPI NO accede a PostgreSQL, Redis de dominio, cookies (`hra_sid`/`__Host-hra_sid`) ni credenciales de usuario; NO se expone por NGINX ni publica puertos.**
 - **Presupuesto monotónico compatible con NGINX `proxy_read_timeout = 15 s`**:
-  - Turno completo Express: **`<= 12,000 ms`** (`12 s`).
-  - HTTP Express → FastAPI: **`min(10_000 ms, remainingTurnBudgetMs - 1_000 ms)`** (`redirect: 'error'`, `0` reintentos).
-  - SDK `google-genai`: **`min(8_000 ms, deadlineMs - 500 ms)`** vía `types.HttpOptions(timeout=effectiveMs, retry_options=types.HttpRetryOptions(attempts=1))` (**milisegundos**, `0` reintentos) y `types.AutomaticFunctionCallingConfig(disable=True)`.
+  - **Captura en Express**: al iniciar el turno Express fija `turnDeadlineMono = perf_now() + 12_000 ms` (`<= 12 s`) y antes del despacho calcula `budgetMs = floor(min(10_000, remainingTurnBudgetMs - 1_000))` (`redirect: 'error'`, `0` reintentos). Si `budgetMs < 1_500 ms`, Express no despacha a FastAPI y degrada directamente a `FAQ_FALLBACK`.
+  - **Deadline absoluto autenticado**: Express captura `tsMs = Date.now()` (`X-Hra-Internal-Ts = floor(tsMs / 1000)`), fija `deadlineEpochMs = tsMs + budgetMs` (`X-Hra-Deadline-Epoch-Ms`) y envía `X-Hra-Budget-Ms = budgetMs` (`1500..10000`), todos firmados dentro de `HRA_AI_INTERNAL_V1`.
+  - **Descuento real en FastAPI (prohibido usar resta fija de `500 ms` y prohibido comparar relojes monotónicos entre procesos)**:
+    1. Al recibir la petición, FastAPI captura `arrivalWallMs = time.time_ns() // 1_000_000` y `arrivalMonoMs = time.monotonic_ns() // 1_000_000`.
+    2. Valida coherencia temporal fail-closed: `|arrivalWallMs - ts*1000| <= 30_000 ms`, `budgetMs in [1500, 10000]`, y `deadlineEpochMs - (ts*1000)` dentro de `[budgetMs, budgetMs + 999]` (eliminando manipulación temporal o extensión artificial del deadline). Además verifica que el reloj de pared local no exceda la deriva máxima permitida (`MAX_WALL_CLOCK_DRIFT_MS = 2_000 ms` respecto al anclaje monotónico del proceso); ante deriva anómala o incertidumbre temporal, rechaza fail-closed (`503 INTERNAL_CLOCK_ANOMALY`, `dispatchStatus: NOT_DISPATCHED`).
+    3. Calcula el presupuesto restante real descontando tránsito y cola: `remainingAtArrivalMs = min(budgetMs, deadlineEpochMs - arrivalWallMs)`. Nunca puede exceder `budgetMs` (prohibido extender el deadline al ingresar en FastAPI).
+    4. Convierte inmediatamente a **deadline monotónico local del proceso FastAPI**: `localDeadlineMonoMs = arrivalMonoMs + remainingAtArrivalMs`.
+    5. Justo antes de invocar el SDK (tras verificación HMAC, anti-replay, parseo JSON y validación Pydantic), descuenta también el tiempo real de validación/espera local: `effectiveRemainingMs = localDeadlineMonoMs - (time.monotonic_ns() // 1_000_000)`. Si `effectiveRemainingMs < 1_000 ms` (solicitud tardía o presupuesto insuficiente), rechaza con `400 INTERNAL_DEADLINE_INVALID` y `dispatchStatus: NOT_DISPATCHED`.
+    6. Invoca el SDK `google-genai` con `effectiveSdkTimeoutMs = min(8_000, effectiveRemainingMs)` vía `types.HttpOptions(timeout=effectiveSdkTimeoutMs, retry_options=types.HttpRetryOptions(attempts=1))` (**milisegundos**, `0` reintentos) y `types.AutomaticFunctionCallingConfig(disable=True)`.
 - **Autenticación obligatoria (`POST /internal/v1/ai/turn`)**:
-  - `X-Hra-Internal-Ts`: entero Unix (`±30 s`).
+  - `X-Hra-Internal-Ts`: entero Unix en segundos (`±30 s`).
   - `X-Hra-Internal-Nonce`: UUID v4 único (anti-replay atómico, `MAX_REPLAY_ENTRIES = 10_000`, cuarentena `65 s`, `_evicted_max_ts`; limitación inter-reinicio explícita).
   - `X-Correlation-Id`: `^[A-Za-z0-9._-]{8,64}$`.
-  - `X-Hra-Deadline-Ms`: entero obligatorio `1500..10000` **incluido en la firma canónica** (rechazo ante ausencia, duplicación, manipulación o presupuesto insuficiente `< 1500 ms`).
+  - `X-Hra-Budget-Ms`: entero obligatorio `1500..10000` (presupuesto original asignado por Express).
+  - `X-Hra-Deadline-Epoch-Ms`: entero Unix en milisegundos obligatorio (deadline absoluto capturado por Express; rechazo ante ausencia, duplicación, manipulación, vencimiento o presupuesto restante insuficiente).
   - `X-Hra-Internal-Signature`: `HMAC-SHA256(AI_ASSISTANT_INTERNAL_SECRET, canonical)` comparado con `hmac.compare_digest`:
-    `canonical = "HRA_AI_INTERNAL_V1\nPOST\n/internal/v1/ai/turn\n{ts}\n{nonce}\n{correlationId}\n{deadlineMs}\n{sha256_hex(raw_body)}"`.
+    `canonical = "HRA_AI_INTERNAL_V1\nPOST\n/internal/v1/ai/turn\n{ts}\n{nonce}\n{correlationId}\n{budgetMs}\n{deadlineEpochMs}\n{sha256_hex(raw_body)}"`.
 - **Límite de cuerpo HTTP**: **`16 KiB`** (`413`).
 - `GET /internal/v1/health`: sin autenticación, `200 OK {"status":"ok","mode":"stub|gemini"}` sin secretos; independiente de `/ready` de Express.
 

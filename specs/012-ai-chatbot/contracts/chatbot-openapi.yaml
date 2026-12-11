@@ -428,7 +428,7 @@ components:
           $ref: '#/components/headers/NoStore'
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
-        RetryAfter:
+        Retry-After:
           $ref: '#/components/headers/RetryAfter'
       content:
         application/json:

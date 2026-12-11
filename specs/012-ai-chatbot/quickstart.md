@@ -1,8 +1,10 @@
 # Quickstart & Validation Guide: Asistente Virtual Administrativo HRA (SPEC-012)
 
-**Feature**: `012-ai-chatbot` | **Status**: Plan Phase 1 (Post-Audit `OBS-012-08`–`OBS-012-17`, sin implementación aún)
+**Feature**: `012-ai-chatbot` | **Status**: Specify, Clarify, Plan, Tasks y Analyze ejecutados (`AN-012-01`–`AN-012-08` cerrados; Implementación y acreditaciones pendientes)
 
-> **Prerrequisito de integración**: Fusionar `011-dni-adapter` (`SPEC-011`) en `main` y actualizar `012-ai-chatbot` sobre `main` antes de `/speckit-implement`, reconciliando migraciones `0025`/`0026`, `OperationRegistry`, `validate-env.{sh,ps1}` y `ci.yml`.
+> **Separación de compuertas (`AN-012-01`)**:
+> - **Gate Pre-Implement (Bloque Determinista `T001–T049`, `stub`)**: fusionar `011-dni-adapter` (`SPEC-011`) en `main` y reconciliar `012-ai-chatbot` sobre `main` (migraciones `0025`/`0026`, `OperationRegistry`, `validate-env.{sh,ps1}`, Compose y `ci.yml`).
+> - **Gate B1 (`T050`, antes de `AI_ASSISTANT_MODE=gemini`)**: demostrar cota real verificable `<= 4096` tokens sobre la representación definitiva (`T009`/`T016`), verificar `<= 1024` tokens generados, acreditar cuota gratuita efectiva RPM/TPM/RPD sin facturación y obtener autorización del propietario. Si no se demuestra, Gemini permanece deshabilitado.
 
 ## 1. Modos de Operación y Gate de Activación (`OBS-012-16`)
 

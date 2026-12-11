@@ -12,7 +12,7 @@ Implementar el **Asistente Virtual Administrativo HRA (`SPEC-012`)** sobre la to
 
 **Language/Version**: TypeScript 5.x (Node.js 24 LTS) para `apps/api` y `apps/web`; Python 3.12 para `services/ai-assistant/`.
 
-**Primary Dependencies**: Express, Prisma 7, Zod, Ajv 2020 (`apps/api`); React 19, Vite, Tailwind CSS (`apps/web`); FastAPI, Uvicorn, Pydantic v2, `google-genai` (gate previo a Implement: fijar versión exacta reproducible y hashes SHA-256 en `services/ai-assistant/requirements.lock`). Sin base vectorial, sin frameworks de agentes, sin Ollama, sin WebSockets/streaming.
+**Primary Dependencies**: Express, Prisma 7, Zod, Ajv 2020 (`apps/api`); React 19, Vite, Tailwind CSS (`apps/web`); FastAPI, Uvicorn, Pydantic v2, `google-genai` (fijado con versión exacta reproducible y hashes SHA-256 en `services/ai-assistant/requirements.lock` durante `T002`; la prueba de cota `<= 4096` sobre la representación definitiva se acredita en `T050` Gate B1 antes de habilitar `AI_ASSISTANT_MODE=gemini`). Sin base vectorial, sin frameworks de agentes, sin Ollama, sin WebSockets/streaming.
 
 **Storage**: PostgreSQL 16 (migraciones aditivas reservadas `0025`/`0026`: `chatbot_session_epochs`, `chatbot_opaque_handles`, `chatbot_action_drafts`, `chatbot_quota_daily`, `chatbot_quota_dispatch_log`, `chatbot_concurrency_leases`, `chatbot_intent_metrics` y enums cerrados; cero tablas de historial permanente). Catálogo curado del prototipo en `faq-catalog.json`.
 
@@ -24,7 +24,7 @@ Implementar el **Asistente Virtual Administrativo HRA (`SPEC-012`)** sobre la to
 
 **Performance Goals**: Deadlines monotónicos absolutos compatibles con NGINX `15 s` (`OBS-012-08`): SDK `google-genai` **`8,000 ms` (`8 s`)**, HTTP Express→FastAPI **`10,000 ms` (`10 s`)**, turno completo **`12,000 ms` (`12 s`)** (margen `3 s` para SQL/validación/fallback). Cero impacto en `/health`, `/ready` y núcleo con `ai-assistant` detenido.
 
-**Constraints**: `$0.00` cargos adicionales; `0` reintentos externos; `1000` chars/mensaje; `6000` chars contexto; `4096` tokens entrada (cota verificable por tokenizador local compatible o cota probada sobre el vocabulario reconstruido — sin llamadas auxiliares `countTokens`; gate Gemini cerrado si no se demuestra); `1024` tokens salida (`candidate_count=1`, `thinking_level=minimal`); `5 req/actor/5 min`; `20 RPD` (`America/Los_Angeles`); ventana rodante real 60 s RPM/TPM; `2` slots concurrencia con `dispatchStatus` autenticado y `UNCERTAIN` sin autoliberación; WCAG 2.2 AA; solo datos sintéticos y evaluadores adultos (18+).
+**Constraints**: `$0.00` cargos adicionales; `0` reintentos externos; `1000` chars/mensaje; `6000` chars contexto (acota tanto el contexto conversacional efímero en memoria de la UI como el contexto textual dinámico reconstruido en servidor para el proveedor, sin aceptar `contextTurns` del navegador y sin sustituir el control de tokens); `4096` tokens entrada (control fail-closed implementado en `T009`/`T016` y cota real demostrable sobre la representación definitiva como requisito bloqueante de `T050` Gate B1 — sin llamadas auxiliares `countTokens`; Gemini real permanece deshabilitado si no se demuestra); `1024` tokens salida (`candidate_count=1`, `thinking_level=minimal`); `5 req/actor/5 min`; `20 RPD` (`America/Los_Angeles`); ventana rodante real 60 s RPM/TPM; `2` slots concurrencia con `dispatchStatus` autenticado y `UNCERTAIN` sin autoliberación; WCAG 2.2 AA; solo datos sintéticos y evaluadores adultos (18+).
 
 **Scale/Scope**: 8 herramientas D4 §18.2 (6 declaradas al modelo; `confirm_appointment` y `cancel_my_appointment` nunca expuestas a Gemini), 6 endpoints Express + 2 endpoints internos FastAPI, 2 réplicas Express sin estado.
 
@@ -36,11 +36,11 @@ Implementar el **Asistente Virtual Administrativo HRA (`SPEC-012`)** sobre la to
 |---|---|---|---|
 | **I. Alcance HRA, Datos Sintéticos y Asistencia Administrativa** | PASS (diseñado) | Pendiente Implement | Pre-filtro clínico local (`RF-052`); solo datos sintéticos; gate 18+ y prohibición clínica conforme a Gemini Terms. |
 | **II. Monolito Modular, Autoridad Única y Evolución Progresiva** | PASS (diseñado) | Pendiente Implement | Express autoridad única (`hra_sid`/`__Host-hra_sid`, `x-csrf-token`, `withHraWriteGate`); `services/ai-assistant/` en `ai_net` sin PostgreSQL/Redis ni puertos públicos; `/ready` independiente. |
-| **III. SDD e Incrementos Atómicos** | PASS (diseñado) | En curso (Plan) | Flujo nativo Spec Kit (`Specify → Clarify → Plan`); sin `tasks.md` ni código; commits atómicos documentales. |
+| **III. SDD e Incrementos Atómicos** | PASS (diseñado) | En curso (Post-Analyze) | Flujo nativo Spec Kit (`Specify → Clarify → Plan → Tasks → Analyze` completados; Implement pendiente de gate `SPEC-011`); commits atómicos documentales. |
 | **IV. Seguridad por Diseño, Privacidad e Integridad Transaccional** | PASS (diseñado) | Pendiente Implement | HMAC `HRA_AI_INTERNAL_V1` + `65 s` cuarentena + `_evicted_max_ts`; secreto separado; puerta positiva de privacidad sin depender solo de regex; `chatbot_action_drafts` ACID (`TTL 300 s`, `sessionEpoch`); reautorización tras I/O externo; `no-store`. |
-| **V. Simplicidad (YAGNI) y Cero Redundancia** | PASS (diseñado) | En curso (Plan) | Sin Ollama, sin base vectorial, sin frameworks de agentes, sin WebSockets/streaming; reutiliza `SPEC-004`/`005`/`006`/`008` y `AbuseProtectionStore`. |
+| **V. Simplicidad (YAGNI) y Cero Redundancia** | PASS (diseñado) | En curso (Post-Analyze) | Sin Ollama, sin base vectorial, sin frameworks de agentes, sin WebSockets/streaming; reutiliza `SPEC-004`/`005`/`006`/`008` y `AbuseProtectionStore`. |
 | **VI. Calidad Verificable, WCAG 2.2 AA, CI/CD y Cumplimiento Académico** | PASS (diseñado) | Pendiente Implement | `UT-13`, `UT-15`, `E2E-11`, `E2E-12` y WCAG 2.2 AA deterministas con `stub` y `0` llamadas reales en CI; evaluación `D4 §18.5` separada (`>= 13` jornadas); revisión preventiva contra `CI-011-01/02/03`. |
-| **VII. Criterios Estables y Revisión Proporcional al Riesgo** | PASS (diseñado) | En curso (Plan) | `SC-001`–`SC-012` y `AC-001`–`AC-024` preservados; controles estrictos en frontera IA, confirmación humana, concurrencia `UNCERTAIN` y cuotas. |
+| **VII. Criterios Estables y Revisión Proporcional al Riesgo** | PASS (diseñado) | En curso (Post-Analyze) | `SC-001`–`SC-012` y `AC-001`–`AC-024` preservados; controles estrictos en frontera IA, confirmación humana, concurrencia `UNCERTAIN` y cuotas. |
 
 **Resultado del Gate de Diseño**: **PASS (0 violaciones constitucionales en diseño; acreditación técnica pendiente de Implement y Evaluación)**.
 
@@ -70,17 +70,30 @@ apps/api/
 │   ├── 0025_spec012_chatbot_enums/migration.sql          # Reservado tras 0023/0024 de SPEC-011
 │   └── 0026_spec012_chatbot_governance/migration.sql     # Reservado (epochs, drafts, quotas, leases, metrics)
 ├── src/modules/chatbot/
-│   ├── chatbot.routes.ts                # 6 endpoints (GET faq público + 4 autenticados CSRF + 1 admin MFA/diagnostics_read)
-│   ├── chatbot.service.ts               # Deadline monotónico 12 s, compuerta positiva privacidad, cuotas, fallback
-│   ├── chatbot-tools.executor.ts        # Despacho tipado a SPEC-002/003/004/005/006 con reautorización
-│   ├── chatbot-draft.repository.ts      # Borradores ACID (TTL 300 s, sessionEpoch, purga en terminales)
-│   ├── chatbot-quota.repository.ts      # RPD (PT), RPM/TPM (UTC), 2 leases (AVAILABLE/IN_FLIGHT/UNCERTAIN), métricas
-│   ├── ai-adapter.client.ts             # Cliente HTTP HMAC (timeout <= 10 s, redirect:error, 0 retries)
-│   └── faq-catalog.json                 # Base curada del prototipo (es + piloto qu condicionado)
+│   ├── chatbot.routes.ts                 # 6 endpoints (GET faq público + 4 autenticados CSRF + 1 admin MFA/diagnostics_read)
+│   ├── chatbot.service.ts                # Orquestación de turnos, deadline monotónico 12 s, fallback y clear
+│   ├── chatbot-privacy-gate.ts           # Reconstrucción positiva reconstructedQuery, <= 6000 chars, cota tokens fail-closed, frontera clínica/anti-inyección
+│   ├── chatbot-tools.executor.ts         # Despacho tipado a SPEC-002/003/004/005/006 con reautorización
+│   ├── chatbot-epoch-handle.repository.ts # Serialización chatbot_session_epochs FOR UPDATE y handles opacos multi-réplica
+│   ├── chatbot-draft.repository.ts       # Borradores ACID (TTL 300 s, sessionEpoch, purga en terminales)
+│   ├── chatbot-confirmation.service.ts   # createCancellationDraft y confirmChatbotDraft en withHraWriteGate ACID
+│   ├── chatbot-quota.repository.ts       # RPD (PT), ventana rodante 60 s RPM/TPM, 2 leases (AVAILABLE/IN_FLIGHT/UNCERTAIN)
+│   ├── chatbot-metrics.service.ts        # Métricas anonimizadas RF-054 (usageEstimated separado)
+│   ├── chatbot-purge.service.ts          # Purga programada/bajo demanda de handles, borradores terminales y logs > 24 h
+│   ├── faq-catalog.service.ts            # Filtrado curado es y gate condicional quechua (humanReviewedByCompetentSpeaker)
+│   ├── ai-adapter.client.ts              # Cliente HTTP HMAC (deadline absoluto firmado, timeout <= 10 s, redirect:error, 0 retries)
+│   └── faq-catalog.json                  # Base curada del prototipo (es + piloto qu condicionado)
 └── tests/
-    ├── unit/chatbot-safety-and-drafts.unit.test.ts       # UT-13, UT-15, privacidad positiva, validaciones
-    ├── contract/chatbot-openapi.contract.test.ts         # Ajv 2020 sobre respuestas HTTP reales
-    ├── integration/chatbot-multireplica-and-acid.test.ts # 2 réplicas, Q3, UNCERTAIN leases, sessionEpoch, ACID
+    ├── support/spec012-ai-lab.ts                         # Laboratorio aislado (2 Express + PG + FastAPI + relojes/barreras)
+    ├── unit/chatbot-safety-and-drafts.unit.test.ts       # UT-13, anti-inyección, privacidad positiva, validaciones
+    ├── unit/chatbot-locale-quechua.unit.test.ts          # Español principal y gate condicional quechua RF-055
+    ├── contract/chatbot-openapi.contract.test.ts         # Ajv 2020 sobre respuestas HTTP reales + Retry-After + cliente
+    ├── integration/chatbot-migrations.test.ts            # Instalación limpia, upgrade 0024->0026 y CHECKs PostgreSQL
+    ├── integration/chatbot-us1-catalogs.test.ts          # US1: FAQ anónimo, especialidades y cupos autoritativos
+    ├── integration/chatbot-us3-confirmations.test.ts     # US3: UT-15, titularidad, reautorización, borradores y confirmación ACID
+    ├── integration/chatbot-us4-privacy.test.ts           # US4: captura outbound/logs, no-store, purga e invalidación
+    ├── integration/chatbot-us5-quotas-resilience.test.ts # US5: 2 réplicas, Q3, UNCERTAIN leases, núcleo sin IA
+    ├── integration/chatbot-us6-metrics.test.ts           # US6: MFA + diagnostics_read, <= 31 d, usageEstimated, sin PII
     └── topology/spec012-ai-topology.test.ts              # ai_net internal:true, NGINX 15s, núcleo sin IA
 
 services/ai-assistant/

@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-10
 
-**Status**: Clarified (Specify + Clarify completados — listo para `/speckit-plan`)
+**Status**: Specify, Clarify, Plan, Tasks y Analyze completados — Implementación y acreditaciones pendientes (gate externo `SPEC-011` en `main`)
 
 **Input**: User description: "SPEC-012: Asistente Virtual Administrativo HRA con Gemini API como proveedor principal de IA (modelo candidato Gemini 3.1 Flash-Lite, adaptador reemplazable en FastAPI auxiliar, Ollama fuera del alcance inicial, SDK google-genai candidato técnico), motor stub determinista obligatorio para pruebas y CI, contingencia obligatoria con FAQ curadas y formularios tradicionales, 8 herramientas conceptuales de D4 §18.2, autorización exclusiva de Express, trazabilidad exacta RF-046–RF-055 (D4 ed. 1.1 pp. 45–47 y 55–56), evaluación cuantitativa D4 §18.5 (UT-13, UT-15, E2E-11, E2E-12), privacidad/retención Q2 y control económico estricto Q3 dentro de cuota gratuita ($0.00 adicional)."
 
