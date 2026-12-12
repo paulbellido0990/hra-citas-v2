@@ -85,6 +85,15 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.get("/internal/v1/ready")
+    async def ready() -> JSONResponse:
+        state = await guard.readiness()
+        return JSONResponse(
+            status_code=200 if state.ok else 503,
+            content={"status": "ready" if state.ok else "not_ready", "code": state.code},
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.post("/internal/v1/dni/lookup")
     async def lookup_dni(request: Request) -> JSONResponse:
         raw_body = await _read_bounded_body(request, resolved_settings.max_body_bytes)

@@ -6,6 +6,15 @@
 
 ## 1. Aislamiento de Red y Contrato Interno Express → FastAPI (`OBS-011-06`, `OBS-011-07`)
 
+- **Readiness de la demostración (DEMO-03)**: `GET /internal/v1/health` sigue
+  respondiendo como liveness durante cuarentena. `GET /internal/v1/ready` consulta
+  la misma guardia temporal de `lookup`: 503 durante arranque, anomalía o
+  cuarentena; 200 cuando el servicio puede recibir solicitudes autenticadas.
+  Docker usa readiness y espera la cuarentena existente de 65 s. Esta sonda no
+  consulta identidades ni proveedores, no modifica cuotas y no elimina evidencia
+  anti-replay. No cambia el contrato positivo, el recibo, las tolerancias ni la
+  recuperación temporal ya implementada en SPEC-011.
+
 - **Red dedicada `identity_net` (`internal: true`)**: Conectada exclusivamente a `dni-adapter`, `api-1` y `api-2`. `dni-adapter` no pertenece a `edge_net` ni `data_net`, no publica puertos al host, no tiene salida externa habilitada (`internal: true`) y no posee drivers ni credenciales de PostgreSQL/Redis.
 - **Endpoints internos (`services/dni-adapter`, puerto contenedor `8000`, `uvicorn --workers 1`)**:
   - `POST /internal/v1/dni/lookup` — exige autenticación HMAC completa + anti-replay atómico + límite de cuerpo `<= 1024 bytes`.

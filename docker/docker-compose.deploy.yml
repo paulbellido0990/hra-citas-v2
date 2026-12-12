@@ -165,12 +165,12 @@ services:
           'CMD',
           'python',
           '-c',
-          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/internal/v1/health', timeout=2).status == 200 else 1)",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/internal/v1/ready', timeout=2).status == 200 else 1)",
         ]
       interval: 5s
       timeout: 3s
-      retries: 10
-      start_period: 5s
+      retries: 15
+      start_period: 65s
 
   ai-assistant:
     build:
@@ -190,12 +190,12 @@ services:
           'CMD',
           'python',
           '-c',
-          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/internal/v1/health', timeout=2).status == 200 else 1)",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/internal/v1/ready', timeout=2).status == 200 else 1)",
         ]
       interval: 5s
       timeout: 3s
-      retries: 10
-      start_period: 5s
+      retries: 15
+      start_period: 65s
 
   nginx:
     build:
