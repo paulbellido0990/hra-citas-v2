@@ -574,3 +574,65 @@ fixtures de pytest-asyncio no declarado y chunk web superior a 500 kB. No se
 ejecutaron pruebas nuevas de proxy, conteo remoto, deadlines compartidos,
 validadores o topología Docker porque esos componentes no se modificaron en
 este incremento offline; tampoco se presentan como acreditados.
+
+## Estabilización de demostración — DEMO-01/02/03 (2026-12-11)
+
+Incremento focalizado sobre `a424e9fb704258de6e244b76d84f53d9c469e4f2`, sin
+repetir Gate A y sin modificar T050–T052, constitución, proveedores ni cuotas.
+
+- **DEMO-01**: reproducido 503 `INTERNAL_CLOCK_ANOMALY` en la demo original.
+  El guard AI retenía el ancla del arranque sin recuperación tras deriva; el
+  cliente además convertía rechazos temporales firmados `NOT_DISPATCHED` en
+  incertidumbre. Se rearma la cuarentena completa conservando nonces y marca
+  no regresiva, invalidando anclas causales y extendiendo retenciones. Solo los
+  dos códigos temporales autenticados se reconocen como previos al despacho;
+  timeouts y evidencia adulterada siguen siendo inciertos. No se liberan leases
+  históricos ni se amplían tolerancias o deadlines.
+- **DEMO-02**: FAQ y respuestas de contingencia conservaban rutas ajenas al
+  Router actual. Se utilizan `/disponibilidad`, `/mi-portal` y
+  `/mis-referencias`, conservando sus guardias de sesión y rol; no se crean
+  páginas duplicadas ni se debilita autorización. E2E integrado cubre paciente,
+  anónimo, sesión expirada, teclado y viewport móvil.
+- **DEMO-03**: la misma demo original respondió posteriormente MATCHED y
+  NOT_FOUND mediante llamadas internas autenticadas, sin cambiar el proveedor.
+  No se acreditó un defecto del fixture positivo ni del contrato/recibo. La
+  configuración de arranque utilizaba liveness como disponibilidad aunque la
+  guardia temporal bloquease operaciones. Se añade readiness basada en la
+  misma guardia y se usa en Compose, con 65 s originales de cuarentena. El
+  contrato positivo, HMAC, anti-replay, procedencia y modo stub no cambian.
+
+La medición del contenedor registró 50 muestras: 98.036417 s monotónicos frente
+a 95.782998 s de pared y tres retrocesos aproximados de 0.75 s. Una consulta
+`adjtimex` de solo lectura (`modes=0`) mostró `tick=10240` microsegundos y
+corrección fina de frecuencia de aproximadamente 1.41 ppm; MONOTONIC_RAW avanzó
+aproximadamente 95.74 s. Se observa una discrepancia de ritmo cercana al 2.4%
+y ajustes reales del reloj de pared. No se identifica al componente que
+configuró ese estado ni se presume una causa genérica de WSL2. Una corrección
+del núcleo compartido afecta también a los contenedores personales. El propietario
+autorizó condicionalmente un ajuste temporal mínimo: se ejecutó únicamente
+`ADJ_TICK`, de 10240 a 10000 microsegundos, sin establecer la hora de pared ni
+cambiar deliberadamente la frecuencia fina. La lectura inmediata confirmó el
+valor y la frecuencia fina sin cambios. Durante los primeros cuatro segundos
+MONOTONIC y RAW avanzaron al mismo ritmo, pero otro controlador modificó después
+`tick` (lecturas 10231 y 10238). La medición posterior volvió a registrar
+aproximadamente 2.16 s de discrepancia en 90.09 s monotónicos. No se impuso el
+valor repetidamente ni se desactivaron servicios, y no se modificó configuración
+permanente. `systemd-timesyncd` está activo, sin evidencia suficiente para
+atribuirle todas las escrituras concurrentes. La estabilidad del reloj compartido
+sigue siendo un bloqueo real del entorno, no una garantía acreditada por el patch.
+
+La demo original y sus dos leases UNCERTAIN se conservan. La recuperación se
+comprueba en otro proyecto y volumen sintéticos, usando imágenes locales sin
+red de compilación ni descarga. Las capturas originales no se sustituyen. El
+informe externo `HRA_Demo_a424e9f/DEMOSTRACION.md` distingue la evidencia original,
+los resultados posteriores y cualquier bloqueo real del entorno temporal.
+
+### Mejoras posteriores de experiencia — registradas, no implementadas
+
+- **DEMO-04**: simplificar la navegación administrativa con numerosos enlaces
+  y agrupaciones poco claras, preservando permisos y funciones disponibles.
+- **DEMO-05**: revisar la longitud y jerarquía del portal móvil y el lenguaje
+  técnico de la portada, preservando avisos sintéticos y de seguridad.
+- **DEMO-06**: sustituir la necesidad de introducir UUID manualmente en los
+  flujos administrativos por selección autorizada y comprensible, sin habilitar
+  listados masivos de pacientes ni ampliar acceso a datos.
