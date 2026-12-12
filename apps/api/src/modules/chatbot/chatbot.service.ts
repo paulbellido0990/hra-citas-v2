@@ -26,13 +26,13 @@ import type { ChatbotToolsExecutor, AppointmentModality } from './chatbot-tools.
 import type { FaqCatalogService, FaqCategory, FaqLocale } from './faq-catalog.service.js';
 
 const TRADITIONAL_LINKS = [
-  { label: 'Solicitar cita (Formulario tradicional)', route: '/appointments/new' },
-  { label: 'Portal del Paciente (Mis citas y referencias)', route: '/portal' },
+  { label: 'Solicitar cita (Formulario tradicional)', route: '/disponibilidad' },
+  { label: 'Portal del Paciente (Mis citas y referencias)', route: '/mi-portal' },
 ];
 
 const EMERGENCY_LINKS = [
-  { label: 'Guía de Emergencias HRA', route: '/portal' },
-  { label: 'Formulario tradicional de citas', route: '/appointments/new' },
+  { label: 'Guía de Emergencias HRA', route: '/mi-portal' },
+  { label: 'Formulario tradicional de citas', route: '/disponibilidad' },
 ];
 
 export interface ChatbotServiceDeps {

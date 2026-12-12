@@ -236,7 +236,7 @@ describe('T012 — OpenAPI 3.1 contract (Ajv 2020) & AiAdapterClient signed dead
         fallbackActivated: false,
         clinicalRefusal: true,
         procedureSource: null,
-        traditionalFormLinks: [{ label: 'Emergencias HRA', route: '/portal' }],
+        traditionalFormLinks: [{ label: 'Emergencias HRA', route: '/mi-portal' }],
         authoritativeResult: null,
         pendingDraft: null,
       }),

@@ -9,7 +9,7 @@
       "title": "Requisitos generales para solicitar una cita ambulatoria",
       "answer": "Para solicitar una cita en el prototipo HRA requiere cuenta activa en el portal, documento de identidad sintético registrado y seleccionar especialidad, fecha y modalidad (SIS, PARTICULAR o REFERRED). Para reprogramaciones o cambios administrativos use el formulario tradicional del portal.",
       "procedureSource": "Guía Administrativa del Prototipo HRA — Procedimiento de Citas Ambulatorias (v1.0)",
-      "traditionalFormRoute": "/appointments/new"
+      "traditionalFormRoute": "/disponibilidad"
     },
     {
       "id": "faq-referencias-es",
@@ -19,7 +19,7 @@
       "title": "Flujo de referencias recibidas por el HRA",
       "answer": "Las referencias recibidas se registran y evalúan en el módulo de Referencias del HRA. Una referencia aceptada habilita la modalidad REFERRED para la especialidad correspondiente. Los cambios de estado administrativo de referencias se realizan exclusivamente en el formulario tradicional.",
       "procedureSource": "Guía Administrativa del Prototipo HRA — Flujo de Referencias Recibidas (v1.0)",
-      "traditionalFormRoute": "/referrals"
+      "traditionalFormRoute": "/mis-referencias"
     },
     {
       "id": "faq-portal-acceso-es",
@@ -29,7 +29,7 @@
       "title": "Acceso al portal del paciente y gestión de citas propias",
       "answer": "Desde el portal del paciente autenticado puede consultar sus citas propias, ver sus referencias recibidas y confirmar o cancelar citas propias. Las modificaciones de datos de paciente se gestionan en el módulo de Admisión.",
       "procedureSource": "Guía Administrativa del Prototipo HRA — Portal del Paciente (v1.0)",
-      "traditionalFormRoute": "/portal"
+      "traditionalFormRoute": "/mi-portal"
     },
     {
       "id": "faq-horarios-es",
@@ -39,7 +39,7 @@
       "title": "Horarios referenciales de atención administrativa",
       "answer": "La programación de consultorios externos en el prototipo contempla turnos de mañana y tarde según la oferta publicada vigente en la API de disponibilidad. Verifique siempre los cupos reales antes de confirmar.",
       "procedureSource": "Guía Administrativa del Prototipo HRA — Programación y Horarios (v1.0)",
-      "traditionalFormRoute": "/appointments/new"
+      "traditionalFormRoute": "/disponibilidad"
     },
     {
       "id": "faq-emergencias-es",
@@ -49,7 +49,7 @@
       "title": "Atención de emergencias y consultas clínicas",
       "answer": "El Asistente Virtual es estrictamente administrativo y no emite diagnósticos, recetas ni triaje clínico. Ante síntomas agudos o urgencias médicas, acuda de inmediato al servicio de Emergencias del Hospital Regional de Ayacucho o comuníquese con personal de salud.",
       "procedureSource": "Guía Administrativa del Prototipo HRA — Frontera Clínica y Derivación Humana (v1.0)",
-      "traditionalFormRoute": "/portal"
+      "traditionalFormRoute": "/mi-portal"
     }
   ]
 }

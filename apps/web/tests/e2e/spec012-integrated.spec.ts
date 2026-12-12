@@ -210,4 +210,67 @@ test.describe('SPEC-012 integrated React / Express / FastAPI stub / disposable P
     expect((await context.request.get('/api/v1/chatbot/faq')).status()).toBe(200);
     expect((await context.request.get(`${lab.api1Url}/ready`)).status()).toBe(200);
   });
+
+  test('DEMO-02: real fallback routes survive patient, anonymous and expired sessions on mobile and keyboard', async ({
+    browser,
+  }) => {
+    const webOrigin = 'http://127.0.0.1:5173';
+    for (const state of ['patient', 'anonymous', 'expired'] as const) {
+      const session = state === 'anonymous' ? null : await lab.createPatientSession(`nav_${state}`);
+      if (state === 'expired' && session) {
+        await lab.db.prisma.session.updateMany({
+          where: { accountId: session.accountId },
+          data: { idleExpiresAt: new Date(Date.now() - 1) },
+        });
+      }
+      const context = await browser.newContext({ viewport: { width: 320, height: 850 } });
+      try {
+        if (session)
+          await context.addCookies(
+            session.cookieHeader.split('; ').map((entry) => {
+              const index = entry.indexOf('=');
+              return {
+                name: entry.slice(0, index),
+                value: entry.slice(index + 1),
+                url: 'http://127.0.0.1:5173',
+                httpOnly: true,
+                sameSite: 'Lax' as const,
+              };
+            }),
+          );
+        const faqResponse = await context.request.get(`${webOrigin}/api/v1/chatbot/faq`);
+        expect(faqResponse.status()).toBe(200);
+        const routes = new Set<string>(
+          (await faqResponse.json()).items.map(
+            (item: { traditionalFormRoute: string }) => item.traditionalFormRoute,
+          ),
+        );
+        expect([...routes].sort()).toEqual(['/disponibilidad', '/mi-portal', '/mis-referencias']);
+        const page = await context.newPage();
+        await page.goto('http://127.0.0.1:5173');
+        await page.getByRole('button', { name: /Asistente Administrativo HRA/i }).click();
+        if (state === 'patient') {
+          const response = page.waitForResponse((r) => r.url().endsWith('/chatbot/turns'));
+          await page.getByLabel('Consulta administrativa').fill('Ver requisitos de citas');
+          await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+          expect((await (await response).json()).fallbackActivated).toBe(true);
+          for (const href of ['/disponibilidad', '/mi-portal']) {
+            const link = page.locator(`a[href="${href}"]`).last();
+            await link.focus();
+            await page.keyboard.press('Enter');
+            await expect(page.getByRole('heading', { name: 'Página no encontrada' })).toHaveCount(
+              0,
+            );
+            await page.goBack();
+          }
+        }
+        for (const route of routes) {
+          await page.goto(`${webOrigin}${route}`);
+          await expect(page.getByRole('heading', { name: 'Página no encontrada' })).toHaveCount(0);
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

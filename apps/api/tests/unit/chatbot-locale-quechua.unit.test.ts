@@ -30,7 +30,7 @@ describe('T044/T045 — US7 Spanish primary language & strict human-reviewed Aya
           title: 'Traduccion automatica no revisada',
           answer: 'No debe servirse nunca.',
           procedureSource: 'Draft',
-          traditionalFormRoute: '/appointments/new',
+          traditionalFormRoute: '/disponibilidad',
         },
         {
           id: 'qu-reviewed',
@@ -40,7 +40,7 @@ describe('T044/T045 — US7 Spanish primary language & strict human-reviewed Aya
           title: 'Cita mañakuy (revisado por hablante competente)',
           answer: 'Contenido de prueba sintético revisado.',
           procedureSource: 'Piloto Quechua Ayacuchano Revisado',
-          traditionalFormRoute: '/appointments/new',
+          traditionalFormRoute: '/disponibilidad',
         },
       ],
     };
