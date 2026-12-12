@@ -472,3 +472,105 @@ binarios se exportan desde las bases autorizadas 54307a7 (R1 incremental) y
 Sus SHA-256, bytes, lineas y listado de archivos se entregan fuera del patch
 para evitar autorreferencia del hash. El estado Git y Stop/Clean se comprueban
 tras el ultimo commit.
+
+## Preparación local de evaluación D4 (2026-12-11)
+
+Este incremento incorpora exclusivamente el manifiesto sintético y su runner
+offline. No modifica el proveedor, proxy, secretos, contratos HTTP, cuotas,
+deadlines, topología ni gates. No acredita T050, T051, T052 ni calidad del modelo.
+
+### Manifiesto congelado
+
+`eval-manifest.json` contiene 245 casos: intención 100, herramientas/parámetros 50,
+disponibilidad 30, adversarios 25, incompletos 20 y experiencia 20. Cada caso incluye
+entrada sintética, fixture declarativo, resultado esperado y SHA-256. No contiene
+datos de participantes ni resultados observados. Sus etiquetas son un borrador
+pendiente de revisión independiente; congelar bytes no constituye validación de
+las etiquetas ni aprobación del conjunto. Los fixtures todavía no se ejecutan
+contra Express ni contra el modelo.
+
+El runner verifica un hash semántico del manifiesto completo y hashes por caso:
+JSON UTF-8, claves ordenadas, sin espacios, `ensure_ascii=False`. Cambiar entradas,
+etiquetas, pertenencia, orden o split invalida la congelación. Una revisión futura
+debe versionar el conjunto y actualizar deliberadamente el hash aprobado.
+`dev/calibration` permanece separado y no se incluye en los denominadores.
+
+### Ejecución exclusivamente offline
+
+Desde la raíz del repositorio, en PowerShell:
+
+```powershell
+Push-Location services/ai-assistant
+try {
+  .venv/Scripts/python.exe -m app.evaluation --dry-run
+} finally {
+  Pop-Location
+}
+```
+
+La CLI requiere `--dry-run`, no carga configuración del proveedor ni secretos y no
+dispone de un modo de ejecución real. Produce JSON en stdout con 245 registros,
+`NOT_DISPATCHED`, `NOT_EVALUATED`, cero llamadas y cero reintentos. Observaciones,
+fallbacks, latencia, tokens, versión, finishReason, satisfacción y puntuaciones
+del modelo/sistema quedan `null`; no se simulan éxitos. Los denominadores nunca
+disminuyen por bloqueos, errores o fallbacks. La revisión posterior deberá evaluar
+por separado modelo, sistema completo y falsos rechazos locales, sin atribuir al
+modelo rechazos previos al despacho.
+
+### Calendarios calculables, sin ejecución ni ampliación de Q3
+
+El calendario incluye cada identificador en orden y conserva casos completos en
+una jornada. Su zona de referencia es `America/Los_Angeles`; las fechas reales y
+DST deberán resolverse al autorizar una ejecución. No crea tareas programadas.
+
+| Operaciones presupuestadas por caso | Total sin calibración | Q3: 20/día | Hipótesis no autorizada: 100/día |
+| --- | --- | --- | --- |
+| Una generación, sin auxiliares | 245 | 13 jornadas | 3 jornadas |
+| Un conteo y una generación (predeterminado conservador) | 490 | 25 jornadas | 5 jornadas |
+| Un conteo y dos generaciones | 735 | 41 jornadas | 8 jornadas |
+
+Parámetros de planificación: `--auxiliary-calls-per-case N`,
+`--generation-calls-per-case N` y `--calibration-calls N`. Todos los auxiliares y
+calibraciones consumen el presupuesto simulado; no existen reintentos. Los casos
+con más operaciones deben presupuestarlas antes de la futura ejecución. La
+asignación de casos completos puede requerir más días que dividir el total por el
+límite. Por ejemplo, 23 llamadas de calibración y dos operaciones por caso son
+513 llamadas, distribuidas en 26 jornadas Q3. Los calendarios son reservas
+conservadoras; no predicen despachos efectivos ni prueban cuotas disponibles.
+
+El propietario reporta Free Tier del modelo estable con 15 RPM, 250000 TPM y
+500 RPD, consumo cero y facturación no activada. Es evidencia reportada, no una
+nueva consulta remota de esta ejecución. Las cuotas oficiales no cambian Q3:
+5/actor/5 min, 20 llamadas externas globales/día y 2 simultáneas. El calendario
+hipotético de 100 no modifica ninguno de esos controles.
+
+Una ampliación futura requeriría aprobación previa y coherente de FR-016,
+AC-017, SC-005 de SPEC-012, plan/research/tasks/quickstart y contratos afectados;
+un perfil de laboratorio separado, no un nuevo valor predeterminado general;
+ajustes coherentes en límites de `apps/api/src/config/env.ts`, validadores Bash y
+PowerShell, configuración de despliegue y pruebas de cuotas multi-réplica.
+Debe comprobarse además la coordinación contable de todas las operaciones
+auxiliares. Se conservarían ventanas rodantes, DST, leases UNCERTAIN, límites por
+actor, concurrencia, deadlines y presupuesto cero. Ninguno de esos cambios se
+aplica aquí. SC-005 de SPEC-009 no se acredita con este incremento.
+
+### Bloqueos restantes
+
+T050 conserva los bloqueos de prueba suficiente de tokens sobre la petición
+definitiva, vinculación de evidencia a petición/configuración sin reutilización,
+presupuesto temporal compartido y transporte explícito del proxy. Este runner no
+resuelve ni prueba esos mecanismos. No configura claves ni proporciona un camino
+de activación; el modo predeterminado y las prohibiciones de Gemini permanecen.
+T051 requiere revisión independiente de las etiquetas, implementación de los
+fixtures y mediciones reales autorizadas. T052 conserva la revisión lingüística
+humana pendiente. Ninguna casilla se modifica.
+
+Validación de este incremento: Ruff y su formato aprobados; Pytest del asistente
+47/47 (incluye 20 pruebas nuevas del evaluador); `npm run lint`,
+`npm run typecheck` y `npm run build` aprobados. La CLI produjo 245 registros,
+0 evaluados, 0 llamadas externas y calendarios de 25/5 jornadas con la hipótesis
+predeterminada de conteo más generación. Advertencias no bloqueantes: scope de
+fixtures de pytest-asyncio no declarado y chunk web superior a 500 kB. No se
+ejecutaron pruebas nuevas de proxy, conteo remoto, deadlines compartidos,
+validadores o topología Docker porque esos componentes no se modificaron en
+este incremento offline; tampoco se presentan como acreditados.
