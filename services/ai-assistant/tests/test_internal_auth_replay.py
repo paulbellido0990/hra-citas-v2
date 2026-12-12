@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -15,8 +16,114 @@ from app.internal_auth import (
     compute_response_signature,
 )
 from app.main import create_app
+from app.stub_adapter import StubModelAdapter
 
 TEST_SECRET = "7a6b5c4d3e2f1098a7b6c5d4e3f21098a7b6c5d4e3f21098a7b6c5d4e3f21098"  # noqa: S105
+
+
+@pytest.mark.asyncio
+async def test_est012_rejections_of_replay_do_not_terminate_original_admission() -> None:
+    clock = {"wall": 1_760_000_000.0, "mono": 1000.0}
+    started, finish = asyncio.Event(), asyncio.Event()
+    admissions = 0
+
+    class BlockingStub(StubModelAdapter):
+        async def generate_turn(self, req, *, effective_timeout_ms):
+            nonlocal admissions
+            admissions += 1
+            started.set()
+            await finish.wait()
+            return await super().generate_turn(req, effective_timeout_ms=effective_timeout_ms)
+
+    app = create_app(
+        settings=AiAssistantSettings(mode="stub", internal_secret=TEST_SECRET),
+        adapter=BlockingStub(),
+        wall_clock=lambda: clock["wall"],
+        monotonic_clock=lambda: clock["mono"],
+    )
+    raw = json.dumps(
+        {
+            "locale": "es",
+            "reconstructedQuery": {
+                "administrativeTopic": "FAQ",
+                "normalizedTerms": ["citas"],
+                "validatedParams": {},
+            },
+            "allowedTools": ["get_help_article"],
+            "allowedOpaqueHandles": [],
+        }
+    ).encode()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://ai.internal"
+    ) as client:
+        # A first rejection genuinely performs no work, yet a rejection alone is
+        # not a general proof about any earlier admission in another delivery.
+        rejected = await client.post(
+            "/internal/v1/ai/turn",
+            content=raw,
+            headers=dict(_signed_headers(body=raw, ts_ms=int(clock["wall"] * 1000))),
+        )
+        assert rejected.json()["code"] == "INTERNAL_STARTUP_QUARANTINE"
+        assert admissions == 0
+        clock["wall"] += 66
+        clock["mono"] += 66
+        nonce = str(uuid.uuid4())
+        headers = dict(_signed_headers(body=raw, ts_ms=int(clock["wall"] * 1000), nonce=nonce))
+        anchor = hmac.new(
+            TEST_SECRET.encode(), f"HRA_AI_ANCHOR_V1\n{nonce}".encode(), hashlib.sha256
+        ).hexdigest()
+        await client.get(
+            "/internal/v1/health",
+            headers={"X-Hra-Anchor-Nonce": nonce, "X-Hra-Anchor-Signature": anchor},
+        )
+        original = asyncio.create_task(
+            client.post("/internal/v1/ai/turn", content=raw, headers=headers)
+        )
+        await asyncio.wait_for(started.wait(), timeout=1)
+        try:
+            for phase in ["replay", "expired_deadline", "clock_jump", "quarantine", "lost_anchor"]:
+                current_headers = headers
+                if phase == "expired_deadline":
+                    clock["wall"] += 9
+                    clock["mono"] += 9
+                elif phase == "clock_jump":
+                    clock["wall"] -= 20
+                elif phase == "lost_anchor":
+                    clock["wall"] += 66
+                    clock["mono"] += 66
+                    current_headers = dict(
+                        _signed_headers(body=raw, ts_ms=int(clock["wall"] * 1000), nonce=nonce)
+                    )
+                response = await client.post(
+                    "/internal/v1/ai/turn", content=raw, headers=current_headers
+                )
+                assert response.status_code != 200
+                assert admissions == 1
+                assert not original.done(), phase
+                assert response.headers[
+                    "X-Hra-Internal-Response-Signature"
+                ] == compute_response_signature(
+                    secret=TEST_SECRET,
+                    status_code=response.status_code,
+                    correlation_id=current_headers["X-Correlation-Id"],
+                    nonce=nonce,
+                    dispatch_status=response.json()["dispatchStatus"],
+                    raw_body=response.content,
+                    request_sha256=hashlib.sha256(raw).hexdigest(),
+                )
+                if phase == "replay":
+                    assert response.json()["code"] == "INTERNAL_REPLAY_DETECTED"
+                if phase == "expired_deadline":
+                    assert response.json()["code"] == "INTERNAL_DEADLINE_INVALID"
+                if phase == "clock_jump":
+                    assert response.json()["code"] == "INTERNAL_CLOCK_ANOMALY"
+                if phase == "quarantine":
+                    assert response.json()["code"] == "INTERNAL_STARTUP_QUARANTINE"
+                if phase == "lost_anchor":
+                    assert response.json()["code"] == "INTERNAL_CLOCK_ANOMALY"
+        finally:
+            finish.set()
+            await original
 
 
 @pytest.mark.asyncio

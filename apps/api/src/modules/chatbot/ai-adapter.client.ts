@@ -573,17 +573,11 @@ export class AiAdapterClient {
       return {
         ok: false,
         authenticated: true,
-        dispatchStatus:
-          response.status === 504 ||
-          (dispatchStatus === 'NOT_DISPATCHED' &&
-            ![
-              'INTERNAL_VALIDATION_ERROR',
-              'INTERNAL_DEADLINE_INVALID',
-              'INTERNAL_CLOCK_ANOMALY',
-              'INTERNAL_STARTUP_QUARANTINE',
-            ].includes(String(parsed?.code)))
-            ? 'DISPATCH_UNCERTAIN'
-            : dispatchStatus,
+        // A signed rejection describes this delivery attempt, not the lifetime of a
+        // prior admission with the same nonce (including after restart or eviction).
+        // Only local proof that no POST was sent or a successful terminal response
+        // can close the original invocation. Error codes are not termination evidence.
+        dispatchStatus: 'DISPATCH_UNCERTAIN',
         statusCode: response.status,
         errorCode:
           parsed && typeof parsed.code === 'string' ? parsed.code : 'INTERNAL_ADAPTER_ERROR',

@@ -15,11 +15,16 @@
   pendientes, conserva la marca no regresiva y todos los nonces, extiende sus
   retenciones cuando corresponde y rearma 65 s monotónicos completos. Una nueva
   anomalía vuelve a rechazar y rearmar; no se normaliza un deadline firmado ni se
-  amplían los presupuestos 8/10/12/15 s. Solo errores de reloj/cuarentena con
-  `NOT_DISPATCHED` autenticado y vinculado a la petición constituyen evidencia de
-  ausencia de despacho. Respuestas adulteradas, errores del proveedor y timeouts
-  conservan el tratamiento incierto previo. Esto no autoriza liberar leases
-  históricos `UNCERTAIN` ni reescribir sus registros de despacho.
+  amplían los presupuestos 8/10/12/15 s. **EST-012-01**: un error firmado con
+  `NOT_DISPATCHED` solo describe el rechazo de ese intento; no demuestra que otra
+  entrega del mismo nonce no haya sido admitida ni que haya terminado. Después
+  de enviar el POST, todo error conserva `DISPATCH_UNCERTAIN`, incluidos reloj,
+  cuarentena, validación, deadline y replay. Firma, hash, código y ausencia de
+  una entrada actual en memoria no son evidencia de terminación original.
+  Solo la ausencia local comprobada de envío del POST o una respuesta positiva
+  terminal autenticada pueden cerrar esa invocación. Un primer rechazo remoto
+  sin trabajo se trata también conservadoramente como incierto. No se liberan
+  leases históricos `UNCERTAIN` ni se reescriben sus registros de despacho.
 
 - **FastAPI NO accede a PostgreSQL, Redis de dominio, cookies (`hra_sid`/`__Host-hra_sid`) ni credenciales de usuario; NO se expone por NGINX ni publica puertos.**
 - **Presupuesto monotónico compatible con NGINX `proxy_read_timeout = 15 s`**:
