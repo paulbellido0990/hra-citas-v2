@@ -161,6 +161,7 @@ describe('T012 — OpenAPI 3.1 contract (Ajv 2020) & AiAdapterClient signed dead
 
     // Case 1: Unsigned 200 response -> MUST return authenticated=false & DISPATCH_UNCERTAIN (never releases lease!)
     const unsignedFetch: typeof fetch = async (_url, init) => {
+      if (String(_url).endsWith('/internal/v1/health')) return new Response('{}', { status: 200 });
       callCount++;
       expect(init?.redirect).toBe('error');
       const h = (init?.headers ?? {}) as Record<string, string>;
@@ -210,8 +211,10 @@ describe('T012 — OpenAPI 3.1 contract (Ajv 2020) & AiAdapterClient signed dead
     });
 
     expect(callCount).toBe(1);
-    expect(capturedHeaders[0]?.['x-hra-budget-ms']).toBe('10000');
-    expect(capturedHeaders[0]?.['x-hra-deadline-epoch-ms']).toBe('1760000010500');
+    expect(Number(capturedHeaders[0]?.['x-hra-budget-ms'])).toBeGreaterThanOrEqual(9900);
+    expect(Number(capturedHeaders[0]?.['x-hra-deadline-epoch-ms'])).toBe(
+      1_760_000_000_500 + Number(capturedHeaders[0]?.['x-hra-budget-ms']),
+    );
     expect(capturedHeaders[0]?.['x-hra-internal-ts']).toBe('1760000000');
     expect(resUnsigned.ok).toBe(false);
     expect(resUnsigned.authenticated).toBe(false);
@@ -219,6 +222,7 @@ describe('T012 — OpenAPI 3.1 contract (Ajv 2020) & AiAdapterClient signed dead
 
     // Case 2: Properly signed 200 response -> authenticated=true & NOT_DISPATCHED
     const signedFetch: typeof fetch = async (_url, init) => {
+      if (String(_url).endsWith('/internal/v1/health')) return new Response('{}', { status: 200 });
       const h = (init?.headers ?? {}) as Record<string, string>;
       const nonce = h['x-hra-internal-nonce'] ?? '';
       const corr = h['x-correlation-id'] ?? '';
@@ -241,7 +245,17 @@ describe('T012 — OpenAPI 3.1 contract (Ajv 2020) & AiAdapterClient signed dead
       const bodyHash = createHash('sha256').update(Buffer.from(raw, 'utf8')).digest('hex');
       const sig = createHmac('sha256', secret)
         .update(
-          [INTERNAL_RESPONSE_VERSION, '200', corr, nonce, 'NOT_DISPATCHED', bodyHash].join('\n'),
+          [
+            INTERNAL_RESPONSE_VERSION,
+            '200',
+            corr,
+            nonce,
+            'NOT_DISPATCHED',
+            bodyHash,
+            createHash('sha256')
+              .update(init!.body as Buffer)
+              .digest('hex'),
+          ].join('\n'),
           'utf8',
         )
         .digest('hex');

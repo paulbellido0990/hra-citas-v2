@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 
 import httpx
 from google import genai
@@ -138,6 +140,8 @@ class GeminiModelAdapter:
         transport = self._httpx_async_transport or httpx.AsyncHTTPTransport(retries=0)
         return types.HttpOptions(
             timeout=clamped_ms,
+            retry_options=types.HttpRetryOptions(attempts=1),
+            client_args={"transport": httpx.HTTPTransport(retries=0), "follow_redirects": False},
             async_client_args={"transport": transport, "follow_redirects": False},
         )
 
@@ -148,7 +152,7 @@ class GeminiModelAdapter:
             temperature=0.0,
             candidate_count=1,
             max_output_tokens=1024,
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
+            thinking_config=types.ThinkingConfig(thinking_level="minimal"),
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             tools=[types.Tool(function_declarations=decls)] if decls else None,
         )
@@ -159,6 +163,7 @@ class GeminiModelAdapter:
         *,
         effective_timeout_ms: int,
     ) -> InternalTurnResponse:
+        started = time.monotonic()
         http_options = self.build_http_options(effective_timeout_ms)
         config = self.build_generate_config(req.allowedTools)
         client = genai.Client(api_key=self._api_key, http_options=http_options)
@@ -169,11 +174,18 @@ class GeminiModelAdapter:
         )
 
         try:
-            response = await client.aio.models.generate_content(
-                model=self._model_id,
-                contents=prompt_payload,
-                config=config,
-            )
+            async with asyncio.timeout(
+                max(
+                    0,
+                    min(MAX_SDK_TIMEOUT_MS, effective_timeout_ms) / 1000
+                    - (time.monotonic() - started),
+                )
+            ):
+                response = await client.aio.models.generate_content(
+                    model=self._model_id,
+                    contents=prompt_payload,
+                    config=config,
+                )
         except (TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
             raise AdapterError(
                 status_code=504,
@@ -211,8 +223,12 @@ class GeminiModelAdapter:
                 dispatch_status="TERMINAL_PROVIDER_RESPONSE",
             ) from exc
 
+        finally:
+            await client.aio.aclose()
+            client.close()
+
         candidates = getattr(response, "candidates", None) or []
-        if not candidates:
+        if len(candidates) != 1:
             raise AdapterError(
                 status_code=502,
                 code="PROVIDER_INVALID_RESPONSE",
@@ -222,14 +238,14 @@ class GeminiModelAdapter:
 
         candidate = candidates[0]
         raw_finish = str(getattr(candidate, "finish_reason", "STOP") or "STOP").upper()
-        if "MAX_TOKENS" in raw_finish:
+        if raw_finish not in ("STOP", "FINISHREASON.STOP"):
             raise AdapterError(
                 status_code=502,
                 code="PROVIDER_INVALID_RESPONSE",
                 message="Salida truncada del proveedor (MAX_TOKENS).",
                 dispatch_status="TERMINAL_PROVIDER_RESPONSE",
             )
-        finish_reason = "SAFETY" if "SAFETY" in raw_finish else "STOP"
+        finish_reason = "STOP"
 
         content = getattr(candidate, "content", None)
         parts = getattr(content, "parts", None) or []
@@ -261,9 +277,7 @@ class GeminiModelAdapter:
             intent_code = TOOL_TO_INTENT.get(proposed_call.name, "UNKNOWN")
 
         text_parts = [
-            str(getattr(part, "text", ""))
-            for part in parts
-            if getattr(part, "text", None)
+            str(getattr(part, "text", "")) for part in parts if getattr(part, "text", None)
         ]
         assistant_text = "\n".join(text_parts).strip()[:1500] or None
 

@@ -8,13 +8,13 @@
 - **Presupuesto monotónico compatible con NGINX `proxy_read_timeout = 15 s`**:
   - **Captura en Express**: al iniciar el turno Express fija `turnDeadlineMono = perf_now() + 12_000 ms` (`<= 12 s`) y antes del despacho calcula `budgetMs = floor(min(10_000, remainingTurnBudgetMs - 1_000))` (`redirect: 'error'`, `0` reintentos). Si `budgetMs < 1_500 ms`, Express no despacha a FastAPI y degrada directamente a `FAQ_FALLBACK`.
   - **Deadline absoluto autenticado**: Express captura `tsMs = Date.now()` (`X-Hra-Internal-Ts = floor(tsMs / 1000)`), fija `deadlineEpochMs = tsMs + budgetMs` (`X-Hra-Deadline-Epoch-Ms`) y envía `X-Hra-Budget-Ms = budgetMs` (`1500..10000`), todos firmados dentro de `HRA_AI_INTERNAL_V1`.
-  - **Descuento real en FastAPI (prohibido usar resta fija de `500 ms` y prohibido comparar relojes monotónicos entre procesos)**:
-    1. Al recibir la petición, FastAPI captura `arrivalWallMs = time.time_ns() // 1_000_000` y `arrivalMonoMs = time.monotonic_ns() // 1_000_000`.
-    2. Valida coherencia temporal fail-closed: `|arrivalWallMs - ts*1000| <= 30_000 ms`, `budgetMs in [1500, 10000]`, y `deadlineEpochMs - (ts*1000)` dentro de `[budgetMs, budgetMs + 999]` (eliminando manipulación temporal o extensión artificial del deadline). Además verifica que el reloj de pared local no exceda la deriva máxima permitida (`MAX_WALL_CLOCK_DRIFT_MS = 2_000 ms` respecto al anclaje monotónico del proceso); ante deriva anómala o incertidumbre temporal, rechaza fail-closed (`503 INTERNAL_CLOCK_ANOMALY`, `dispatchStatus: NOT_DISPATCHED`).
-    3. Calcula el presupuesto restante real descontando tránsito y cola: `remainingAtArrivalMs = min(budgetMs, deadlineEpochMs - arrivalWallMs)`. Nunca puede exceder `budgetMs` (prohibido extender el deadline al ingresar en FastAPI).
-    4. Convierte inmediatamente a **deadline monotónico local del proceso FastAPI**: `localDeadlineMonoMs = arrivalMonoMs + remainingAtArrivalMs`.
-    5. Justo antes de invocar el SDK (tras verificación HMAC, anti-replay, parseo JSON y validación Pydantic), descuenta también el tiempo real de validación/espera local: `effectiveRemainingMs = localDeadlineMonoMs - (time.monotonic_ns() // 1_000_000)`. Si `effectiveRemainingMs < 1_000 ms` (solicitud tardía o presupuesto insuficiente), rechaza con `400 INTERNAL_DEADLINE_INVALID` y `dispatchStatus: NOT_DISPATCHED`.
-    6. Invoca el SDK `google-genai` con `effectiveSdkTimeoutMs = min(8_000, effectiveRemainingMs)` vía `types.HttpOptions(timeout=effectiveSdkTimeoutMs, retry_options=types.HttpRetryOptions(attempts=1))` (**milisegundos**, `0` reintentos) y `types.AutomaticFunctionCallingConfig(disable=True)`.
+  - **R1 causal temporal evidence (IMP-012-03)**:
+    1. Before capturing the signed turn budget, Express sends `GET /internal/v1/health` with a fresh UUIDv4 `X-Hra-Anchor-Nonce` and `X-Hra-Anchor-Signature = HMAC-SHA256(secret, "HRA_AI_ANCHOR_V1\n" + nonce)`. The existing public health probe remains unchanged when these headers are absent.
+    2. FastAPI records its own monotonic anchor for this nonce in a bounded map (10,000 entries; 65 s retention; no duplicate refresh). Express never supplies or compares a remote monotonic timestamp.
+    3. Express subtracts the entire preflight elapsed time from the absolute local HTTP/turn deadline, then captures the original signed `ts`, budget and absolute epoch deadline. Preflight has a maximum 1 s timeout; preflight plus turn HTTP stays <=10 s with zero retries.
+    4. FastAPI still verifies HMAC, timestamp coherence, absolute deadline, local wall drift, replay and startup quarantine. It requires a matching local anchor with age <=10 s. Missing, restarted or stale anchor evidence fails closed with `503 INTERNAL_CLOCK_ANOMALY` before any SDK invocation.
+    5. `remainingAtArrivalMs = min(budgetMs - ceil(localAnchorAgeMs), deadlineEpochMs - arrivalWallMs)`. The health anchor precedes Express budget capture, so its age is an independently verifiable upper bound on elapsed sender budget time even for constant interprocess wall offsets. Local drift is never used as evidence of synchronization. An ahead receiver may conservatively reject; a behind receiver cannot extend the sender budget.
+    6. Convert to a local monotonic deadline and subtract all further local parsing/queue time immediately before the SDK. SDK total invocation <=8 s, including setup elapsed time, one transport attempt, AFC disabled, and client cleanup. Local cancellation does not prove remote work termination.
 - **Autenticación obligatoria (`POST /internal/v1/ai/turn`)**:
   - `X-Hra-Internal-Ts`: entero Unix en segundos (`±30 s`).
   - `X-Hra-Internal-Nonce`: UUID v4 único (anti-replay atómico, `MAX_REPLAY_ENTRIES = 10_000`, cuarentena `65 s`, `_evicted_max_ts`; limitación inter-reinicio explícita).
@@ -86,7 +86,7 @@
     "arguments": { "specialtyCode": "CARDIOLOGIA", "fromDate": "2026-12-15", "modality": "SIS" }
   },
   "assistantText": "string (<= 1500 chars) | null",
-  "finishReason": "STOP | MAX_TOKENS | SAFETY",
+  "finishReason": "STOP",
   "usage": {
     "promptTokens": 0,
     "outputTokens": 0,
@@ -102,11 +102,30 @@
 | HTTP FastAPI | Código cerrado | `dispatchStatus` | Acción sobre Lease (`OBS-012-09-R1`) | Acción de Express |
 |---|---|---|---|---|
 | `400` | `INTERNAL_VALIDATION_ERROR` / `INTERNAL_DEADLINE_INVALID` | `NOT_DISPATCHED` | Liberar a `AVAILABLE` (condicional) | `FAQ_FALLBACK` o `400` |
-| `401` | `INTERNAL_AUTH_INVALID` / `INTERNAL_REPLAY_DETECTED` | `NOT_DISPATCHED` | Liberar a `AVAILABLE` (condicional) | Log seguro + `FAQ_FALLBACK` |
-| `413` | `INTERNAL_PAYLOAD_TOO_LARGE` | `NOT_DISPATCHED` | Liberar a `AVAILABLE` (condicional) | `413` al cliente |
+| `401` | `INTERNAL_AUTH_INVALID` / `INTERNAL_REPLAY_DETECTED` | `NOT_DISPATCHED` | Mantener `UNCERTAIN`: rechazo no acredita fin de la invocacion original | Log seguro + `FAQ_FALLBACK` |
+| `413` | `INTERNAL_PAYLOAD_TOO_LARGE` | `NOT_DISPATCHED` | Mantener `UNCERTAIN` | `413` al cliente |
 | `429` | `PROVIDER_QUOTA_EXCEEDED` | `TERMINAL_PROVIDER_RESPONSE` | Liberar a `AVAILABLE` (condicional) | `0` retries + `FAQ_FALLBACK` (`FALLBACK_QUOTA`) |
 | `502` | `PROVIDER_INVALID_RESPONSE` / `PROVIDER_AUTH_ERROR` / `PROVIDER_MULTIPLE_TOOL_CALLS` / `PROVIDER_UNKNOWN_TOOL` | `TERMINAL_PROVIDER_RESPONSE` | Liberar a `AVAILABLE` (condicional) | `0` retries + auditoría + `FAQ_FALLBACK` |
-| `503` | `INTERNAL_STARTUP_QUARANTINE` / `INTERNAL_CLOCK_ANOMALY` / `INTERNAL_REPLAY_GUARD_FULL` | `NOT_DISPATCHED` | Liberar a `AVAILABLE` (condicional) | `FAQ_FALLBACK` (`FALLBACK_ERROR`) |
+| `503` | `INTERNAL_STARTUP_QUARANTINE` / `INTERNAL_CLOCK_ANOMALY` / `INTERNAL_REPLAY_GUARD_FULL` | `NOT_DISPATCHED` | Mantener `UNCERTAIN` | `FAQ_FALLBACK` (`FALLBACK_ERROR`) |
 | `503` | `PROVIDER_UNAVAILABLE` | `TERMINAL_PROVIDER_RESPONSE` | Liberar a `AVAILABLE` (condicional) | `0` retries + `FAQ_FALLBACK` (`FALLBACK_ERROR`) |
 | `504` | `PROVIDER_TIMEOUT` | **`DISPATCH_UNCERTAIN`** | **Mantener `UNCERTAIN` (`quarantine_until = now() + 60 s`; NO autoliberar)** | `0` retries + `0` reembolso cuota + `FAQ_FALLBACK` (`FALLBACK_TIMEOUT`) |
 | *(Red/Aborto/Sin `dispatchStatus`)* | *(Transp. fallido)* | **`DISPATCH_UNCERTAIN`** | **Mantener `UNCERTAIN` (NO autoliberar)** | `0` retries + `0` reembolso cuota + `FAQ_FALLBACK` |
+
+### Evidencia causal R1 de respuesta y SQL
+
+La firma `HRA_AI_INTERNAL_RESP_V2` vincula estado HTTP, correlation ID, nonce,
+`dispatchStatus`, SHA-256 del cuerpo original de solicitud y SHA-256 del cuerpo de
+respuesta. Express valida el cuerpo completo (maximo 16 KiB antes de JSON), los
+argumentos estrictos y su correspondencia con la consulta reconstruida. Una firma
+valida de rechazo de replay no acredita que termino la invocacion original.
+
+La reserva SQL registra `reserved_at` y `authorized_until` (maximo 12 segundos),
+con `dispatched_at=NULL`: no afirma despacho efectivo. La ventana rodante incluye
+hasta 60 segundos despues del limite de autorizacion. La fecha PT se captura con
+`clock_timestamp()` despues del bloqueo y toda finalizacion exige lease, registro
+y fecha original. No se mantiene una transaccion durante I/O del adaptador.
+
+El deadline monotono original tambien limita cada transaccion y cada sentencia
+SQL posterior (statement_timeout y lock_timeout recalculados), incluidas metricas,
+auditoria, autorizacion y herramientas. La purga acotada reutiliza el ciclo de
+reconciliacion existente del servidor; UNCERTAIN y su evidencia no se autoliberan.

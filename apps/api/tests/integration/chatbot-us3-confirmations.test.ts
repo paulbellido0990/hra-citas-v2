@@ -1,7 +1,9 @@
+import { chatbotContract } from '../support/chatbot-contract.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LAB_ORIGIN,
+  createSpec012BookingFixture,
   startSpec012AiLab,
   type LabSession,
   type Spec012AiLab,
@@ -18,90 +20,7 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
     patientA = await lab.createPatientSession('pac_us3_a');
     patientB = await lab.createPatientSession('pac_us3_b');
 
-    // Link patientA to a synthetic HospitalRecord
-    const dniNum = `9${Math.floor(1000000 + Math.random() * 8999999)}`;
-    const recordA = await lab.db.prisma.hospitalRecord.create({
-      data: {
-        id: randomUUID(),
-        syntheticDni: dniNum,
-        hraHistoryCode: `HCL-US3-${dniNum.slice(-5)}`,
-        fullName: 'Paciente Sintetico US3 A',
-        isSynthetic: true,
-        dataSource: 'DEMO_SEED',
-      },
-    });
-    await lab.db.prisma.$executeRaw`
-      INSERT INTO account_hospital_links (id, account_id, hospital_record_id, linked_by_account_id, reason, linked_at)
-      VALUES (${randomUUID()}::uuid, ${patientA.accountId}::uuid, ${recordA.id}::uuid, ${patientA.accountId}::uuid, 'SPEC-012 synthetic US3 test', now())
-    `;
-    await lab.db.prisma.$executeRaw`
-      INSERT INTO appointment_demo_eligibility (id, patient_id, modality, decision, fixture_ref, valid_from, valid_until)
-      VALUES (${randomUUID()}::uuid, ${recordA.id}::uuid, 'PARTICULAR'::"AppointmentModality", 'ELIGIBLE', 'SPEC012-US3-SYNTHETIC', now() - INTERVAL '1 day', now() + INTERVAL '30 days')
-    `;
-
-    // Create a future published synthetic schedule + bookable slot
-    const est = await lab.db.prisma.hraEstablishment.findFirstOrThrow();
-    const room = await lab.db.prisma.consultationRoom.findFirstOrThrow({
-      where: { isActive: true, specialty: { isActive: true } },
-      include: { specialty: true },
-    });
-    const spec = room.specialty;
-    const policy = await lab.db.prisma.schedulingPolicyRevision.findFirstOrThrow({
-      where: { effectiveUntil: null },
-      include: { shifts: true },
-    });
-    const shift = policy.shifts[0]!;
-    const physician = await lab.db.prisma.physician.create({
-      data: {
-        id: randomUUID(),
-        establishmentId: est.id,
-        codeNormalized: 'MED-US3-01',
-        displayName: 'Medico Sintetico US3',
-        isActive: true,
-        specialties: { create: { specialtyId: spec.id, isActive: true } },
-      },
-    });
-    const futureDay = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000);
-    while (futureDay.getUTCDay() === 0 || futureDay.getUTCDay() === 6) {
-      futureDay.setUTCDate(futureDay.getUTCDate() + 1);
-    }
-    const localDate = new Date(
-      Date.UTC(futureDay.getUTCFullYear(), futureDay.getUTCMonth(), futureDay.getUTCDate()),
-    );
-    // 08:00 America/Lima = 13:00 UTC, duration = policy.slotMinutes
-    const startsAt = new Date(localDate.getTime() + 13 * 60 * 60 * 1000);
-    const endsAt = new Date(startsAt.getTime() + policy.slotMinutes * 60 * 1000);
-    const scheduleId = randomUUID();
-    const revisionId = randomUUID();
-    const slotId = randomUUID();
-    await lab.db.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SET CONSTRAINTS ALL DEFERRED`;
-      await tx.$executeRaw`
-        INSERT INTO schedules (id, establishment_id, version, current_revision_id, state)
-        VALUES (${scheduleId}::uuid, ${est.id}::uuid, 1, ${revisionId}::uuid, 'PUBLISHED'::"ScheduleState")
-      `;
-      await tx.$executeRaw`
-        INSERT INTO schedule_revisions (id, schedule_id, revision, policy_id, shift_id, physician_id, specialty_id, room_id, local_date, starts_at, ends_at, capacity)
-        VALUES (${revisionId}::uuid, ${scheduleId}::uuid, 1, ${policy.id}::uuid, ${shift.id}::uuid, ${physician.id}::uuid, ${spec.id}::uuid, ${room.id}::uuid, ${localDate}::date, ${startsAt}::timestamptz, ${endsAt}::timestamptz, 1)
-      `;
-      await tx.$executeRaw`
-        INSERT INTO availability_slots (id, schedule_id, physician_id, specialty_id, room_id, starts_at, ends_at)
-        VALUES (${slotId}::uuid, ${scheduleId}::uuid, ${physician.id}::uuid, ${spec.id}::uuid, ${room.id}::uuid, ${startsAt}::timestamptz, ${endsAt}::timestamptz)
-      `;
-      await tx.$executeRaw`
-        INSERT INTO physician_availability (id, physician_id, local_date, starts_at, ends_at, is_active)
-        VALUES (${randomUUID()}::uuid, ${physician.id}::uuid, ${localDate}::date, ${startsAt}::timestamptz, ${endsAt}::timestamptz, true)
-      `;
-      await tx.$executeRaw`
-        INSERT INTO schedule_occupancies (schedule_id, physician_id, room_id, starts_at, ends_at)
-        VALUES (${scheduleId}::uuid, ${physician.id}::uuid, ${room.id}::uuid, ${startsAt}::timestamptz, ${endsAt}::timestamptz)
-      `;
-      await tx.$executeRaw`
-        INSERT INTO schedule_revision_slots (schedule_id, revision_id, slot_id, ordinal)
-        VALUES (${scheduleId}::uuid, ${revisionId}::uuid, ${slotId}::uuid, 1)
-      `;
-    });
-    bookableSlotId = slotId;
+    bookableSlotId = (await createSpec012BookingFixture(lab, patientA)).slotId;
   }, 60_000);
 
   afterAll(async () => {
@@ -256,6 +175,7 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
       appointmentId: string;
       ticketCode: string;
     };
+    expect(chatbotContract('ConfirmedBookingResponse')(confirmed)).toBe(true);
     expect(confirmed.operationType).toBe('CONFIRM_APPOINTMENT');
     expect(confirmed.authoritativeStatus).toBe('CONFIRMED');
     expect(confirmed.ticketCode).toBeTruthy();
@@ -336,6 +256,8 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
       summarySha256: string;
     };
 
+    expect(chatbotContract('PendingCancelDraft')(cancelDraft)).toBe(true);
+
     // Confirm cancellation -> 200 CANCELLED
     const cancelConfirm = await fetch(
       `${lab.api2Url}/api/v1/chatbot/confirmations/${cancelDraft.draftId}`,
@@ -357,6 +279,7 @@ describe('T026/T031 — US3 UT-15, owner-only reads, non-reserving drafts, ACID 
     );
     expect(cancelConfirm.status).toBe(200);
     const cancelledBody = (await cancelConfirm.json()) as { authoritativeStatus: string };
+    expect(chatbotContract('ConfirmedCancellationResponse')(cancelledBody)).toBe(true);
     expect(cancelledBody.authoritativeStatus).toBe('CANCELLED');
     const replayOptions = {
       method: 'POST',

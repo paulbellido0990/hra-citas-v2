@@ -36,14 +36,19 @@ export function ChatbotWidget() {
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const prevAccountRef = useRef<string | null>(accountId);
+  const panelWasOpenRef = useRef(false);
 
   // Clear ephemeral memory immediately on logout or account switch (Q2)
   useEffect(() => {
     if (prevAccountRef.current !== accountId) {
+      if (prevAccountRef.current !== null) broadcastChatbotClear();
       prevAccountRef.current = accountId;
       requestSeqRef.current += 1;
       setMessages([]);
       setActiveDraft(null);
+      setBusy(false);
+      setDraftInput('');
+      setOptIn(false);
       setAnnouncement('Contexto temporal del asistente limpiado por cambio de sesión.');
     }
   }, [accountId]);
@@ -54,6 +59,9 @@ export function ChatbotWidget() {
       requestSeqRef.current += 1;
       setMessages([]);
       setActiveDraft(null);
+      setBusy(false);
+      setDraftInput('');
+      setOptIn(false);
       setAnnouncement('Conversación limpiada en otra pestaña.');
     });
   }, []);
@@ -74,7 +82,12 @@ export function ChatbotWidget() {
 
   // Keyboard Escape closes panel and restores focus to launcher button (WCAG 2.2 AA)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (panelWasOpenRef.current) toggleBtnRef.current?.focus();
+      panelWasOpenRef.current = false;
+      return;
+    }
+    panelWasOpenRef.current = true;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpen(false);
@@ -155,6 +168,7 @@ export function ChatbotWidget() {
     const summarySha256 = String(activeDraft.summarySha256 ?? '');
     if (!draftId || !paramsSha256 || !summarySha256) return;
 
+    const seq = ++requestSeqRef.current;
     setBusy(true);
     try {
       const idemKey = `ui-confirm-${crypto.randomUUID()}`;
@@ -164,6 +178,7 @@ export function ChatbotWidget() {
         summarySha256,
         idempotencyKey: idemKey,
       });
+      if (seq !== requestSeqRef.current) return;
       setActiveDraft(null);
       const confirmationText =
         result.operationType === 'CONFIRM_APPOINTMENT'
@@ -182,6 +197,7 @@ export function ChatbotWidget() {
       );
       setAnnouncement(confirmationText);
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       const msg = err instanceof Error ? err.message : 'No se pudo confirmar la operación.';
       setAnnouncement(msg);
       setMessages((prev) =>
@@ -191,44 +207,57 @@ export function ChatbotWidget() {
         ]),
       );
     } finally {
-      setBusy(false);
+      if (seq === requestSeqRef.current) setBusy(false);
     }
   }
 
   async function handlePrepareCancel(opaqueHandle: string) {
     if (busy) return;
+    const seq = ++requestSeqRef.current;
     setBusy(true);
     try {
       const draft = await createCancellationDraftApi(opaqueHandle);
+      if (seq !== requestSeqRef.current) return;
       setActiveDraft(draft);
       setAnnouncement('Borrador de cancelación preparado. Confirme explícitamente para cancelar.');
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       const msg = err instanceof Error ? err.message : 'Error preparando cancelación.';
       setAnnouncement(msg);
     } finally {
-      setBusy(false);
+      if (seq === requestSeqRef.current) setBusy(false);
     }
   }
 
   async function handleClear() {
-    requestSeqRef.current += 1;
+    const seq = ++requestSeqRef.current;
+    setBusy(false);
+    setDraftInput('');
     setMessages([]);
     setActiveDraft(null);
     broadcastChatbotClear();
     if (isAuthenticated) {
       await clearChatbotSessionApi().catch(() => undefined);
     }
+    if (seq !== requestSeqRef.current) return;
     setAnnouncement('Conversación y borradores temporales limpiados.');
   }
+
+  const draftSummary =
+    activeDraft?.summary && typeof activeDraft.summary === 'object'
+      ? (activeDraft.summary as Record<string, unknown>)
+      : {};
 
   return (
     <aside
       aria-label="Asistente Virtual Administrativo HRA"
       className="fixed right-4 bottom-4 z-40"
     >
-      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {announcement}
-      </div>
+      {open && (
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {announcement}
+        </div>
+      )}
 
       {!open ? (
         <button
@@ -421,6 +450,23 @@ export function ChatbotWidget() {
                 {typeof activeDraft.doesNotReserveSlotNotice === 'string' && (
                   <p className="mt-1 text-amber-900">{activeDraft.doesNotReserveSlotNotice}</p>
                 )}
+                <dl className="mt-2 space-y-1">
+                  {[
+                    ['establishmentName', 'Establecimiento'],
+                    ['specialtyName', 'Especialidad'],
+                    ['physicianOrRoom', 'Profesional o consultorio'],
+                    ['startsAt', 'Fecha y hora'],
+                    ['modality', 'Modalidad'],
+                    ['fictionalTariffNotice', 'Aviso de tarifa'],
+                  ].map(([key, label]) =>
+                    typeof draftSummary[key!] === 'string' ? (
+                      <div key={key}>
+                        <dt className="font-semibold">{label}</dt>
+                        <dd className="break-words">{String(draftSummary[key!])}</dd>
+                      </div>
+                    ) : null,
+                  )}
+                </dl>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button
                     type="button"

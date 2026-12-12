@@ -1,3 +1,4 @@
+import { chatbotDb } from './chatbot-sql-deadline.js';
 import { randomUUID } from 'node:crypto';
 import { appointmentPermission } from '../appointments/appointment-authz.js';
 import { authorizeInTransaction } from '../access-control/transactional-authz.js';
@@ -68,7 +69,7 @@ export class ChatbotConfirmationService {
       return null;
     }
 
-    const slot = await this.deps.prisma.availabilitySlot.findFirst({
+    const slot = await chatbotDb(this.deps.prisma).availabilitySlot.findFirst({
       where: {
         id: resolved.resourceId,
         suppression: null,
@@ -247,7 +248,7 @@ export class ChatbotConfirmationService {
   }): Promise<{ status: number; body: unknown; idempotencyReplayed?: boolean }> {
     try {
       if (params.body.humanConfirmed !== true)
-        throw new HttpError(400, 'VALIDATION_ERROR', 'Se requiere confirmaci?n humana.');
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Se requiere confirmación humana.');
       const initial = await this.deps.prisma.chatbotActionDraft.findUnique({
         where: { id: params.draftId },
         select: { operationType: true },
@@ -281,6 +282,13 @@ export class ChatbotConfirmationService {
             throw new HttpError(403, 'FORBIDDEN', 'El borrador pertenece a otro actor o sesión.');
           if (draft.status === 'INVALIDATED' || draft.session_epoch !== currentEpoch)
             throw new HttpError(409, 'DRAFT_INVALIDATED', 'El borrador fue invalidado.');
+          // Acquire live link/object locks before sampling the final authorization clock.
+          await tx.$queryRaw`SELECT l.account_id FROM account_hospital_links l JOIN hospital_records h ON h.id=l.hospital_record_id WHERE l.account_id=${params.session.accountId}::uuid FOR SHARE OF l,h`;
+          const patientId = await linkedPatient(tx, params.session.accountId);
+          if (draft.params_json?.slotId)
+            await tx.$queryRaw`SELECT id FROM availability_slots WHERE id=${String(draft.params_json.slotId)}::uuid FOR SHARE`;
+          if (draft.params_json?.appointmentId)
+            await tx.$queryRaw`SELECT id FROM appointments WHERE id=${String(draft.params_json.appointmentId)}::uuid FOR UPDATE`;
           const now =
             this.deps.clock?.() ??
             (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
@@ -288,9 +296,6 @@ export class ChatbotConfirmationService {
           await authorizeInTransaction(tx, { session: params.session }, permission, () => now, {
             requireMfa: false,
           });
-          // Lock the live link and record before interpreting either a mutation or its receipt.
-          await tx.$queryRaw`SELECT l.account_id FROM account_hospital_links l JOIN hospital_records h ON h.id=l.hospital_record_id WHERE l.account_id=${params.session.accountId}::uuid FOR SHARE OF l,h`;
-          const patientId = await linkedPatient(tx, params.session.accountId);
           if (
             draft.params_sha256 !== params.body.paramsSha256 ||
             draft.summary_sha256 !== params.body.summarySha256
@@ -305,10 +310,10 @@ export class ChatbotConfirmationService {
               throw new HttpError(
                 409,
                 'DRAFT_EXPIRED',
-                'El borrador expir?. Genere un nuevo resumen.',
+                'El borrador expiró. Genere un nuevo resumen.',
               );
             if (!draft.params_json)
-              throw new HttpError(409, 'DRAFT_INVALIDATED', 'El borrador no est? vigente.');
+              throw new HttpError(409, 'DRAFT_INVALIDATED', 'El borrador no está vigente.');
           }
           return { draft, patientId };
         },
@@ -329,7 +334,7 @@ export class ChatbotConfirmationService {
               throw new HttpError(
                 422,
                 'UNSUPPORTED_SELF_SERVICE_MODALITY',
-                'La modalidad requiere atenci?n presencial.',
+                'La modalidad requiere atención presencial.',
               );
             const slot = await tx.availabilitySlot.findUnique({
               where: { id: slotId },
@@ -340,7 +345,7 @@ export class ChatbotConfirmationService {
                 schedule: { include: { establishment: { select: { name: true } } } },
               },
             });
-            if (!slot) throw new HttpError(409, 'SLOT_UNAVAILABLE', 'El cupo no est? disponible.');
+            if (!slot) throw new HttpError(409, 'SLOT_UNAVAILABLE', 'El cupo no está disponible.');
             const summary = buildBookingSummary({
               establishmentName: slot.schedule.establishment.name,
               specialtyName: slot.specialty.name,
@@ -352,7 +357,7 @@ export class ChatbotConfirmationService {
               throw new HttpError(
                 409,
                 'DRAFT_STALE_REQUIRES_NEW_SUMMARY',
-                'El resumen cambi?. Genere un nuevo borrador.',
+                'El resumen cambi�. Genere un nuevo borrador.',
               );
             const booked = await confirmAppointment(context, {
               patientId,
@@ -395,11 +400,36 @@ export class ChatbotConfirmationService {
       });
       return { status: result.status, body: result.body, idempotencyReplayed: result.replayed };
     } catch (err) {
-      if (err instanceof HttpError)
+      if (err instanceof HttpError) {
+        const known = new Set([
+          'UNAUTHENTICATED',
+          'MFA_REQUIRED',
+          'FORBIDDEN',
+          'DRAFT_NOT_FOUND',
+          'DRAFT_INVALIDATED',
+          'DRAFT_EXPIRED',
+          'DRAFT_PARAMS_MISMATCH',
+          'DRAFT_ALREADY_CONSUMED',
+          'DRAFT_STALE_REQUIRES_NEW_SUMMARY',
+          'SLOT_UNAVAILABLE',
+          'IDEMPOTENCY_CONFLICT',
+          'UNSUPPORTED_SELF_SERVICE_MODALITY',
+          'VALIDATION_ERROR',
+        ]);
+        const code = known.has(err.code)
+          ? err.code
+          : err.statusCode === 403
+            ? 'FORBIDDEN'
+            : err.statusCode === 404
+              ? 'DRAFT_NOT_FOUND'
+              : err.statusCode === 409
+                ? 'SLOT_UNAVAILABLE'
+                : 'VALIDATION_ERROR';
         return {
           status: err.statusCode,
-          body: { code: err.code, message: err.message, correlationId: params.correlationId },
+          body: { code, message: err.message, correlationId: params.correlationId },
         };
+      }
       throw err;
     }
   }

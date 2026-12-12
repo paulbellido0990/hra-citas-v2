@@ -1,3 +1,4 @@
+import { chatbotTransaction } from './chatbot-sql-deadline.js';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '../../generated/prisma/client.js';
 import type { DispatchStatus } from './ai-adapter.client.js';
@@ -34,7 +35,10 @@ export type QuotaReservationResult =
  * - `chatbot_concurrency_leases.{slot_no,state,lease_id,holder_replica,acquired_at,deadline_at,last_dispatch_status,quarantine_until}`
  */
 export class ChatbotQuotaRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly clock?: () => Date | undefined,
+  ) {}
 
   /**
    * Reserves daily RPD (America/Los_Angeles with immutable daily_limit), rolling 60s RPM/TPM,
@@ -51,34 +55,29 @@ export class ChatbotQuotaRepository {
     }
 
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      return await chatbotTransaction(this.prisma, async (tx) => {
         // Serialize global reservation across replicas using PostgreSQL transaction advisory lock
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(901201)`;
 
         const refNowSql =
           input.now ??
+          this.clock?.() ??
           (await tx.$queryRaw<[{ now: Date }]>`SELECT clock_timestamp() AS now`)[0].now;
 
-        // 1. Transition any expired IN_FLIGHT leases to UNCERTAIN (NEVER auto-release to AVAILABLE!)
-        if (refNowSql) {
-          await tx.$executeRaw`
+        // Count uncertainty once, against each expired lease's original quota day.
+        await tx.$executeRaw`
+          WITH expired AS (
             UPDATE chatbot_concurrency_leases
-            SET state = 'UNCERTAIN'::"ChatbotLeaseState",
-                last_dispatch_status = 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus",
-                quarantine_until = COALESCE(quarantine_until, ${refNowSql}::timestamptz + INTERVAL '60 seconds')
-            WHERE state = 'IN_FLIGHT'::"ChatbotLeaseState"
-              AND deadline_at < ${refNowSql}::timestamptz
-          `;
-        } else {
-          await tx.$executeRaw`
-            UPDATE chatbot_concurrency_leases
-            SET state = 'UNCERTAIN'::"ChatbotLeaseState",
-                last_dispatch_status = 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus",
-                quarantine_until = COALESCE(quarantine_until, now() + INTERVAL '60 seconds')
-            WHERE state = 'IN_FLIGHT'::"ChatbotLeaseState"
-              AND deadline_at < now()
-          `;
-        }
+            SET state='UNCERTAIN'::"ChatbotLeaseState", last_dispatch_status='DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus",
+              quarantine_until=COALESCE(quarantine_until, ${refNowSql}::timestamptz + INTERVAL '60 seconds')
+            WHERE state='IN_FLIGHT'::"ChatbotLeaseState" AND deadline_at < ${refNowSql}::timestamptz
+            RETURNING lease_id
+          ), counts AS (
+            SELECT d.quota_date_pt,count(*)::int AS n FROM expired e
+            JOIN chatbot_quota_dispatch_log d ON d.lease_id=e.lease_id GROUP BY d.quota_date_pt
+          ) UPDATE chatbot_quota_daily q SET uncertain_count=q.uncertain_count+c.n,updated_at=clock_timestamp()
+            FROM counts c WHERE q.quota_date_pt=c.quota_date_pt
+        `;
 
         // 2. Check available concurrency slot (<= maxConcurrency; UNCERTAIN slots remain blocked!)
         const availRows = await tx.$queryRaw<Array<{ slot_no: number }>>`
@@ -108,6 +107,16 @@ export class ChatbotQuotaRepository {
               SELECT (now() AT TIME ZONE 'America/Los_Angeles')::date AS qd
             `;
         const quotaDatePt = dateRows[0]!.qd;
+        const [boundary] = await tx.$queryRaw<{ safe: boolean }[]>`
+          SELECT ${refNowSql}::timestamptz + INTERVAL '12 seconds' <
+            ((${quotaDatePt}::date + 1)::timestamp AT TIME ZONE 'America/Los_Angeles') AS safe
+        `;
+        if (!boundary?.safe)
+          return {
+            admitted: false,
+            reason: 'QUOTA_EXCEEDED',
+            message: 'Ventana de despacho cruza medianoche PT.',
+          };
 
         await tx.$executeRaw`
           INSERT INTO chatbot_quota_daily (quota_date_pt, daily_limit, used_count, uncertain_count, updated_at, rpm_limit, tpm_limit, concurrency_limit)
@@ -156,13 +165,13 @@ export class ChatbotQuotaRepository {
               SELECT COUNT(*)::bigint AS req_count,
                      COALESCE(SUM(GREATEST(reserved_tokens, COALESCE(actual_tokens, 0))), 0)::bigint AS tok_sum
               FROM chatbot_quota_dispatch_log
-              WHERE dispatched_at > ${refNowSql}::timestamptz - INTERVAL '60 seconds'
+              WHERE COALESCE(authorized_until, dispatched_at, reserved_at) > ${refNowSql}::timestamptz - INTERVAL '60 seconds'
             `
           : await tx.$queryRaw<Array<{ req_count: bigint; tok_sum: bigint }>>`
               SELECT COUNT(*)::bigint AS req_count,
                      COALESCE(SUM(GREATEST(reserved_tokens, COALESCE(actual_tokens, 0))), 0)::bigint AS tok_sum
               FROM chatbot_quota_dispatch_log
-              WHERE dispatched_at > now() - INTERVAL '60 seconds'
+              WHERE COALESCE(authorized_until, dispatched_at, reserved_at) > now() - INTERVAL '60 seconds'
             `;
         const currentRpm = Number(rollingRows[0]?.req_count ?? 0n);
         const currentTpm = Number(rollingRows[0]?.tok_sum ?? 0n);
@@ -186,8 +195,8 @@ export class ChatbotQuotaRepository {
 
         if (refNowSql) {
           await tx.$executeRaw`
-            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status, lease_id, quota_date_pt)
-            VALUES (${dispatchLogId}::uuid, ${refNowSql}::timestamptz, ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus", ${leaseId}::uuid, ${quotaDatePt}::date)
+            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status, lease_id, quota_date_pt, reserved_at, authorized_until)
+            VALUES (${dispatchLogId}::uuid, NULL, ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus", ${leaseId}::uuid, ${quotaDatePt}::date, ${refNowSql}::timestamptz, ${refNowSql}::timestamptz + INTERVAL '12 seconds')
           `;
           await tx.$executeRaw`
             UPDATE chatbot_concurrency_leases
@@ -203,8 +212,8 @@ export class ChatbotQuotaRepository {
           `;
         } else {
           await tx.$executeRaw`
-            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status, lease_id, quota_date_pt)
-            VALUES (${dispatchLogId}::uuid, now(), ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus", ${leaseId}::uuid, ${quotaDatePt}::date)
+            INSERT INTO chatbot_quota_dispatch_log (id, dispatched_at, reserved_tokens, actual_tokens, dispatch_status, lease_id, quota_date_pt, reserved_at, authorized_until)
+            VALUES (${dispatchLogId}::uuid, NULL, ${input.reservedTokens}, NULL, 'DISPATCH_UNCERTAIN'::"ChatbotDispatchStatus", ${leaseId}::uuid, ${quotaDatePt}::date, ${refNowSql}::timestamptz, ${refNowSql}::timestamptz + INTERVAL '12 seconds')
           `;
           await tx.$executeRaw`
             UPDATE chatbot_concurrency_leases
@@ -262,7 +271,7 @@ export class ChatbotQuotaRepository {
       ? params.dispatchStatus
       : 'DISPATCH_UNCERTAIN';
 
-    return this.prisma.$transaction(async (tx) => {
+    return chatbotTransaction(this.prisma, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(901201)`;
       const [evidence] = await tx.$queryRaw<{ quota_date_pt: Date }[]>`
         SELECT d.quota_date_pt FROM chatbot_quota_dispatch_log d
@@ -295,7 +304,7 @@ export class ChatbotQuotaRepository {
         return updated === 1 ? 'RELEASED' : 'STALE_IGNORED';
       }
 
-      const refNow = params.now ?? null;
+      const refNow = params.now ?? this.clock?.() ?? null;
       const updated = refNow
         ? await tx.$executeRaw`
             UPDATE chatbot_concurrency_leases

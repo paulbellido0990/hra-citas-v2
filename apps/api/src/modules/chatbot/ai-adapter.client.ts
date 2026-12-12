@@ -53,6 +53,27 @@ const toolIntent = {
   draft_appointment: 'DRAFT_BOOKING',
 } as const;
 const count = z.number().int().nonnegative();
+const internalErrorSchema = z.strictObject({
+  code: z.enum([
+    'INTERNAL_VALIDATION_ERROR',
+    'INTERNAL_DEADLINE_INVALID',
+    'INTERNAL_AUTH_INVALID',
+    'INTERNAL_REPLAY_DETECTED',
+    'INTERNAL_PAYLOAD_TOO_LARGE',
+    'INTERNAL_STARTUP_QUARANTINE',
+    'INTERNAL_CLOCK_ANOMALY',
+    'INTERNAL_REPLAY_GUARD_FULL',
+    'PROVIDER_QUOTA_EXCEEDED',
+    'PROVIDER_INVALID_RESPONSE',
+    'PROVIDER_AUTH_ERROR',
+    'PROVIDER_MULTIPLE_TOOL_CALLS',
+    'PROVIDER_UNKNOWN_TOOL',
+    'PROVIDER_UNAVAILABLE',
+    'PROVIDER_TIMEOUT',
+  ]),
+  message: z.string().min(1).max(500),
+  dispatchStatus: z.enum(['NOT_DISPATCHED', 'TERMINAL_PROVIDER_RESPONSE', 'DISPATCH_UNCERTAIN']),
+});
 const internalSuccessSchema = z
   .strictObject({
     dispatchStatus: z.enum(['NOT_DISPATCHED', 'TERMINAL_PROVIDER_RESPONSE']),
@@ -111,6 +132,45 @@ const internalSuccessSchema = z
       });
   });
 
+function matchesRequestedOperation(
+  body: InternalTurnSuccessBody,
+  payload: InternalTurnRequestPayload,
+): boolean {
+  const call = body.proposedToolCall;
+  if (!call) return body.intentCode === 'UNKNOWN';
+  const expected: Record<ReconstructedQueryPayload['administrativeTopic'], AllowedInternalTool> = {
+    SLOTS: 'search_available_slots',
+    SPECIALTIES: 'search_specialties',
+    APPOINTMENTS: 'get_my_appointments',
+    REFERRALS: 'get_my_referrals',
+    BOOKING_DRAFT: 'draft_appointment',
+    FAQ: 'get_help_article',
+    GENERAL_ADMIN: 'get_help_article',
+  };
+  if (
+    call.name !== expected[payload.reconstructedQuery.administrativeTopic] &&
+    call.name !== 'get_help_article'
+  )
+    return false;
+  const validated = payload.reconstructedQuery.validatedParams;
+  if (call.name === 'search_available_slots') {
+    for (const key of ['specialtyCode', 'fromDate', 'toDate', 'modality'] as const) {
+      if (
+        validated[key] !== undefined &&
+        (call.arguments[key] ?? (key === 'modality' ? 'SIS' : undefined)) !== validated[key]
+      )
+        return false;
+    }
+  }
+  if (
+    call.name === 'draft_appointment' &&
+    validated.modality &&
+    call.arguments.modality !== validated.modality
+  )
+    return false;
+  return true;
+}
+
 async function readBoundedResponse(response: Response): Promise<Buffer> {
   if (Number(response.headers.get('content-length') ?? 0) > 16 * 1024)
     throw new Error('INTERNAL_RESPONSE_TOO_LARGE');
@@ -134,7 +194,7 @@ async function readBoundedResponse(response: Response): Promise<Buffer> {
 }
 
 export const INTERNAL_CANONICAL_VERSION = 'HRA_AI_INTERNAL_V1' as const;
-export const INTERNAL_RESPONSE_VERSION = 'HRA_AI_INTERNAL_RESP_V1' as const;
+export const INTERNAL_RESPONSE_VERSION = 'HRA_AI_INTERNAL_RESP_V2' as const;
 
 export type DispatchStatus = 'NOT_DISPATCHED' | 'TERMINAL_PROVIDER_RESPONSE' | 'DISPATCH_UNCERTAIN';
 
@@ -250,6 +310,7 @@ export function verifyInternalResponseSignature(params: {
   nonce: string;
   dispatchStatus: string;
   rawBody: Buffer;
+  requestSha256: string;
   receivedSignature: string | null;
 }): boolean {
   if (!params.receivedSignature || !/^[0-9a-f]{64}$/i.test(params.receivedSignature)) {
@@ -263,6 +324,7 @@ export function verifyInternalResponseSignature(params: {
     params.nonce,
     params.dispatchStatus,
     bodyHash,
+    params.requestSha256,
   ].join('\n');
   const expected = createHmac('sha256', params.secret).update(canonical, 'utf8').digest('hex');
   return timingSafeEqual(
@@ -315,9 +377,15 @@ export class AiAdapterClient {
     payload: InternalTurnRequestPayload;
     correlationId: string;
     remainingTurnBudgetMs: number;
+    turnDeadlineMono?: number;
   }): Promise<AiAdapterCallResult> {
-    const budgetMs = Math.floor(
-      Math.min(this.maxHttpTimeoutMs, params.remainingTurnBudgetMs - 1_000),
+    const invocationDeadline =
+      Math.min(
+        performance.now() + params.remainingTurnBudgetMs,
+        params.turnDeadlineMono ?? Infinity,
+      ) - 1000;
+    let budgetMs = Math.floor(
+      Math.min(this.maxHttpTimeoutMs, invocationDeadline - performance.now()),
     );
     if (budgetMs < 1_500) {
       return {
@@ -342,9 +410,49 @@ export class AiAdapterClient {
       };
     }
 
+    const anchorStarted = performance.now();
+    const nonce = randomUUID();
+    try {
+      const anchor = await this.fetchImpl(`${this.baseUrl}/internal/v1/health`, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(Math.min(1000, budgetMs)),
+        headers: {
+          'x-hra-anchor-nonce': nonce,
+          'x-hra-anchor-signature': createHmac('sha256', this.internalSecret)
+            .update(`HRA_AI_ANCHOR_V1\n${nonce}`)
+            .digest('hex'),
+        },
+      });
+      await readBoundedResponse(anchor);
+      if (!anchor.ok) throw new Error('ANCHOR_REJECTED');
+    } catch {
+      return {
+        ok: false,
+        authenticated: true,
+        dispatchStatus: 'NOT_DISPATCHED',
+        statusCode: 503,
+        errorCode: 'INTERNAL_CLOCK_ANOMALY',
+        message: 'No se pudo acreditar el presupuesto temporal causal.',
+      };
+    }
+    budgetMs = Math.floor(
+      Math.min(
+        budgetMs - (performance.now() - anchorStarted),
+        invocationDeadline - performance.now(),
+      ),
+    );
+    if (budgetMs < 1500)
+      return {
+        ok: false,
+        authenticated: true,
+        dispatchStatus: 'NOT_DISPATCHED',
+        statusCode: 504,
+        errorCode: 'TURN_BUDGET_EXHAUSTED',
+        message: 'Presupuesto temporal agotado antes del turno.',
+      };
     const tsMs = this.nowMs();
     const ts = String(Math.floor(tsMs / 1000));
-    const nonce = randomUUID();
     const deadlineEpochMs = String(tsMs + budgetMs);
     const budgetStr = String(budgetMs);
     const path = '/internal/v1/ai/turn';
@@ -405,6 +513,7 @@ export class AiAdapterClient {
           nonce,
           dispatchStatus: rawDispatch,
           rawBody: respBuf,
+          requestSha256: createHash('sha256').update(rawBody).digest('hex'),
           receivedSignature: respSig,
         });
 
@@ -425,6 +534,7 @@ export class AiAdapterClient {
         const validated = internalSuccessSchema.safeParse(parsed);
         if (
           !validated.success ||
+          !matchesRequestedOperation(validated.data, params.payload) ||
           (validated.data.proposedToolCall &&
             (!params.payload.allowedTools.includes(validated.data.proposedToolCall.name) ||
               (validated.data.proposedToolCall.name === 'draft_appointment' &&
@@ -450,11 +560,25 @@ export class AiAdapterClient {
         };
       }
 
+      const errorBody = internalErrorSchema.safeParse(parsed);
+      if (!errorBody.success)
+        return {
+          ok: false,
+          authenticated: true,
+          dispatchStatus: 'DISPATCH_UNCERTAIN',
+          statusCode: 502,
+          errorCode: 'INTERNAL_RESPONSE_INVALID',
+          message: 'Respuesta interna incompatible con el contrato.',
+        };
       return {
         ok: false,
         authenticated: true,
         dispatchStatus:
-          response.status === 504 || parsed?.code === 'INTERNAL_REPLAY_DETECTED'
+          response.status === 504 ||
+          (dispatchStatus === 'NOT_DISPATCHED' &&
+            !['INTERNAL_VALIDATION_ERROR', 'INTERNAL_DEADLINE_INVALID'].includes(
+              String(parsed?.code),
+            ))
             ? 'DISPATCH_UNCERTAIN'
             : dispatchStatus,
         statusCode: response.status,

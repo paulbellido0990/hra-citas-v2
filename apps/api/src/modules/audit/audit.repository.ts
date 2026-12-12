@@ -251,6 +251,27 @@ export class AuditRepository {
 
   /** A known denial remains a denial if the bounded audit queue is full.
    * No row or successful persistence is claimed; other audit errors still throw. */
+  async recordNonSuccessInTransaction(
+    tx: Prisma.TransactionClient,
+    input: AuditNonSuccessInput,
+  ): Promise<SecurityAuditLog> {
+    if (![AuditOutcome.FAILED, AuditOutcome.DENIED, AuditOutcome.BLOCKED].includes(input.outcome))
+      throw new Error('Non-success audit outcome required');
+    return tx.securityAuditLog.create({
+      data: {
+        correlationId: resolveRequiredCorrelationId(input.correlationId),
+        actorAccountId: input.actorAccountId ?? null,
+        action: input.action,
+        targetResource: input.targetResource,
+        targetId: input.targetId ?? null,
+        outcome: input.outcome,
+        reasonCode: input.reasonCode ?? null,
+        ipAddress: input.ipAddress ?? null,
+        metadata: sanitizeAuditMetadata(input.metadata),
+      },
+    });
+  }
+
   async recordNonSuccessForDecision(input: AuditNonSuccessInput): Promise<void> {
     try {
       await this.recordNonSuccessIndependent(input);

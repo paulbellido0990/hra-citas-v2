@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
@@ -50,6 +52,7 @@ def create_app(
         correlation_id: str,
         nonce: str,
         dispatch_status: str,
+        request_sha256: str,
         retry_after: int | None = None,
     ) -> Response:
         raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -60,6 +63,7 @@ def create_app(
             nonce=nonce,
             dispatch_status=dispatch_status,
             raw_body=raw,
+            request_sha256=request_sha256,
         )
         headers = {
             "Cache-Control": "no-store",
@@ -76,7 +80,12 @@ def create_app(
         )
 
     @app.get("/internal/v1/health")
-    async def health() -> Response:
+    async def health(request: Request) -> Response:
+        nonce = request.headers.get("X-Hra-Anchor-Nonce")
+        if nonce and not guard.issue_dispatch_anchor(
+            nonce, request.headers.get("X-Hra-Anchor-Signature", "")
+        ):
+            return Response(status_code=503)
         raw = json.dumps({"status": "ok", "mode": cfg.mode}).encode("utf-8")
         return Response(
             content=raw,
@@ -88,11 +97,12 @@ def create_app(
     @app.post("/internal/v1/ai/turn")
     async def process_turn(request: Request) -> Response:
         raw_body = await request.body()
+        turn_json = partial(_signed_json, request_sha256=hashlib.sha256(raw_body).hexdigest())
         corr_fallback = request.headers.get("X-Correlation-Id", "missing-corr").strip()[:64]
         nonce_fallback = request.headers.get("X-Hra-Internal-Nonce", "").strip()
 
         if len(raw_body) > MAX_BODY_BYTES:
-            return _signed_json(
+            return turn_json(
                 status_code=413,
                 payload={
                     "code": "INTERNAL_PAYLOAD_TOO_LARGE",
@@ -113,7 +123,7 @@ def create_app(
         corr = auth.correlation_id or corr_fallback or "missing-corr"
         nonce = auth.nonce or nonce_fallback
         if not auth.ok or auth.local_deadline_mono_ms is None:
-            return _signed_json(
+            return turn_json(
                 status_code=auth.status_code,
                 payload={
                     "code": auth.code,
@@ -128,13 +138,18 @@ def create_app(
 
         # Harness-only fault injection (never present in deliverable app.main unless injected)
         if fault_state is not None:
+            captures = fault_state.setdefault("request_captures", [])
+            captures.append(
+                {"body": raw_body.decode("utf-8"), "header_names": list(request.headers.keys())}
+            )
+            del captures[:-20]
             delay_ms = int(fault_state.get("delay_ms") or 0)
             if delay_ms > 0:
                 await asyncio.sleep(delay_ms / 1000.0)
             forced_status = fault_state.get("force_status")
             if forced_status is not None:
                 ds = str(fault_state.get("force_dispatch_status") or "DISPATCH_UNCERTAIN")
-                return _signed_json(
+                return turn_json(
                     status_code=int(forced_status),
                     payload={
                         "code": (
@@ -153,7 +168,7 @@ def create_app(
         try:
             turn_req = InternalTurnRequest.model_validate_json(raw_body)
         except ValidationError:
-            return _signed_json(
+            return turn_json(
                 status_code=400,
                 payload={
                     "code": "INTERNAL_VALIDATION_ERROR",
@@ -167,7 +182,7 @@ def create_app(
 
         effective_ms = guard.remaining_sdk_timeout_ms(auth.local_deadline_mono_ms)
         if effective_ms is None:
-            return _signed_json(
+            return turn_json(
                 status_code=400,
                 payload={
                     "code": "INTERNAL_DEADLINE_INVALID",
@@ -185,7 +200,7 @@ def create_app(
                 effective_timeout_ms=effective_ms,
             )
         except AdapterError as err:
-            return _signed_json(
+            return turn_json(
                 status_code=err.status_code,
                 payload={
                     "code": err.code,
@@ -197,7 +212,7 @@ def create_app(
                 dispatch_status=err.dispatch_status,
             )
 
-        return _signed_json(
+        return turn_json(
             status_code=200,
             payload=turn_res.model_dump(),
             correlation_id=corr,

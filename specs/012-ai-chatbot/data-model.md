@@ -118,3 +118,23 @@
 
 ## 3. Preservación de Migraciones Existentes
 - Migraciones `0001`–`0022` (en `main`) y `0023`–`0024` (en `011-dni-adapter`): **inmutables**.
+
+## R1 additive quota evidence (migrations 0027/0028)
+
+Historical migrations 0001-0026 remain unchanged. Migration 0027 adds nullable
+`rpm_limit`, `tpm_limit`, `concurrency_limit` to `chatbot_quota_daily` and unique
+`lease_id` plus `quota_date_pt` to dispatch evidence. Missing historical limits
+fail closed; existing uncertain leases are never reset by migration.
+
+Migration 0028 separates `reserved_at` and bounded `authorized_until` from nullable
+`dispatched_at`. A SQL reservation does not assert an actual dispatch timestamp.
+The admission window ends at `reserved_at + 12 seconds`; the actual invocation
+must fit the original Express monotonic turn deadline, including authenticated
+FastAPI temporal evidence. Rolling admission counts through `authorized_until +
+60 seconds`, conservatively covering every possible dispatch within the permit.
+No reservation crossing PT midnight within that 12 s window is admitted.
+Finalization requires the matching `(slot_no, lease_id, dispatch_log_id)` and uses
+the original `quota_date_pt`, including expiration-to-UNCERTAIN transitions.
+No expiry, restart, midnight or stale finalization releases uncertainty or
+refunds the original reservation. Replay rejection is not terminal evidence for
+the original invocation. Active/uncertain dispatch evidence is not purged.

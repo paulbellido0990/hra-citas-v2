@@ -58,7 +58,7 @@ class StubModelAdapter:
                 dispatchStatus="NOT_DISPATCHED",
                 operationalMode="stub",
                 modelId="stub-deterministic-v1",
-                intentCode="DRAFT_BOOKING",
+                intentCode="UNKNOWN",
                 proposedToolCall=None,
                 assistantText=(
                     "Para preparar un borrador necesito que selecciones un cupo disponible "

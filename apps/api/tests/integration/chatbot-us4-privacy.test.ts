@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ChatbotPurgeService } from '../../src/modules/chatbot/chatbot-purge.service.js';
-import { sanitizeLogValue } from '../../src/shared/observability/logger.js';
+import { createLogger, sanitizeLogValue } from '../../src/shared/observability/logger.js';
 import {
   LAB_ORIGIN,
   startSpec012AiLab,
@@ -12,15 +12,71 @@ import {
 describe('T032/T034 — US4 positive privacy, Pino redaction, no-store, zero message history & purge', () => {
   let lab: Spec012AiLab;
   let patient: LabSession;
+  const logs: string[] = [];
 
   beforeAll(async () => {
-    lab = await startSpec012AiLab({ initialBootAgoSeconds: 70 });
+    lab = await startSpec012AiLab({
+      initialBootAgoSeconds: 70,
+      logger: createLogger({
+        level: 'info',
+        destination: {
+          write: (line: string) => {
+            logs.push(line);
+          },
+        },
+      }),
+    });
     patient = await lab.createPatientSession('pac_us4');
   }, 60_000);
 
   afterAll(async () => {
     if (lab) await lab.cleanup();
   }, 30_000);
+
+  it('R1 captures actual Express-to-FastAPI payloads and actual Pino output without arbitrary text, PII or cookies', async () => {
+    const request = await fetch(`${lab.api1Url}/api/v1/chatbot/turns`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: LAB_ORIGIN,
+        cookie: patient.cookieHeader,
+        'x-csrf-token': patient.csrfToken,
+      },
+      body: JSON.stringify({ message: 'Ver requisitos de citas' }),
+    });
+    expect(request.status).toBe(200);
+    const inspection = await fetch(`${lab.fastApiUrl}/__harness/control`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    const state = (await inspection.json()) as {
+      fault_state: { request_captures: Array<{ body: string; header_names: string[] }> };
+    };
+    expect(state.fault_state.request_captures).toHaveLength(1);
+    const capture = state.fault_state.request_captures[0]!;
+    const outbound = JSON.parse(capture.body);
+    expect(Object.keys(outbound).sort()).toEqual([
+      'allowedOpaqueHandles',
+      'allowedTools',
+      'locale',
+      'reconstructedQuery',
+    ]);
+    expect(JSON.stringify(outbound.reconstructedQuery).length).toBeLessThanOrEqual(6000);
+    expect(capture.header_names).not.toContain('cookie');
+    expect(capture.header_names).not.toContain('authorization');
+    expect(capture.body).not.toContain('Ver requisitos de citas');
+    for (const value of [
+      patient.email,
+      patient.accountId,
+      patient.cookieHeader,
+      patient.csrfToken,
+    ]) {
+      expect(capture.body).not.toContain(value);
+      expect(logs.join('')).not.toContain(value);
+    }
+    expect(logs.length).toBeGreaterThan(0);
+  });
 
   it('redacts GEMINI_API_KEY, AI_ASSISTANT_INTERNAL_SECRET, hra_sid, userMessage, and DNI in Pino logs', () => {
     const sanitized = sanitizeLogValue({

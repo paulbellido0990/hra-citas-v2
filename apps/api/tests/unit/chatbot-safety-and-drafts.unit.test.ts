@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evaluatePrivacyAndReconstruct } from '../../src/modules/chatbot/chatbot-privacy-gate.js';
 import { FaqCatalogService } from '../../src/modules/chatbot/faq-catalog.service.js';
-
 describe('T023/T025 — UT-13 clinical boundary, anti-injection, positive privacy reconstruction & token gate', () => {
   it('UT-13: deterministically refuses clinical symptoms, diagnosis, medication, and mixed clinical+admin queries before any model call', () => {
     const clinicalInputs = [
@@ -118,4 +117,16 @@ describe('T023/T025 — UT-13 clinical boundary, anti-injection, positive privac
     expect(qu.pilotLanguageAvailable).toBe(false);
     expect(qu.items).toEqual([]);
   });
+});
+
+it('R1 implicit slot dates use America/Lima even after UTC midnight', () => {
+  const result = evaluatePrivacyAndReconstruct({
+    message: 'Ver cupos de cardiologia',
+    operationalMode: 'stub',
+    knownSpecialtyCodes: new Map([['cardiologia', 'CARDIOLOGIA']]),
+    now: new Date('2026-12-12T02:00:00.000Z'),
+  });
+  expect(result.kind).toBe('ALLOW_RECONSTRUCTED');
+  if (result.kind === 'ALLOW_RECONSTRUCTED')
+    expect(result.reconstructedQuery.validatedParams.fromDate).toBe('2026-12-11');
 });

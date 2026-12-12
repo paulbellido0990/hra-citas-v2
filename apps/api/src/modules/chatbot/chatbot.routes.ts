@@ -419,15 +419,6 @@ export function createChatbotRouter(deps: ChatbotRouterDeps): Router {
           );
           return;
         }
-        if (!handlers.queryMetrics) {
-          sendNoStoreJson(
-            res,
-            200,
-            { fromDate: parsed.data.fromDate, toDate: parsed.data.toDate, items: [] },
-            correlationId,
-          );
-          return;
-        }
         const query = handlers.queryMetrics;
         const result = await deps.authzDeps.prisma.$transaction(async (tx) => {
           const actor = { session: authReq.authSession! };
@@ -439,7 +430,12 @@ export function createChatbotRouter(deps: ChatbotRouterDeps): Router {
           `;
           if (!grants.length || !eligibleReportScope('diagnostics_read', roles))
             throw forbiddenAccess();
-          return query(parsed.data, tx);
+          return query
+            ? query(parsed.data, tx)
+            : {
+                status: 200,
+                body: { fromDate: parsed.data.fromDate, toDate: parsed.data.toDate, items: [] },
+              };
         });
         sendNoStoreJson(res, result.status, result.body, correlationId);
       } catch (err) {

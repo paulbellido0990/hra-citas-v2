@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import uuid
 
@@ -17,9 +19,67 @@ from app.main import create_app
 TEST_SECRET = "7a6b5c4d3e2f1098a7b6c5d4e3f21098a7b6c5d4e3f21098a7b6c5d4e3f21098"  # noqa: S105
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("receiver_offset_ms", [-2000, 0, 2000])
+async def test_independent_clocks_causal_anchor_bounds_real_sender_budget(
+    receiver_offset_ms: int,
+) -> None:
+    sender_wall_ms = 1_760_000_000_000
+    receiver = {"wall": (sender_wall_ms + receiver_offset_ms) / 1000, "mono": 1000.0}
+    guard = InternalAuthGuard(
+        secret=TEST_SECRET,
+        wall_clock=lambda: receiver["wall"],
+        monotonic_clock=lambda: receiver["mono"],
+        quarantine_seconds=0,
+    )
+    nonce = str(uuid.uuid4())
+    signature = hmac.new(
+        TEST_SECRET.encode(), f"HRA_AI_ANCHOR_V1\n{nonce}".encode(), hashlib.sha256
+    ).hexdigest()
+    assert guard.issue_dispatch_anchor(nonce, signature)
+    # Health response transit + sender queue + turn transit. Local drift stays zero.
+    receiver["mono"] += 3
+    receiver["wall"] += 3
+    result = await guard.verify(
+        method="POST",
+        path="/internal/v1/ai/turn",
+        raw_headers=_signed_headers(body=b"{}", ts_ms=sender_wall_ms, nonce=nonce),
+        raw_body=b"{}",
+    )
+    assert result.ok and result.local_deadline_mono_ms is not None
+    assert guard.remaining_sdk_timeout_ms(result.local_deadline_mono_ms) <= 5000
+    receiver["mono"] += 1.5
+    receiver["wall"] += 1.5
+    assert guard.remaining_sdk_timeout_ms(result.local_deadline_mono_ms) <= 3500
+
+
+@pytest.mark.asyncio
+async def test_missing_anchor_restart_and_stale_anchor_fail_closed() -> None:
+    clock = {"wall": 1_760_000_000.0, "mono": 1000.0}
+    guard = InternalAuthGuard(
+        secret=TEST_SECRET,
+        wall_clock=lambda: clock["wall"],
+        monotonic_clock=lambda: clock["mono"],
+        quarantine_seconds=0,
+    )
+    headers = _signed_headers(body=b"{}", ts_ms=int(clock["wall"] * 1000))
+    result = await guard.verify(
+        method="POST", path="/internal/v1/ai/turn", raw_headers=headers, raw_body=b"{}"
+    )
+    assert not result.ok and result.code == "INTERNAL_CLOCK_ANOMALY"
+    headers = _signed_headers(guard=guard, body=b"{}", ts_ms=int(clock["wall"] * 1000))
+    clock["mono"] += 11
+    clock["wall"] += 11
+    result = await guard.verify(
+        method="POST", path="/internal/v1/ai/turn", raw_headers=headers, raw_body=b"{}"
+    )
+    assert not result.ok
+
+
 def _signed_headers(
     *,
     body: bytes,
+    guard: InternalAuthGuard | None = None,
     ts_ms: int,
     budget_ms: int = 8000,
     deadline_epoch_ms: int | None = None,
@@ -28,6 +88,11 @@ def _signed_headers(
     secret: str = TEST_SECRET,
 ) -> list[tuple[str, str]]:
     n = nonce or str(uuid.uuid4())
+    if guard:
+        signature = hmac.new(
+            secret.encode(), f"HRA_AI_ANCHOR_V1\n{n}".encode(), hashlib.sha256
+        ).hexdigest()
+        guard.issue_dispatch_anchor(n, signature)
     ts_s = str(ts_ms // 1000)
     dl_ms = str(deadline_epoch_ms if deadline_epoch_ms is not None else ts_ms + budget_ms)
     sig = compute_internal_signature(
@@ -65,7 +130,7 @@ async def test_startup_quarantine_and_valid_hmac_with_local_monotonic_deadline()
     res_q = await guard.verify(
         method="POST",
         path="/internal/v1/ai/turn",
-        raw_headers=_signed_headers(body=body, ts_ms=int(clock["wall"] * 1000)),
+        raw_headers=_signed_headers(guard=guard, body=body, ts_ms=int(clock["wall"] * 1000)),
         raw_body=body,
     )
     assert not res_q.ok
@@ -79,7 +144,7 @@ async def test_startup_quarantine_and_valid_hmac_with_local_monotonic_deadline()
 
     # Valid request with 8000ms budget and 2500ms real transit delay
     sent_ts_ms = int((clock["wall"] - 2.5) * 1000)
-    headers = _signed_headers(body=body, ts_ms=sent_ts_ms, budget_ms=8000)
+    headers = _signed_headers(guard=guard, body=body, ts_ms=sent_ts_ms, budget_ms=8000)
     res_ok = await guard.verify(
         method="POST",
         path="/internal/v1/ai/turn",
@@ -124,7 +189,7 @@ async def test_clock_ahead_and_behind_never_extend_budget_and_reject_drift() -> 
     res_behind = await guard.verify(
         method="POST",
         path="/internal/v1/ai/turn",
-        raw_headers=_signed_headers(body=body, ts_ms=express_ts_ms, budget_ms=8000),
+        raw_headers=_signed_headers(guard=guard, body=body, ts_ms=express_ts_ms, budget_ms=8000),
         raw_body=body,
     )
     assert res_behind.ok and res_behind.local_deadline_mono_ms is not None
@@ -135,7 +200,7 @@ async def test_clock_ahead_and_behind_never_extend_budget_and_reject_drift() -> 
     res_expired = await guard.verify(
         method="POST",
         path="/internal/v1/ai/turn",
-        raw_headers=_signed_headers(body=body, ts_ms=expired_ts_ms, budget_ms=8000),
+        raw_headers=_signed_headers(guard=guard, body=body, ts_ms=expired_ts_ms, budget_ms=8000),
         raw_body=body,
     )
     assert not res_expired.ok
@@ -147,7 +212,9 @@ async def test_clock_ahead_and_behind_never_extend_budget_and_reject_drift() -> 
     res_drift = await guard.verify(
         method="POST",
         path="/internal/v1/ai/turn",
-        raw_headers=_signed_headers(body=body, ts_ms=int(clock["wall"] * 1000), budget_ms=8000),
+        raw_headers=_signed_headers(
+            guard=guard, body=body, ts_ms=int(clock["wall"] * 1000), budget_ms=8000
+        ),
         raw_body=body,
     )
     assert not res_drift.ok
@@ -170,7 +237,7 @@ async def test_duplicate_tampered_extended_deadline_and_replay_watermark() -> No
     ts_ms = int(clock["wall"] * 1000)
 
     # Duplicate X-Hra-Deadline-Epoch-Ms header -> 401
-    dup_headers = _signed_headers(body=body, ts_ms=ts_ms) + [
+    dup_headers = _signed_headers(guard=guard, body=body, ts_ms=ts_ms) + [
         ("X-Hra-Deadline-Epoch-Ms", str(ts_ms + 9000))
     ]
     res_dup = await guard.verify(
@@ -180,7 +247,7 @@ async def test_duplicate_tampered_extended_deadline_and_replay_watermark() -> No
 
     # Artificially extended deadline (deadline > ts*1000 + budget + 999) -> 400
     ext_headers = _signed_headers(
-        body=body, ts_ms=ts_ms, budget_ms=5000, deadline_epoch_ms=ts_ms + 9000
+        guard=guard, body=body, ts_ms=ts_ms, budget_ms=5000, deadline_epoch_ms=ts_ms + 9000
     )
     res_ext = await guard.verify(
         method="POST", path="/internal/v1/ai/turn", raw_headers=ext_headers, raw_body=body
@@ -188,7 +255,7 @@ async def test_duplicate_tampered_extended_deadline_and_replay_watermark() -> No
     assert not res_ext.ok and res_ext.status_code == 400
 
     # Replay detection on same nonce
-    valid_h = _signed_headers(body=body, ts_ms=ts_ms, budget_ms=6000)
+    valid_h = _signed_headers(guard=guard, body=body, ts_ms=ts_ms, budget_ms=6000)
     first = await guard.verify(
         method="POST", path="/internal/v1/ai/turn", raw_headers=valid_h, raw_body=body
     )
@@ -199,12 +266,12 @@ async def test_duplicate_tampered_extended_deadline_and_replay_watermark() -> No
     assert not second.ok and second.code == "INTERNAL_REPLAY_DETECTED"
 
     # Bounded capacity fail-closed (max_entries=2)
-    h2 = _signed_headers(body=body, ts_ms=ts_ms, budget_ms=6000)
+    h2 = _signed_headers(guard=guard, body=body, ts_ms=ts_ms, budget_ms=6000)
     res_h2 = await guard.verify(
         method="POST", path="/internal/v1/ai/turn", raw_headers=h2, raw_body=body
     )
     assert res_h2.ok
-    h3 = _signed_headers(body=body, ts_ms=ts_ms, budget_ms=6000)
+    h3 = _signed_headers(guard=guard, body=body, ts_ms=ts_ms, budget_ms=6000)
     res_full = await guard.verify(
         method="POST", path="/internal/v1/ai/turn", raw_headers=h3, raw_body=body
     )
@@ -214,7 +281,7 @@ async def test_duplicate_tampered_extended_deadline_and_replay_watermark() -> No
     # Evict legitimately after 100s -> _evicted_max_ts raised; deep rollback fails closed
     clock["wall"] += 100.0
     clock["mono"] += 100.0
-    h4 = _signed_headers(body=body, ts_ms=int(clock["wall"] * 1000), budget_ms=6000)
+    h4 = _signed_headers(guard=guard, body=body, ts_ms=int(clock["wall"] * 1000), budget_ms=6000)
     res_h4 = await guard.verify(
         method="POST", path="/internal/v1/ai/turn", raw_headers=h4, raw_body=body
     )
@@ -280,6 +347,13 @@ async def test_16kib_body_limit_and_signed_response_binding() -> None:
                 corr=corr,
             )
         )
+        anchor_sig = hmac.new(
+            TEST_SECRET.encode(), f"HRA_AI_ANCHOR_V1\n{nonce}".encode(), hashlib.sha256
+        ).hexdigest()
+        await client.get(
+            "/internal/v1/health",
+            headers={"X-Hra-Anchor-Nonce": nonce, "X-Hra-Anchor-Signature": anchor_sig},
+        )
         r200 = await client.post("/internal/v1/ai/turn", content=raw, headers=hdrs)
         assert r200.status_code == 200
         body_json = r200.json()
@@ -290,5 +364,6 @@ async def test_16kib_body_limit_and_signed_response_binding() -> None:
             nonce=nonce,
             dispatch_status=body_json["dispatchStatus"],
             raw_body=r200.content,
+            request_sha256=hashlib.sha256(raw).hexdigest(),
         )
         assert r200.headers.get("X-Hra-Internal-Response-Signature") == expected_resp_sig

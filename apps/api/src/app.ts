@@ -151,6 +151,7 @@ export interface CreateAppOptions {
   db: DatabaseContext;
   logger?: Logger;
   clock?: () => Date;
+  chatbotQuotaClock?: () => Date | undefined;
   mountApiRoutes?: (apiRouter: Router, services: AppServices) => void;
 }
 
@@ -576,10 +577,10 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     epochHandleRepo: chatbotEpochHandleRepo,
     draftRepo: chatbotDraftRepo,
     notificationSource,
-    clock,
+    clock: options.clock,
   });
   const chatbotFaqService = new FaqCatalogService();
-  const chatbotQuotaRepo = new ChatbotQuotaRepository(db.prisma);
+  const chatbotQuotaRepo = new ChatbotQuotaRepository(db.prisma, options.chatbotQuotaClock);
   const chatbotToolsExecutor = new ChatbotToolsExecutor(
     db.prisma,
     chatbotFaqService,
@@ -607,17 +608,24 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       epochHandleRepo: chatbotEpochHandleRepo,
       handlers: {
         listFaq: (input) => chatbotService.listFaq(input),
-        processTurn: ({ req, body, correlationId }) =>
-          chatbotService.processTurn({
-            session: req.authSession!,
-            rawSessionCookie:
-              typeof req.cookies?.[csrf.cookieNames.sessionCookieName] === 'string'
-                ? (req.cookies[csrf.cookieNames.sessionCookieName] as string)
-                : undefined,
-            ipAddress: req.ip,
-            body,
-            correlationId,
-          }),
+        processTurn: ({ req, body, correlationId }) => {
+          const work = () =>
+            chatbotService.processTurn({
+              session: req.authSession!,
+              rawSessionCookie:
+                typeof req.cookies?.[csrf.cookieNames.sessionCookieName] === 'string'
+                  ? (req.cookies[csrf.cookieNames.sessionCookieName] as string)
+                  : undefined,
+              ipAddress: req.ip,
+              body,
+              correlationId,
+            });
+          return db.resources
+            ? db.resources.scope('foreground', work, {
+                deadline: performance.now() + env.AI_ASSISTANT_TURN_TIMEOUT_MS,
+              })
+            : work();
+        },
         createCancellationDraft: ({ req, appointmentOpaqueHandle, correlationId }) =>
           chatbotConfirmationService.createCancellationDraft({
             session: req.authSession!,
@@ -637,16 +645,19 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       },
     }),
   );
-  if (options.mountApiRoutes) {
-    options.mountApiRoutes(apiRouter, services);
-  }
-
   const prefix = '/api/v1';
   app.use(prefix, apiRouter);
   const registry = createOperationRegistry([
     { router: app.router, prefix: '' },
     { router: apiRouter, prefix },
   ]);
+  // Synthetic guard probes share PRE_ROUTING and cannot add production metric series.
+  // Freeze the real operation registry before the test-only injection hook.
+  if (options.mountApiRoutes) {
+    if (env.NODE_ENV !== 'test')
+      throw new Error('Synthetic route injection requires NODE_ENV=test');
+    options.mountApiRoutes(apiRouter, services);
+  }
   const metrics = createMetrics(registry);
   const performanceTracker = createCachePerformanceTracker({
     instance: metrics.snapshot().instance,

@@ -631,6 +631,23 @@ components:
         pendingDraft:
           type: 'null'
 
+      oneOf:
+        - properties:
+            intentCode:
+              const: SECURITY_REJECTED
+            outcomeCode:
+              const: REFUSED_SECURITY
+        - properties:
+            intentCode:
+              const: PRIVACY_REFORMULATION
+            outcomeCode:
+              const: REFUSED_PRIVACY
+        - properties:
+            intentCode:
+              const: UNSUPPORTED_OPERATION
+            outcomeCode:
+              const: DENIED_AUTH
+
     FallbackTurnResponse:
       type: object
       additionalProperties: false
@@ -1240,6 +1257,9 @@ components:
             - REPORT_LIMIT_EXCEEDED
             - CHATBOT_QUOTA_UNAVAILABLE
             - RESOURCE_BUSY
+            - IDEMPOTENCY_CONFLICT
+            - UNSUPPORTED_SELF_SERVICE_MODALITY
+            - INTERNAL_SERVER_ERROR
         message:
           type: string
           maxLength: 400

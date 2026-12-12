@@ -41,6 +41,7 @@ def test_gemini_http_options_and_generate_config_enforce_spec012_invariants() ->
     adapter = GeminiModelAdapter(api_key="synthetic-test-key-not-real-0000")
     opts = adapter.build_http_options(9500)
     assert opts.timeout == 8000
+    assert opts.retry_options.attempts == 1
     assert opts.async_client_args is not None
     assert opts.async_client_args["follow_redirects"] is False
     assert isinstance(opts.async_client_args["transport"], httpx.AsyncHTTPTransport)
@@ -54,7 +55,7 @@ def test_gemini_http_options_and_generate_config_enforce_spec012_invariants() ->
     assert cfg.automatic_function_calling is not None
     assert cfg.automatic_function_calling.disable is True
     assert cfg.thinking_config is not None
-    assert cfg.thinking_config.thinking_budget == 0
+    assert cfg.thinking_config.thinking_level.value == "MINIMAL"
 
 
 @pytest.mark.asyncio
@@ -230,3 +231,111 @@ async def test_gemini_mock_transport_rejects_invalid_tool_calls_and_missing_usag
     assert exc5.value.status_code == 504
     assert exc5.value.code == "PROVIDER_TIMEOUT"
     assert exc5.value.dispatch_status == "DISPATCH_UNCERTAIN"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 503])
+async def test_sdk_retry_layers_send_exactly_one_attempt(status: int) -> None:
+    attempts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        return httpx.Response(status, json={"error": {"code": status, "message": "synthetic"}})
+
+    adapter = GeminiModelAdapter(
+        api_key="synthetic-test-key-not-real-0000",
+        httpx_async_transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(AdapterError):
+        await adapter.generate_turn(_sample_req(), effective_timeout_ms=1500)
+    assert len(attempts) == 1
+
+
+@pytest.mark.asyncio
+async def test_absolute_timeout_bounds_slow_transport_and_closes_it() -> None:
+    import asyncio
+    import time
+
+    class SlowTransport(httpx.AsyncBaseTransport):
+        calls = 0
+        closed = False
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            self.calls += 1
+            await asyncio.sleep(5)
+            return httpx.Response(200, json={})
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    transport = SlowTransport()
+    adapter = GeminiModelAdapter(
+        api_key="synthetic-test-key-not-real-0000", httpx_async_transport=transport
+    )
+    started = time.monotonic()
+    with pytest.raises(AdapterError) as error:
+        await adapter.generate_turn(_sample_req(), effective_timeout_ms=1100)
+    assert error.value.dispatch_status == "DISPATCH_UNCERTAIN"
+    assert time.monotonic() - started < 2
+    assert transport.calls == 1
+    assert transport.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("search_specialties", {"patientId": "foreign"}),
+        ("get_my_appointments", {"limit": True}),
+        ("get_my_appointments", {"limit": 11}),
+        ("search_available_slots", {"specialtyCode": "CARDIOLOGIA"}),
+        ("draft_appointment", {"slotOpaqueHandle": "slot_deadbeef", "modality": "SIS"}),
+        ("get_help_article", {"terms": ["arbitrary patient name"]}),
+    ],
+)
+async def test_mock_transport_rejects_invalid_arguments(name: str, args: dict) -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {"parts": [{"functionCall": {"name": name, "args": args}}]},
+                    }
+                ]
+            },
+        )
+
+    adapter = GeminiModelAdapter(
+        api_key="synthetic-test-key-not-real-0000",
+        httpx_async_transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(AdapterError) as error:
+        await adapter.generate_turn(_sample_req(), effective_timeout_ms=5000)
+    assert error.value.code == "PROVIDER_INVALID_RESPONSE"
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["SAFETY", "RECITATION", "OTHER", "MAX_TOKENS"])
+async def test_mock_transport_rejects_every_non_stop_finish(finish: str) -> None:
+    adapter = GeminiModelAdapter(
+        api_key="synthetic-test-key-not-real-0000",
+        httpx_async_transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"finishReason": finish, "content": {"parts": [{"text": "synthetic"}]}}
+                    ]
+                },
+            )
+        ),
+    )
+    with pytest.raises(AdapterError) as error:
+        await adapter.generate_turn(_sample_req(), effective_timeout_ms=5000)
+    assert error.value.code == "PROVIDER_INVALID_RESPONSE"

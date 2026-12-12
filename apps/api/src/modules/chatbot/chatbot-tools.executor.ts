@@ -1,3 +1,6 @@
+import { chatbotDb, chatbotTransaction } from './chatbot-sql-deadline.js';
+import { appointmentPermission } from '../appointments/appointment-authz.js';
+import { referralPermission } from '../referrals/referral-permissions.js';
 import type { PrismaClient } from '../../generated/prisma/client.js';
 import type { ValidatedSessionContext } from '../auth/session.service.js';
 import type { ChatbotEpochHandleRepository } from './chatbot-epoch-handle.repository.js';
@@ -32,11 +35,13 @@ export class ChatbotToolsExecutor {
   ) {}
 
   async loadActiveSpecialtyMap(): Promise<Map<string, string>> {
-    const rows = await this.prisma.specialty.findMany({
-      where: { isActive: true },
-      select: { code: true, name: true },
-      take: 100,
-    });
+    const rows = await chatbotTransaction(this.prisma, (tx) =>
+      tx.specialty.findMany({
+        where: { isActive: true },
+        select: { code: true, name: true },
+        take: 100,
+      }),
+    );
     const map = new Map<string, string>();
     for (const r of rows) {
       const normName = r.name
@@ -89,12 +94,15 @@ export class ChatbotToolsExecutor {
     }
 
     if (toolName === 'search_specialties') {
-      const page = await this.specialtyService.listActive(
-        { session },
-        {
-          search: typeof args.queryTerm === 'string' ? args.queryTerm : undefined,
-          limit: 30,
-        },
+      const page = await chatbotTransaction(this.prisma, (tx) =>
+        this.specialtyService.listActiveInTransaction(
+          tx,
+          { session },
+          {
+            search: typeof args.queryTerm === 'string' ? args.queryTerm : undefined,
+            limit: 30,
+          },
+        ),
       );
       return {
         allowed: true,
@@ -102,7 +110,7 @@ export class ChatbotToolsExecutor {
           kind: 'SPECIALTIES',
           items: page.items.map(({ id, code, name }) => ({ id, code, name })),
         },
-        procedureSource: 'Cat?logo de Especialidades Activas (Express / SPEC-002)',
+        procedureSource: 'Catálogo de Especialidades Activas (Express / SPEC-002)',
       };
     }
 
@@ -118,7 +126,7 @@ export class ChatbotToolsExecutor {
       const start = Date.parse(query.fromDate);
       const end = Date.parse(query.toDate ?? query.fromDate);
       if (end < start || end - start > 14 * 86_400_000) throw new Error('INVALID_DATE_RANGE');
-      const result = await this.prisma.$transaction(async (tx) => {
+      const result = await chatbotTransaction(this.prisma, async (tx) => {
         await authorizeInTransaction(tx, { session }, schedulingPermission.read, () => new Date(), {
           requireMfa: false,
         });
@@ -198,8 +206,17 @@ export class ChatbotToolsExecutor {
     }
 
     if (toolName === 'get_my_appointments') {
+      await chatbotTransaction(this.prisma, (tx) =>
+        authorizeInTransaction(
+          tx,
+          { session: freshSession },
+          appointmentPermission.readOwn,
+          () => new Date(),
+          { requireMfa: false },
+        ),
+      );
       const limit = typeof args.limit === 'number' ? Math.min(10, Math.max(1, args.limit)) : 10;
-      const link = await this.prisma.accountHospitalLink.findUnique({
+      const link = await chatbotDb(this.prisma).accountHospitalLink.findUnique({
         where: { accountId: freshSession.accountId },
         select: { hospitalRecordId: true },
       });
@@ -210,7 +227,7 @@ export class ChatbotToolsExecutor {
           procedureSource: 'Portal del Paciente — Citas Propias (Express / SPEC-004)',
         };
       }
-      const rows = await this.prisma.appointment.findMany({
+      const rows = await chatbotDb(this.prisma).appointment.findMany({
         where: { patientId: link.hospitalRecordId },
         orderBy: { createdAt: 'desc' },
         take: limit,
@@ -245,9 +262,7 @@ export class ChatbotToolsExecutor {
           startsAt: current.startsAt.toISOString(),
           modality: a.modality,
           status: a.state,
-          ticketCode: current.ticket?.id
-            ? `HRA-${current.ticket.id.slice(0, 8).toUpperCase()}`
-            : null,
+          ticketCode: current.ticket?.id ?? null,
           cancellable: a.state === 'CONFIRMED',
         });
       }
@@ -259,8 +274,17 @@ export class ChatbotToolsExecutor {
     }
 
     if (toolName === 'get_my_referrals') {
+      await chatbotTransaction(this.prisma, (tx) =>
+        authorizeInTransaction(
+          tx,
+          { session: freshSession },
+          referralPermission.readOwn,
+          () => new Date(),
+          { requireMfa: false },
+        ),
+      );
       const limit = typeof args.limit === 'number' ? Math.min(10, Math.max(1, args.limit)) : 10;
-      const link = await this.prisma.accountHospitalLink.findUnique({
+      const link = await chatbotDb(this.prisma).accountHospitalLink.findUnique({
         where: { accountId: freshSession.accountId },
         select: { hospitalRecordId: true },
       });
@@ -271,7 +295,7 @@ export class ChatbotToolsExecutor {
           procedureSource: 'Portal del Paciente — Referencias Propias (Express / SPEC-005)',
         };
       }
-      const rows = await this.prisma.referral.findMany({
+      const rows = await chatbotDb(this.prisma).referral.findMany({
         where: { patientId: link.hospitalRecordId },
         orderBy: { receivedAt: 'desc' },
         take: limit,

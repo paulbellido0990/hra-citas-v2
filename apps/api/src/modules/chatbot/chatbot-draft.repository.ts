@@ -1,3 +1,4 @@
+import { chatbotTransaction } from './chatbot-sql-deadline.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   ChatbotDraftOperation,
@@ -77,7 +78,7 @@ export class ChatbotDraftRepository {
     const paramsSha256 = sha256CanonicalJson(params.normalizedParams);
     const summarySha256 = sha256CanonicalJson(params.visibleSummary);
 
-    return this.prisma.$transaction(async (tx) => {
+    return chatbotTransaction(this.prisma, async (tx) => {
       await authorizeInTransaction(
         tx,
         { session: params.session },

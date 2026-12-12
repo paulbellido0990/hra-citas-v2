@@ -22,6 +22,7 @@ export function startServer(options?: CreateAppOptions): StartedServer {
     db,
     logger,
     clock: options?.clock,
+    chatbotQuotaClock: options?.chatbotQuotaClock,
   });
 
   const server = app.listen(env.API_PORT, env.API_HOST, () => {
@@ -41,7 +42,7 @@ export function startServer(options?: CreateAppOptions): StartedServer {
       options?.clock,
       services.notificationSource,
     )
-      .then(async () => {
+      .finally(async () => {
         await chatbotPurge.purgeExpiredOperationalData();
       })
       .catch(() => {

@@ -1680,15 +1680,18 @@ model ChatbotQuotaDaily {
 }
 
 model ChatbotQuotaDispatchLog {
-  leaseId        String?               @map("lease_id") @db.Uuid
+  leaseId        String?               @unique(map: "chatbot_quota_dispatch_log_lease_idx") @map("lease_id") @db.Uuid
   quotaDatePt    DateTime?             @map("quota_date_pt") @db.Date
   id             String                @id @db.Uuid
-  dispatchedAt   DateTime              @default(now()) @map("dispatched_at") @db.Timestamptz(6)
+  reservedAt     DateTime              @default(dbgenerated("clock_timestamp()")) @map("reserved_at") @db.Timestamptz(6)
+  authorizedUntil DateTime?            @map("authorized_until") @db.Timestamptz(6)
+  dispatchedAt   DateTime?             @map("dispatched_at") @db.Timestamptz(6)
   reservedTokens Int                   @map("reserved_tokens")
   actualTokens   Int?                  @map("actual_tokens")
   dispatchStatus ChatbotDispatchStatus @default(DISPATCH_UNCERTAIN) @map("dispatch_status")
 
   @@index([dispatchedAt(sort: Desc)], map: "chatbot_quota_dispatch_log_dispatched_at_idx")
+  @@index([authorizedUntil], map: "chatbot_quota_authorized_until_idx")
   @@map("chatbot_quota_dispatch_log")
 }
 

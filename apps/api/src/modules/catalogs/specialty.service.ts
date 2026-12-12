@@ -233,6 +233,20 @@ export class SpecialtyService {
     });
   }
 
+  async listActiveInTransaction(
+    tx: Prisma.TransactionClient,
+    actor: AccessActor,
+    query: ActiveSpecialtiesQuery,
+  ) {
+    await authorizeInTransaction(tx, actor, CATALOG_READ_ACTIVE, this.clock);
+    return this.queryPage(tx, {
+      status: 'ACTIVE',
+      search: query.search,
+      cursor: query.cursor,
+      limit: query.limit,
+    });
+  }
+
   async listAdmin(
     actor: AccessActor,
     query: AdminSpecialtiesQuery,

@@ -26,11 +26,18 @@ export function trimEphemeralWindow(
   maxChars = MAX_UI_CONTEXT_CHARS,
 ): EphemeralChatMessage[] {
   const result: EphemeralChatMessage[] = [];
-  let total = 0;
+  let total = 2; // JSON array delimiters, including metadata in the retained context.
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!;
-    const len = msg.text.length;
-    if (total + len > maxChars && result.length > 0) {
+    const len = JSON.stringify(msg).length + (result.length > 0 ? 1 : 0);
+    if (total + len > maxChars) {
+      if (!result.length) {
+        const minimal = { id: msg.id, role: msg.role, text: msg.text };
+        while (JSON.stringify(minimal).length + 2 > maxChars && minimal.text.length) {
+          minimal.text = minimal.text.slice(0, Math.floor(minimal.text.length / 2));
+        }
+        if (JSON.stringify(minimal).length + 2 <= maxChars) result.push(minimal);
+      }
       break;
     }
     total += len;

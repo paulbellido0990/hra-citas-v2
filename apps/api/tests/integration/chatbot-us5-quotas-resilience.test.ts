@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ChatbotQuotaRepository } from '../../src/modules/chatbot/chatbot-quota.repository.js';
 import {
   LAB_ORIGIN,
@@ -6,6 +7,127 @@ import {
   type LabSession,
   type Spec012AiLab,
 } from '../support/spec012-ai-lab.js';
+
+it('R1 causal deadline also cancels a metrics SQL lock after the authenticated adapter response', async () => {
+  const lab = await startSpec012AiLab({ turnTimeoutMs: 3500, httpTimeoutMs: 2500 });
+  const blocker = await lab.db.pool.connect();
+  try {
+    const patient = await lab.createPatientSession('sql_deadline');
+    await blocker.query('BEGIN');
+    await blocker.query('LOCK TABLE chatbot_intent_metrics IN ACCESS EXCLUSIVE MODE');
+    const started = performance.now();
+    const response = await fetch(`${lab.api1Url}/api/v1/chatbot/turns`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: LAB_ORIGIN,
+        cookie: patient.cookieHeader,
+        'x-csrf-token': patient.csrfToken,
+      },
+      body: JSON.stringify({ message: 'Ver requisitos de citas' }),
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).outcomeCode).toBe('FALLBACK_TIMEOUT');
+    expect(performance.now() - started).toBeLessThan(4500);
+    const waiting = await blocker.query(
+      "SELECT 1 FROM pg_locks WHERE relation='chatbot_intent_metrics'::regclass AND NOT granted",
+    );
+    expect(waiting.rowCount).toBe(0);
+    expect(await lab.db.prisma.appointment.count()).toBe(0);
+  } finally {
+    await blocker.query('ROLLBACK');
+    blocker.release();
+    await lab.cleanup();
+  }
+}, 60_000);
+
+it('R1 causal HTTP: two distinct Express processes hold two effective calls and reject a third without SQL locks across I/O', async () => {
+  const lab = await startSpec012AiLab();
+  const pending: Array<Promise<Response>> = [];
+  try {
+    expect(lab.api1Pid).not.toBe(lab.api2Pid);
+    const patients = await Promise.all(
+      [0, 1, 2].map((i) => lab.createPatientSession(`parallel_${i}`)),
+    );
+    await lab.configureFault({ delay_ms: 2200 });
+    const send = (i: number) =>
+      fetch(`${i === 1 ? lab.api2Url : lab.api1Url}/api/v1/chatbot/turns`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: LAB_ORIGIN,
+          cookie: patients[i]!.cookieHeader,
+          'x-csrf-token': patients[i]!.csrfToken,
+        },
+        body: JSON.stringify({ message: 'Ver requisitos de citas' }),
+      });
+    pending.push(send(0), send(1));
+    const until = performance.now() + 5000;
+    while (
+      (await lab.db.prisma.chatbotConcurrencyLease.count({ where: { state: 'IN_FLIGHT' } })) !==
+        2 &&
+      performance.now() < until
+    )
+      await delay(10);
+    expect(
+      await lab.db.prisma.chatbotConcurrencyLease.count({ where: { state: 'IN_FLIGHT' } }),
+    ).toBe(2);
+    const denied = await send(2);
+    expect(denied.status).toBe(200);
+    expect((await denied.json()).outcomeCode).toBe('FALLBACK_CONCURRENCY');
+    for (const response of await Promise.all(pending)) {
+      expect(response.status).toBe(200);
+      expect((await response.json()).outcomeCode).toBe('SUCCESS');
+    }
+    expect(await lab.db.prisma.chatbotQuotaDispatchLog.count()).toBe(2);
+    expect(
+      await lab.db.prisma.chatbotConcurrencyLease.count({ where: { state: 'AVAILABLE' } }),
+    ).toBe(2);
+  } finally {
+    await Promise.allSettled(pending);
+    await lab.cleanup();
+  }
+}, 60_000);
+
+it.each([
+  { key: 'AI_ASSISTANT_RPM_LIMIT', value: '4' },
+  { key: 'AI_ASSISTANT_TPM_LIMIT', value: '19000' },
+  { key: 'AI_ASSISTANT_MAX_CONCURRENCY', value: '1' },
+])(
+  'R1 causal HTTP: replica discrepancy in $key prevents a second adapter dispatch',
+  async ({ key, value }) => {
+    const lab = await startSpec012AiLab({ replica2QuotaOverrides: { [key]: value } });
+    try {
+      const patients = await Promise.all(
+        [0, 1].map((i) => lab.createPatientSession(`limits_${i}`)),
+      );
+      for (const [i, url] of [lab.api1Url, lab.api2Url].entries()) {
+        const response = await fetch(`${url}/api/v1/chatbot/turns`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: LAB_ORIGIN,
+            cookie: patients[i]!.cookieHeader,
+            'x-csrf-token': patients[i]!.csrfToken,
+          },
+          body: JSON.stringify({ message: 'Ver requisitos de citas' }),
+        });
+        expect(response.status).toBe(200);
+        expect((await response.json()).outcomeCode).toBe(i === 0 ? 'SUCCESS' : 'FALLBACK_ERROR');
+      }
+      expect(await lab.db.prisma.chatbotQuotaDispatchLog.count()).toBe(1);
+      const capture = await fetch(`${lab.fastApiUrl}/__harness/control`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect((await capture.json()).fault_state.request_captures).toHaveLength(1);
+    } finally {
+      await lab.cleanup();
+    }
+  },
+  60_000,
+);
 
 describe('T035/T037 — US5 Q3 quotas (5/5m, 20 RPD PT/DST, 60s rolling RPM/TPM), UNCERTAIN leases & core continuity', () => {
   let lab: Spec012AiLab;
@@ -23,8 +145,8 @@ describe('T035/T037 — US5 Q3 quotas (5/5m, 20 RPD PT/DST, 60s rolling RPM/TPM)
   it('enforces rolling 60s RPM/TPM across :59/:00 boundary, immutable daily_limit mismatch fail-closed, and America/Los_Angeles DST day switch', async () => {
     const repo = new ChatbotQuotaRepository(lab.db.prisma);
 
-    // 1. Reserve at 2026-11-01T06:59:55Z (PST/PDT boundary day in America/Los_Angeles)
-    const t1 = new Date('2026-11-01T06:59:55.000Z');
+    // 1. Reserve at 2026-11-01T06:59:40Z (PST/PDT boundary day in America/Los_Angeles)
+    const t1 = new Date('2026-11-01T06:59:40.000Z');
     const r1 = await repo.reserveBeforeDispatch({
       dailyLimit: 20,
       rpmLimit: 2,

@@ -1,3 +1,10 @@
+import {
+  chatbotTransaction,
+  withChatbotDeadline,
+  ChatbotDeadlineExceeded,
+} from './chatbot-sql-deadline.js';
+import { authorizeSessionInTransaction } from '../access-control/transactional-authz.js';
+import { HttpError } from '../../shared/http/errors.js';
 import { hostname } from 'node:os';
 import type { AppEnv } from '../../config/env.js';
 import {
@@ -64,6 +71,14 @@ export class ChatbotService {
     return { status: 200, body };
   }
 
+  private async recordDecisionAudit(
+    input: Parameters<AuditRepository['recordNonSuccessForDecision']>[0],
+  ): Promise<void> {
+    await chatbotTransaction(this.deps.prisma, async (tx) => {
+      await this.deps.auditRepository.recordNonSuccessInTransaction(tx, input);
+    });
+  }
+
   private async recordAnonymizedMetric(params: {
     intentCode: ChatbotIntentCode;
     operationalMode: ChatbotOperationalMode;
@@ -76,7 +91,8 @@ export class ChatbotService {
     thoughtsTokens?: number;
   }): Promise<void> {
     try {
-      await this.deps.prisma.$executeRaw`
+      await chatbotTransaction(this.deps.prisma, async (tx) => {
+        await tx.$executeRaw`
         INSERT INTO chatbot_intent_metrics (
           metric_date_utc,
           intent_code,
@@ -112,7 +128,9 @@ export class ChatbotService {
           output_tokens = chatbot_intent_metrics.output_tokens + EXCLUDED.output_tokens,
           thoughts_tokens = chatbot_intent_metrics.thoughts_tokens + EXCLUDED.thoughts_tokens
       `;
-    } catch {
+      });
+    } catch (error) {
+      if (error instanceof ChatbotDeadlineExceeded) throw error;
       // Never leak metrics storage failure as PII or block fallback
     }
   }
@@ -145,19 +163,46 @@ export class ChatbotService {
     };
   }
 
-  async processTurn(params: {
-    session: ValidatedSessionContext;
-    rawSessionCookie: string | undefined;
-    ipAddress?: string | null;
-    body: {
-      message: string;
-      locale: FaqLocale;
-      externalProviderOptIn: boolean;
-      selectedOpaqueHandles?: string[];
-    };
-    correlationId: string;
-  }): Promise<{ status: number; body: unknown; retryAfterSeconds?: number }> {
-    const startedMono = performance.now();
+  async processTurn(
+    params: Parameters<ChatbotService['processTurnWork']>[0],
+  ): Promise<{ status: number; body: unknown; retryAfterSeconds?: number }> {
+    const deadline = performance.now() + this.deps.env.AI_ASSISTANT_TURN_TIMEOUT_MS;
+    try {
+      return await withChatbotDeadline(deadline, () => this.processTurnWork(params, deadline));
+    } catch (error) {
+      if (error instanceof HttpError && [401, 403, 404, 409, 422].includes(error.statusCode))
+        throw error;
+      return {
+        status: 200,
+        body: this.buildFallbackResponse({
+          outcomeCode:
+            error instanceof ChatbotDeadlineExceeded || performance.now() >= deadline
+              ? 'FALLBACK_TIMEOUT'
+              : 'FALLBACK_ERROR',
+          locale: params.body.locale,
+          message:
+            'El turno no tiene un resultado vigente verificado. Puede usar los formularios tradicionales.',
+        }),
+      };
+    }
+  }
+
+  private async processTurnWork(
+    params: {
+      session: ValidatedSessionContext;
+      rawSessionCookie: string | undefined;
+      ipAddress?: string | null;
+      body: {
+        message: string;
+        locale: FaqLocale;
+        externalProviderOptIn: boolean;
+        selectedOpaqueHandles?: string[];
+      };
+      correlationId: string;
+    },
+    deadline: number,
+  ): Promise<{ status: number; body: unknown; retryAfterSeconds?: number }> {
+    const startedMono = deadline - this.deps.env.AI_ASSISTANT_TURN_TIMEOUT_MS;
     const { session, body, correlationId } = params;
     const configuredMode = this.deps.env.AI_ASSISTANT_MODE;
     const metricMode: ChatbotOperationalMode =
@@ -197,7 +242,7 @@ export class ChatbotService {
     });
 
     if (gate.kind === 'CLINICAL_REFUSAL') {
-      await this.deps.auditRepository.recordNonSuccessForDecision({
+      await this.recordDecisionAudit({
         action: AuditAction.CHATBOT_CLINICAL_REFUSAL,
         outcome: AuditOutcome.DENIED,
         targetResource: 'chatbot',
@@ -236,7 +281,7 @@ export class ChatbotService {
     }
 
     if (gate.kind === 'SECURITY_REFUSAL') {
-      await this.deps.auditRepository.recordNonSuccessForDecision({
+      await this.recordDecisionAudit({
         action: AuditAction.CHATBOT_SECURITY_REFUSAL,
         outcome: AuditOutcome.DENIED,
         targetResource: 'chatbot',
@@ -345,7 +390,7 @@ export class ChatbotService {
           : reservation.reason === 'QUOTA_EXCEEDED'
             ? 'FALLBACK_QUOTA'
             : 'FALLBACK_ERROR';
-      await this.deps.auditRepository.recordNonSuccessForDecision({
+      await this.recordDecisionAudit({
         action:
           reservation.reason === 'QUOTA_EXCEEDED'
             ? AuditAction.CHATBOT_QUOTA_EXCEEDED
@@ -394,6 +439,7 @@ export class ChatbotService {
         allowedTools,
       },
       correlationId,
+      turnDeadlineMono: startedMono + this.deps.env.AI_ASSISTANT_TURN_TIMEOUT_MS,
       remainingTurnBudgetMs:
         this.deps.env.AI_ASSISTANT_TURN_TIMEOUT_MS - (performance.now() - startedMono),
     });
@@ -409,7 +455,7 @@ export class ChatbotService {
     });
 
     if (leaseOutcome === 'UNCERTAIN') {
-      await this.deps.auditRepository.recordNonSuccessForDecision({
+      await this.recordDecisionAudit({
         action: AuditAction.CHATBOT_LEASE_UNCERTAIN,
         outcome: AuditOutcome.FAILED,
         targetResource: 'chatbot',
@@ -447,115 +493,125 @@ export class ChatbotService {
       };
     }
 
-    // 8. Execute proposed tool in Express (reauthorizing session on private reads/drafts)
-    const adapterBody = callResult.body;
-    const reauthorizeSession = async (): Promise<ValidatedSessionContext | null> => {
-      if (!params.rawSessionCookie) return null;
-      const recheck = await this.deps.sessionService.validateSession({
-        rawToken: params.rawSessionCookie,
-        touchActivity: false,
-        correlationId,
-      });
-      if (!recheck.valid || recheck.session.sessionId !== session.sessionId) {
-        return null;
-      }
-      const currentEpoch = await this.deps.epochHandleRepo.getCurrentEpoch(session.sessionId);
-      if (currentEpoch !== sessionEpoch) {
-        return null;
-      }
-      return recheck.session;
-    };
-
-    let authoritativeResult: Record<string, unknown> | null = null;
-    let pendingDraft: Record<string, unknown> | null = null;
-    let procedureSource: string | null = null;
-    let toolCalls = 0;
-
-    if (adapterBody.proposedToolCall) {
-      toolCalls = 1;
-      const exec = await this.deps.toolsExecutor.executeTool({
-        toolName: adapterBody.proposedToolCall.name,
-        args: adapterBody.proposedToolCall.arguments,
-        session,
-        sessionEpoch,
-        locale: body.locale,
-        reauthorizeSession,
-        createBookingDraft: this.deps.createBookingDraft,
-      });
-      if (!exec.allowed) {
-        await this.deps.auditRepository.recordNonSuccessForDecision({
-          action: AuditAction.CHATBOT_TOOL_DENIED,
-          outcome: AuditOutcome.DENIED,
-          targetResource: 'chatbot',
-          actorAccountId: session.accountId,
-          reasonCode: exec.deniedCode ?? 'FORBIDDEN',
-          ipAddress: params.ipAddress,
-          correlationId,
-          metadata: { scope: 'patient_portal' },
-        });
+    return chatbotTransaction(this.deps.prisma, async (tx) => {
+      // 8. Execute proposed tool in Express (reauthorizing session on private reads/drafts)
+      const adapterBody = callResult.body;
+      const reauthorizeSession = async (): Promise<ValidatedSessionContext | null> => {
+        const roles = await authorizeSessionInTransaction(tx, { session }, () => new Date());
+        const currentEpoch = await this.deps.epochHandleRepo.lockAndGetEpoch(tx, session.sessionId);
+        return currentEpoch === sessionEpoch ? { ...session, roles } : null;
+      };
+      if (!(await reauthorizeSession()))
         return {
-          status: exec.deniedCode === 'UNAUTHENTICATED' ? 401 : 403,
+          status: 401,
           body: {
-            code: exec.deniedCode ?? 'FORBIDDEN',
-            message: 'Autorización revocada o permiso insuficiente para ejecutar la herramienta.',
+            code: 'UNAUTHENTICATED',
+            message: 'El contexto fue invalidado durante el turno.',
             correlationId,
           },
         };
-      }
-      authoritativeResult = exec.authoritativeResult;
-      pendingDraft = exec.pendingDraft ?? null;
-      procedureSource = exec.procedureSource;
-    }
 
-    if (!(await reauthorizeSession()))
-      return {
-        status: 401,
-        body: {
-          code: 'UNAUTHENTICATED',
-          message: 'Sesi?n invalidada durante el turno.',
-          correlationId,
-        },
-      };
-    if (adapterBody.intentCode === 'UNKNOWN' || (!authoritativeResult && !pendingDraft))
+      let authoritativeResult: Record<string, unknown> | null = null;
+      let pendingDraft: Record<string, unknown> | null = null;
+      let procedureSource: string | null = null;
+      let toolCalls = 0;
+
+      if (adapterBody.proposedToolCall) {
+        toolCalls = 1;
+        const exec = await this.deps.toolsExecutor.executeTool({
+          toolName: adapterBody.proposedToolCall.name,
+          args: adapterBody.proposedToolCall.arguments,
+          session,
+          sessionEpoch,
+          locale: body.locale,
+          reauthorizeSession,
+          createBookingDraft: this.deps.createBookingDraft,
+        });
+        if (!exec.allowed) {
+          await this.recordDecisionAudit({
+            action: AuditAction.CHATBOT_TOOL_DENIED,
+            outcome: AuditOutcome.DENIED,
+            targetResource: 'chatbot',
+            actorAccountId: session.accountId,
+            reasonCode: exec.deniedCode ?? 'FORBIDDEN',
+            ipAddress: params.ipAddress,
+            correlationId,
+            metadata: { scope: 'patient_portal' },
+          });
+          return {
+            status: exec.deniedCode === 'UNAUTHENTICATED' ? 401 : 403,
+            body: {
+              code: exec.deniedCode ?? 'FORBIDDEN',
+              message: 'Autorización revocada o permiso insuficiente para ejecutar la herramienta.',
+              correlationId,
+            },
+          };
+        }
+        authoritativeResult = exec.authoritativeResult;
+        pendingDraft = exec.pendingDraft ?? null;
+        procedureSource = exec.procedureSource;
+      }
+
+      if (!(await reauthorizeSession()))
+        return {
+          status: 401,
+          body: {
+            code: 'UNAUTHENTICATED',
+            message: 'Sesión invalidada durante el turno.',
+            correlationId,
+          },
+        };
+      if (adapterBody.intentCode === 'UNKNOWN' || (!authoritativeResult && !pendingDraft))
+        return {
+          status: 200,
+          body: this.buildFallbackResponse({
+            outcomeCode: 'FALLBACK_ERROR',
+            locale: body.locale,
+            message: 'No hay un resultado verificado. Puede usar los formularios tradicionales.',
+          }),
+        };
+
+      await this.recordAnonymizedMetric({
+        intentCode: adapterBody.intentCode,
+        operationalMode: adapterBody.operationalMode === 'gemini' ? 'GEMINI' : 'STUB',
+        outcomeCode: 'SUCCESS',
+        usageEstimated: adapterBody.usage.usageEstimated,
+        toolCalls,
+        latencyMs: performance.now() - startedMono,
+        promptTokens: adapterBody.usage.promptTokens,
+        outputTokens: adapterBody.usage.outputTokens,
+        thoughtsTokens: adapterBody.usage.thoughtsTokens,
+      });
+
+      if (!(await reauthorizeSession()))
+        return {
+          status: 401,
+          body: {
+            code: 'UNAUTHENTICATED',
+            message: 'La sesion fue invalidada antes de entregar el resultado.',
+            correlationId,
+          },
+        };
+
       return {
         status: 200,
-        body: this.buildFallbackResponse({
-          outcomeCode: 'FALLBACK_ERROR',
-          locale: body.locale,
-          message: 'No hay un resultado verificado. Puede usar los formularios tradicionales.',
-        }),
+        body: {
+          operationalMode: adapterBody.operationalMode,
+          intentCode: adapterBody.intentCode,
+          outcomeCode: 'SUCCESS',
+          message: pendingDraft
+            ? 'Revise el resumen. La operación requiere su confirmación explícita.'
+            : 'Consulta administrativa procesada con datos verificados de Express.',
+          administrativeNotice:
+            'Asistencia administrativa automatizada (modo stub determinista; datos sintéticos).',
+          fallbackActivated: false,
+          clinicalRefusal: false,
+          procedureSource,
+          traditionalFormLinks: TRADITIONAL_LINKS,
+          authoritativeResult,
+          pendingDraft,
+        },
       };
-
-    await this.recordAnonymizedMetric({
-      intentCode: adapterBody.intentCode,
-      operationalMode: adapterBody.operationalMode === 'gemini' ? 'GEMINI' : 'STUB',
-      outcomeCode: 'SUCCESS',
-      usageEstimated: adapterBody.usage.usageEstimated,
-      toolCalls,
-      latencyMs: performance.now() - startedMono,
-      promptTokens: adapterBody.usage.promptTokens,
-      outputTokens: adapterBody.usage.outputTokens,
-      thoughtsTokens: adapterBody.usage.thoughtsTokens,
     });
-
-    return {
-      status: 200,
-      body: {
-        operationalMode: adapterBody.operationalMode,
-        intentCode: adapterBody.intentCode,
-        outcomeCode: 'SUCCESS',
-        message: pendingDraft
-          ? 'Revise el resumen. La operaci?n requiere su confirmaci?n expl?cita.'
-          : 'Consulta administrativa procesada con datos verificados de Express.',
-        administrativeNotice:
-          'Asistencia administrativa automatizada (modo stub determinista; datos sintéticos).',
-        fallbackActivated: false,
-        clinicalRefusal: false,
-        procedureSource,
-        traditionalFormLinks: TRADITIONAL_LINKS,
-        authoritativeResult,
-        pendingDraft,
-      },
-    };
   }
 }

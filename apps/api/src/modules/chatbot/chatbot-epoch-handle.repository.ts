@@ -1,3 +1,4 @@
+import { chatbotDb, chatbotTransaction } from './chatbot-sql-deadline.js';
 import { randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import type { ChatbotHandleResourceType } from '../../generated/prisma/client.js';
@@ -46,10 +47,12 @@ export class ChatbotEpochHandleRepository {
   }
 
   async getCurrentEpoch(sessionId: string): Promise<bigint> {
-    const row = await this.prisma.chatbotSessionEpoch.findUnique({
-      where: { sessionId },
-      select: { epoch: true },
-    });
+    const row = await chatbotTransaction(this.prisma, (tx) =>
+      tx.chatbotSessionEpoch.findUnique({
+        where: { sessionId },
+        select: { epoch: true },
+      }),
+    );
     return row?.epoch ?? 1n;
   }
 
@@ -58,7 +61,7 @@ export class ChatbotEpochHandleRepository {
    * (purging `params_json = NULL`), and deletes all opaque handles for the session.
    */
   async incrementEpochAndClearSession(sessionId: string): Promise<bigint> {
-    return this.prisma.$transaction(async (tx) => {
+    return chatbotTransaction(this.prisma, async (tx) => {
       const current = await this.lockAndGetEpoch(tx, sessionId);
       const next = current + 1n;
       await tx.$executeRaw`
@@ -89,7 +92,7 @@ export class ChatbotEpochHandleRepository {
     resourceType: ChatbotHandleResourceType;
     resourceId: string;
   }): Promise<string | null> {
-    return this.prisma.$transaction(async (tx) => {
+    return chatbotTransaction(this.prisma, async (tx) => {
       const currentEpoch = await this.lockAndGetEpoch(tx, params.sessionId);
       if (currentEpoch !== params.expectedEpoch) {
         return null;
@@ -137,7 +140,7 @@ export class ChatbotEpochHandleRepository {
     if (!/^(slot|appt|ref)_[0-9a-f]{8}$/.test(params.handleToken)) {
       return null;
     }
-    const rows = await this.prisma.$queryRaw<
+    const rows = await chatbotDb(this.prisma).$queryRaw<
       Array<{
         handle_token: string;
         resource_type: ChatbotHandleResourceType;

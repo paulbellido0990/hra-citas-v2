@@ -137,6 +137,7 @@ function stripAccents(raw: string): string {
 }
 
 export interface PrivacyGateInput {
+  now?: Date;
   message: string;
   selectedOpaqueHandles?: string[];
   knownSpecialtyCodes?: Map<string, string>;
@@ -285,6 +286,16 @@ export function evaluatePrivacyAndReconstruct(input: PrivacyGateInput): PrivacyG
     };
   }
 
+  if (topic === 'SLOTS' && !validatedParams.fromDate) {
+    const parts = new Intl.DateTimeFormat('en', {
+      timeZone: 'America/Lima',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(input.now ?? new Date());
+    const part = (name: string) => parts.find((value) => value.type === name)!.value;
+    validatedParams.fromDate = `${part('year')}-${part('month')}-${part('day')}`;
+  }
   const reconstructedQuery: ReconstructedQueryPayload = {
     administrativeTopic: topic,
     normalizedTerms,

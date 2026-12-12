@@ -1,3 +1,4 @@
+import { chatbotContract } from '../support/chatbot-contract.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   LAB_ORIGIN,
@@ -70,6 +71,7 @@ describe('T038 — US6 anonymized metrics (requireMfa + diagnostics_read, <=31d,
         requestCount: number;
       }>;
     };
+    expect(chatbotContract('ChatbotMetricsResponse')(body)).toBe(true);
     expect(body.items.length).toBeGreaterThanOrEqual(1);
     expect(typeof body.items[0]!.usageEstimated).toBe('boolean');
     expect(JSON.stringify(body)).not.toContain(patient.email);

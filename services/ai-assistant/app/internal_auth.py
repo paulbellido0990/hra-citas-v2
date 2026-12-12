@@ -21,7 +21,7 @@ from app.config import (
 )
 
 INTERNAL_CANONICAL_VERSION = "HRA_AI_INTERNAL_V1"
-INTERNAL_RESPONSE_VERSION = "HRA_AI_INTERNAL_RESP_V1"
+INTERNAL_RESPONSE_VERSION = "HRA_AI_INTERNAL_RESP_V2"
 TIMESTAMP_TOLERANCE_SECONDS = 30
 NONCE_TTL_SECONDS = 65.0
 CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
@@ -101,6 +101,7 @@ def compute_response_signature(
     nonce: str,
     dispatch_status: str,
     raw_body: bytes,
+    request_sha256: str,
 ) -> str:
     """Authenticate internal FastAPI responses binding status, corr, nonce & dispatchStatus."""
     body_hash = hashlib.sha256(raw_body).hexdigest()
@@ -112,6 +113,7 @@ def compute_response_signature(
             nonce,
             dispatch_status,
             body_hash,
+            request_sha256,
         ]
     )
     return hmac.new(
@@ -169,6 +171,7 @@ class InternalAuthGuard:
         self._anchor_mono = self._started_mono
         self._anchor_wall = self._wall_clock()
         self._nonces: dict[str, tuple[float, int]] = {}
+        self._dispatch_anchors: dict[str, float] = {}
         self._evicted_max_ts: int | None = None
         self._lock = asyncio.Lock()
 
@@ -177,6 +180,28 @@ class InternalAuthGuard:
         drift_s = self._max_wall_drift_ms / 1000.0
         drift_safe_mono = self._anchor_mono + (wall_window_end + drift_s - self._anchor_wall)
         return max(now_mono + self._nonce_ttl_seconds, drift_safe_mono)
+
+    def issue_dispatch_anchor(self, nonce: str, signature: str) -> bool:
+        """Authenticated health round trip: anchor is local and precedes sender budget capture.
+
+        No cross-process clock comparison or synchronization assumption is needed.
+        Retain only a bounded set; missing/old evidence fails closed at dispatch.
+        """
+        expected = hmac.new(
+            self._secret.encode(), f"HRA_AI_ANCHOR_V1\n{nonce}".encode(), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(expected, signature) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", nonce
+        ):
+            return False
+        now = self._monotonic_clock()
+        self._dispatch_anchors = {
+            key: at for key, at in self._dispatch_anchors.items() if now - at <= 65
+        }
+        if nonce in self._dispatch_anchors or len(self._dispatch_anchors) >= MAX_REPLAY_ENTRIES:
+            return False
+        self._dispatch_anchors[nonce] = now
+        return True
 
     def _evict_expired_nonces(self, *, now_mono: float, now_wall: float) -> None:
         expired = [
@@ -317,11 +342,7 @@ class InternalAuthGuard:
                 )
 
             # Validate integer fields
-            if (
-                not ts_raw.isdigit()
-                or not budget_raw.isdigit()
-                or not deadline_raw.isdigit()
-            ):
+            if not ts_raw.isdigit() or not budget_raw.isdigit() or not deadline_raw.isdigit():
                 return InternalAuthResult(
                     ok=False,
                     status_code=400,
@@ -402,12 +423,24 @@ class InternalAuthGuard:
                     nonce=nonce_raw,
                 )
 
-            # Conservative remaining budget discounting real transit AND clock drift uncertainty.
-            # Never extend above budget_ms; if FastAPI wall clock is behind Express,
-            # `deadline_epoch_ms - arrival_wall_ms` could exceed `budget_ms`, so we cap by
-            # `budget_ms` and subtract observed local wall drift conservatively.
-            remaining_from_epoch = deadline_epoch_ms - arrival_wall_ms
-            remaining_at_arrival_ms = min(budget_ms, remaining_from_epoch) - drift_ms
+            # The authenticated health anchor was created BEFORE Express captures this
+            # signed budget/deadline. Subtract its full local monotonic age, including
+            # health response transit, sender wait, turn transit and validation.
+            # This is conservative even with independent clocks and constant offset.
+            anchor = self._dispatch_anchors.get(nonce_raw)
+            if anchor is None or now_mono < anchor or now_mono - anchor > 10:
+                return InternalAuthResult(
+                    ok=False,
+                    status_code=503,
+                    code="INTERNAL_CLOCK_ANOMALY",
+                    message="Falta evidencia temporal causal vigente.",
+                    correlation_id=corr,
+                    nonce=nonce_raw,
+                )
+            elapsed_upper_ms = math.ceil((now_mono - anchor) * 1000)
+            remaining_at_arrival_ms = min(
+                budget_ms - elapsed_upper_ms, deadline_epoch_ms - arrival_wall_ms
+            )
             if remaining_at_arrival_ms < MIN_SDK_DISPATCH_MS:
                 return InternalAuthResult(
                     ok=False,

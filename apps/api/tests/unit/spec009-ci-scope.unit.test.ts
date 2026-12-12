@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -8,6 +10,64 @@ const composePath = resolve(repoRoot, 'docker/docker-compose.spec009-test.yml');
 
 const PINNED_REDIS_IMAGE =
   'redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed';
+
+it('R1 executes the actual Bash classifier and ci-summary aggregation locally, including every failed/skipped/cancelled code dependency', () => {
+  const source = readFileSync(ciPath, 'utf8');
+  const patterns = [...source.matchAll(/grep -Eq '([^']+)'/g)].map((match) => match[1]!);
+  const codePattern = patterns.find((pattern) => pattern.includes('apps/'))!;
+  for (const [file, expected] of [
+    ['apps/api/src/modules/chatbot/chatbot.service.ts', 0],
+    ['services/ai-assistant/app/main.py', 0],
+    ['specs/012-ai-chatbot/contracts/chatbot-openapi.yaml', 0],
+    ['specs/012-ai-chatbot/quickstart.md', 1],
+  ] as const) {
+    expect(
+      spawnSync(
+        'bash',
+        ['-c', 'printf "%s\n" "$1" | grep -Eq "$2"', 'classifier', file, codePattern],
+        { encoding: 'utf8' },
+      ).status,
+    ).toBe(expected);
+  }
+  const yaml = createRequire(import.meta.url)('js-yaml') as { load: (value: string) => unknown };
+  const workflow = yaml.load(source) as { jobs: Record<string, { steps: Array<{ run: string }> }> };
+  const script = workflow.jobs['ci-summary']!.steps[0]!.run;
+  const base = {
+    DETECT_RESULT: 'success',
+    DOCS_CHANGED: 'true',
+    CODE_CHANGED: 'true',
+    DOCS_RESULT: 'success',
+    FAST_RESULT: 'success',
+    DNI_ADAPTER_RESULT: 'success',
+    AI_ASSISTANT_RESULT: 'success',
+    API_RESULT: 'success',
+    ISOLATED_RESULT: 'success',
+    E2E_RESULT: 'success',
+    SPEC010_RESULT: 'success',
+  };
+  const run = (values: Record<string, string>) => {
+    // Values are closed test literals; no shell interpolation of files, user data or credentials.
+    const assignments = Object.entries(values)
+      .map(([key, value]) => `${key}=${value}`)
+      .join('\n');
+    return spawnSync('bash', ['-c', `${assignments}\n${script}`], { encoding: 'utf8' });
+  };
+  expect(run(base).status).toBe(0);
+  for (const key of [
+    'FAST_RESULT',
+    'DNI_ADAPTER_RESULT',
+    'AI_ASSISTANT_RESULT',
+    'API_RESULT',
+    'ISOLATED_RESULT',
+    'E2E_RESULT',
+    'SPEC010_RESULT',
+  ]) {
+    for (const value of ['failure', 'cancelled', 'skipped'])
+      expect(run({ ...base, [key]: value }).status).toBe(1);
+  }
+  expect(run({ ...base, DETECT_RESULT: 'failure' }).status).toBe(1);
+  expect(run({ ...base, DOCS_RESULT: 'failure' }).status).toBe(1);
+});
 
 describe('T113/T114 SPEC-009 CI change classification and lane separation', () => {
   it('classifies doc-only paths without triggering heavy code/workspace or 2000 VU suites', () => {
