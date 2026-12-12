@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
+import { Link, Outlet, useLocation } from 'react-router';
 
 import { useAuth } from './AuthContext';
 import { ChatbotWidget } from '../features/chatbot/ChatbotWidget';
@@ -18,6 +18,7 @@ const NAVIGATION_ITEMS: ReadonlyArray<NavigationItem> = [
 
 export function Layout() {
   const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
   const { state } = useAuth();
   const sessionLabel =
     state.status === 'authenticated' || state.status === 'mfa-pending'
@@ -84,6 +85,43 @@ export function Layout() {
       : []),
     { to: '/login', label: sessionLabel, end: true },
   ];
+  const activeItem = navItems
+    .filter(
+      (item) =>
+        location.pathname === item.to ||
+        (item.to !== '/' && location.pathname.startsWith(item.to + '/')),
+    )
+    .sort((a, b) => b.to.length - a.to.length)[0];
+  const groups = [
+    {
+      label: 'Mi atención',
+      test: (to: string) =>
+        ['/mi-portal', '/mis-citas', '/mis-referencias', '/disponibilidad'].includes(to),
+    },
+    {
+      label: 'Gestión HRA',
+      test: (to: string) =>
+        to.startsWith('/admin/') &&
+        !to.includes('/reportes/') &&
+        !to.includes('/diagnostico') &&
+        !to.includes('/catalogos') &&
+        !to.includes('/politica'),
+    },
+    {
+      label: 'Reportes y seguimiento',
+      test: (to: string) => to.includes('/reportes/') || to.includes('/diagnostico'),
+    },
+    {
+      label: 'Configuración',
+      test: (to: string) => to.includes('/admin/catalogos') || to.includes('/politica'),
+    },
+    {
+      label: 'General',
+      test: (to: string) => ['/', '/accesibilidad', '/catalogos', '/login'].includes(to),
+    },
+  ]
+    .map((group) => ({ ...group, items: navItems.filter((item) => group.test(item.to)) }))
+    .filter((group) => group.items.length > 0);
   const mainRef = useRef<HTMLElement>(null);
   const previousPathnameRef = useRef(location.pathname);
 
@@ -115,37 +153,39 @@ export function Layout() {
         Saltar al contenido principal
       </a>
 
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-lg font-bold tracking-tight text-slate-900">HRA Citas V2</span>
-            <span className="inline-flex items-center rounded-full border border-sky-800 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-900">
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-[1480px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link
+            to="/"
+            className="flex min-h-11 items-center gap-3 rounded-lg font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-700"
+          >
+            <span
+              aria-hidden="true"
+              className="grid size-10 place-items-center rounded-xl bg-sky-950 text-lg text-white"
+            >
+              +
+            </span>
+            <span>
+              HRA Citas V2
+              <span className="block text-xs font-normal text-slate-600">
+                Atención administrativa
+              </span>
+            </span>
+          </Link>
+          <div className="flex items-center gap-2">
+            <span className="hidden rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950 sm:inline-flex">
               Entorno con datos sintéticos
             </span>
+            <button
+              type="button"
+              aria-expanded={menuOpen}
+              aria-controls="app-navigation"
+              onClick={() => setMenuOpen((open) => !open)}
+              className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 md:hidden"
+            >
+              {menuOpen ? 'Cerrar menú' : 'Abrir menú'}
+            </button>
           </div>
-
-          <nav aria-label="Navegación principal">
-            <ul className="flex flex-wrap items-center gap-2">
-              {navItems.map((item) => (
-                <li key={item.to}>
-                  <NavLink
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      [
-                        'inline-flex min-h-11 items-center rounded-md px-3.5 py-2 text-sm font-medium',
-                        isActive
-                          ? 'bg-sky-900 text-white'
-                          : 'bg-white text-slate-800 hover:bg-slate-100 hover:text-slate-950',
-                      ].join(' ')
-                    }
-                  >
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
         </div>
       </header>
 
@@ -153,14 +193,78 @@ export function Layout() {
         {routeAnnouncement}
       </div>
 
-      <main
-        id="main-content"
-        ref={mainRef}
-        tabIndex={-1}
-        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 outline-none sm:px-6 sm:py-10"
-      >
-        <Outlet />
-      </main>
+      <div className="mx-auto grid w-full max-w-[1480px] flex-1 gap-6 px-4 py-5 sm:px-6 md:grid-cols-[15.5rem_minmax(0,1fr)] md:gap-8 md:py-7">
+        <aside id="app-navigation" className={`${menuOpen ? 'block' : 'hidden'} min-w-0 md:block`}>
+          <nav
+            aria-label="Navegación principal"
+            className="rounded-2xl bg-slate-950 p-3 text-slate-100 shadow-sm md:sticky md:top-24 md:max-h-[calc(100vh-7rem)] md:overflow-y-auto"
+          >
+            <p className="px-3 py-3 text-xs font-medium tracking-wide text-slate-300">
+              SOLO DATOS SINTÉTICOS
+            </p>
+            {groups.map((group) => (
+              <details
+                key={group.label}
+                open
+                className="border-t border-slate-800 py-2 first:border-0"
+              >
+                <summary className="min-h-11 cursor-pointer rounded-lg px-3 py-3 text-xs font-semibold tracking-wide text-slate-300 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300">
+                  {group.label}
+                </summary>
+                <ul className="space-y-1">
+                  {group.items.map((item) => (
+                    <li key={item.to}>
+                      <Link
+                        to={item.to}
+                        onClick={() => setMenuOpen(false)}
+                        aria-current={activeItem?.to === item.to ? 'page' : undefined}
+                        className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 ${activeItem?.to === item.to ? 'bg-sky-100 text-sky-950' : 'text-slate-200 hover:bg-slate-800 hover:text-white'}`}
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          className="size-5 shrink-0"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d={
+                              item.to.includes('report') || item.to.includes('diagnostico')
+                                ? 'M4 20V10m6 10V4m6 16v-8m4 8H2'
+                                : item.to.includes('citas') ||
+                                    item.to.includes('programacion') ||
+                                    item.to.includes('disponibilidad')
+                                  ? 'M5 5h14v15H5zM8 3v4m8-4v4M5 10h14M8 14h3m-3 3h6'
+                                  : item.to.includes('referencia')
+                                    ? 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h5'
+                                    : 'M4 10l8-7 8 7v10h-6v-6h-4v6H4z'
+                            }
+                          />
+                        </svg>
+                        <span>{item.label}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ))}
+          </nav>
+        </aside>
+        <main
+          id="main-content"
+          ref={mainRef}
+          tabIndex={-1}
+          className="min-w-0 pb-20 outline-none md:pb-8"
+        >
+          <p className="mb-4 text-xs font-medium text-slate-500">
+            HRA / {activeItem?.label ?? 'Atención administrativa'}
+          </p>
+          <Outlet />
+        </main>
+      </div>
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-1 px-4 py-4 text-sm text-slate-700 sm:flex-row sm:items-center sm:justify-between sm:px-6">
