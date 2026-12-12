@@ -81,6 +81,31 @@ export function PatientPortalPage() {
           {summary?.simulationLabel ??
             'Entorno sintético del Hospital Regional de Ayacucho (HRA) — Solo datos ficticios de prueba.'}
         </p>
+        {isPatient && summary?.account.hasLinkedHospitalRecord && (
+          <nav
+            aria-label="Accesos directos del portal"
+            className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:flex sm:flex-wrap"
+          >
+            <Link
+              to="/disponibilidad"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sky-900 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-800"
+            >
+              Reservar cita
+            </Link>
+            <Link
+              to="/mis-citas"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+            >
+              Mis citas y tickets
+            </Link>
+            <Link
+              to="/mis-referencias"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+            >
+              Mis referencias
+            </Link>
+          </nav>
+        )}
       </header>
 
       {state.status === 'checking' && (
@@ -162,190 +187,6 @@ export function PatientPortalPage() {
 
       {isPatient && summary && (
         <div className="space-y-6">
-          <section
-            aria-labelledby="portal-profile-heading"
-            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <h2 id="portal-profile-heading" className="text-lg font-bold text-slate-900">
-                Identificación y registro hospitalario HRA
-              </h2>
-              <span className="inline-flex items-center rounded-md border border-slate-400 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-900">
-                {summary.account.hasLinkedHospitalRecord
-                  ? 'Registro vinculado'
-                  : 'Sin registro vinculado'}
-              </span>
-            </div>
-
-            {summary.account.hasLinkedHospitalRecord && summary.hospitalRecord ? (
-              <div className="space-y-4">
-                <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
-                  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                      Titular
-                    </dt>
-                    <dd className="mt-1 font-semibold break-words text-slate-950">
-                      {summary.hospitalRecord.fullName}
-                    </dd>
-                  </div>
-                  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                      Historia clínica sintética HRA
-                    </dt>
-                    <dd className="mt-1 font-mono font-semibold break-all text-slate-950">
-                      {summary.hospitalRecord.hraHistoryCode}
-                    </dd>
-                  </div>
-                  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                      DNI sintético (enmascarado)
-                    </dt>
-                    <dd className="mt-1 font-mono font-semibold text-slate-950">
-                      {summary.hospitalRecord.maskedSyntheticDni}
-                    </dd>
-                  </div>
-                  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                      Correo verificado
-                    </dt>
-                    <dd className="mt-1 break-all text-slate-900">
-                      {summary.account.verifiedEmail}
-                    </dd>
-                  </div>
-                  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                      Procedencia del registro
-                    </dt>
-                    <dd className="mt-1 text-slate-900">
-                      {formatDataSourceLabel(summary.hospitalRecord.dataSource)}
-                    </dd>
-                  </div>
-                  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                      Fecha de registro / última corrección
-                    </dt>
-                    <dd className="mt-1 text-slate-900">
-                      {formatLimaDateTime(summary.hospitalRecord.dataRecordedAt)}
-                      {summary.hospitalRecord.lastCorrectedAt
-                        ? ` · Corregido: ${formatLimaDateTime(summary.hospitalRecord.lastCorrectedAt)}`
-                        : ''}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="rounded-lg border border-amber-700 bg-amber-50 p-4 text-sm text-amber-950">
-                  <p className="font-bold">
-                    Cobertura SIS simulada: {summary.hospitalRecord.sisCoverage.label}
-                  </p>
-                  <p className="mt-1">{summary.hospitalRecord.sisCoverage.simulationDisclaimer}</p>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4 rounded-lg border border-amber-700 bg-amber-50 p-4 text-sm text-amber-950">
-                <p className="font-bold">Cuenta verificada sin registro hospitalario vinculado</p>
-                <p>{summary.linkingGuidance}</p>
-                <p>
-                  Correo verificado de tu cuenta:{' '}
-                  <strong className="break-all">{summary.account.verifiedEmail}</strong>
-                </p>
-                <div className="flex flex-wrap gap-3">
-                  <Link
-                    to="/catalogos"
-                    className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
-                  >
-                    Ver catálogos activos
-                  </Link>
-                  <Link
-                    to="/disponibilidad"
-                    className="inline-flex min-h-11 items-center rounded-md border border-slate-600 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-                  >
-                    Consultar disponibilidad
-                  </Link>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section
-            aria-labelledby="portal-activity-heading"
-            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
-          >
-            <h2 id="portal-activity-heading" className="text-lg font-bold text-slate-900">
-              Resumen de tus trámites en el HRA
-            </h2>
-
-            <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <dt className="text-xs font-semibold text-slate-700 uppercase">Citas totales</dt>
-                <dd className="mt-1 text-2xl font-bold text-slate-950">
-                  {summary.activity.totalAppointmentsCount}
-                </dd>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <dt className="text-xs font-semibold text-slate-700 uppercase">
-                  Afectaciones pendientes
-                </dt>
-                <dd className="mt-1 text-2xl font-bold text-slate-950">
-                  {summary.activity.pendingImpactsCount}
-                </dd>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <dt className="text-xs font-semibold text-slate-700 uppercase">
-                  Referencias activas
-                </dt>
-                <dd className="mt-1 text-2xl font-bold text-slate-950">
-                  {summary.activity.activeReferralsCount}
-                </dd>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <dt className="text-xs font-semibold text-slate-700 uppercase">
-                  Aceptadas sin cita / Por comprobar
-                </dt>
-                <dd className="mt-1 text-lg font-bold text-slate-950">
-                  {summary.activity.acceptedWithoutAppointmentCount} sin cita ·{' '}
-                  {summary.activity.pendingVerificationReferralsCount} por comprobar
-                </dd>
-              </div>
-            </dl>
-
-            <nav aria-label="Accesos directos del portal" className="flex flex-wrap gap-2">
-              <Link
-                to="/catalogos"
-                className="inline-flex min-h-11 items-center rounded-md border border-slate-400 bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-              >
-                Ver catálogos activos
-              </Link>
-              <Link
-                to="/disponibilidad"
-                className="inline-flex min-h-11 items-center rounded-md border border-slate-400 bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-              >
-                Ver disponibilidad
-              </Link>
-              {summary.account.hasLinkedHospitalRecord && (
-                <>
-                  <Link
-                    to="/reservar"
-                    className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-800"
-                  >
-                    Reservar cita
-                  </Link>
-                  <Link
-                    to="/mis-citas"
-                    className="inline-flex min-h-11 items-center rounded-md border border-slate-400 bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-                  >
-                    Mis citas y tickets
-                  </Link>
-                  <Link
-                    to="/mis-referencias"
-                    className="inline-flex min-h-11 items-center rounded-md border border-slate-400 bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-                  >
-                    Mis referencias
-                  </Link>
-                </>
-              )}
-            </nav>
-          </section>
-
           {summary.account.hasLinkedHospitalRecord && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <section
@@ -495,17 +336,172 @@ export function PatientPortalPage() {
             </div>
           )}
 
-          {summary.account.hasLinkedHospitalRecord && (
+          <section
+            aria-labelledby="portal-activity-heading"
+            className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
+          >
+            <h2 id="portal-activity-heading" className="text-lg font-bold text-slate-900">
+              Resumen de tus trámites en el HRA
+            </h2>
+
+            <dl className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <dt className="text-xs font-semibold text-slate-700 uppercase">Citas totales</dt>
+                <dd className="mt-1 text-2xl font-bold text-slate-950">
+                  {summary.activity.totalAppointmentsCount}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <dt className="text-xs font-semibold text-slate-700 uppercase">
+                  Afectaciones pendientes
+                </dt>
+                <dd className="mt-1 text-2xl font-bold text-slate-950">
+                  {summary.activity.pendingImpactsCount}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <dt className="text-xs font-semibold text-slate-700 uppercase">
+                  Referencias activas
+                </dt>
+                <dd className="mt-1 text-2xl font-bold text-slate-950">
+                  {summary.activity.activeReferralsCount}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <dt className="text-xs font-semibold text-slate-700 uppercase">
+                  Aceptadas sin cita / Por comprobar
+                </dt>
+                <dd className="mt-1 text-lg font-bold text-slate-950">
+                  {summary.activity.acceptedWithoutAppointmentCount} sin cita ·{' '}
+                  {summary.activity.pendingVerificationReferralsCount} por comprobar
+                </dd>
+              </div>
+            </dl>
+          </section>
+          <details
+            open={!summary.account.hasLinkedHospitalRecord}
+            className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+          >
+            <summary className="min-h-11 cursor-pointer py-2 font-semibold text-slate-900">
+              Tu identificación y registro hospitalario
+            </summary>
             <section
+              aria-labelledby="portal-profile-heading"
+              className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h2 id="portal-profile-heading" className="text-lg font-bold text-slate-900">
+                  Identificación y registro hospitalario HRA
+                </h2>
+                <span className="inline-flex items-center rounded-md border border-slate-400 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-900">
+                  {summary.account.hasLinkedHospitalRecord
+                    ? 'Registro vinculado'
+                    : 'Sin registro vinculado'}
+                </span>
+              </div>
+
+              {summary.account.hasLinkedHospitalRecord && summary.hospitalRecord ? (
+                <div className="space-y-4">
+                  <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+                        Titular
+                      </dt>
+                      <dd className="mt-1 font-semibold break-words text-slate-950">
+                        {summary.hospitalRecord.fullName}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+                        Historia clínica sintética HRA
+                      </dt>
+                      <dd className="mt-1 font-mono font-semibold break-all text-slate-950">
+                        {summary.hospitalRecord.hraHistoryCode}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+                        DNI sintético (enmascarado)
+                      </dt>
+                      <dd className="mt-1 font-mono font-semibold text-slate-950">
+                        {summary.hospitalRecord.maskedSyntheticDni}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+                        Correo verificado
+                      </dt>
+                      <dd className="mt-1 break-all text-slate-900">
+                        {summary.account.verifiedEmail}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+                        Procedencia del registro
+                      </dt>
+                      <dd className="mt-1 text-slate-900">
+                        {formatDataSourceLabel(summary.hospitalRecord.dataSource)}
+                      </dd>
+                    </div>
+                    <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
+                        Fecha de registro / última corrección
+                      </dt>
+                      <dd className="mt-1 text-slate-900">
+                        {formatLimaDateTime(summary.hospitalRecord.dataRecordedAt)}
+                        {summary.hospitalRecord.lastCorrectedAt
+                          ? ` · Corregido: ${formatLimaDateTime(summary.hospitalRecord.lastCorrectedAt)}`
+                          : ''}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="rounded-lg border border-amber-700 bg-amber-50 p-4 text-sm text-amber-950">
+                    <p className="font-bold">
+                      Cobertura SIS simulada: {summary.hospitalRecord.sisCoverage.label}
+                    </p>
+                    <p className="mt-1">
+                      {summary.hospitalRecord.sisCoverage.simulationDisclaimer}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 rounded-lg border border-amber-700 bg-amber-50 p-4 text-sm text-amber-950">
+                  <p className="font-bold">Cuenta verificada sin registro hospitalario vinculado</p>
+                  <p>{summary.linkingGuidance}</p>
+                  <p>
+                    Correo verificado de tu cuenta:{' '}
+                    <strong className="break-all">{summary.account.verifiedEmail}</strong>
+                  </p>
+                  <div className="flex flex-wrap gap-3">
+                    <Link
+                      to="/catalogos"
+                      className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
+                    >
+                      Ver catálogos activos
+                    </Link>
+                    <Link
+                      to="/disponibilidad"
+                      className="inline-flex min-h-11 items-center rounded-md border border-slate-600 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100"
+                    >
+                      Consultar disponibilidad
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </section>
+          </details>
+
+          {summary.account.hasLinkedHospitalRecord && (
+            <details
               aria-labelledby="portal-assisted-consents-heading"
               className="space-y-3 rounded-xl border border-slate-300 bg-white p-5 shadow-xs sm:p-6"
             >
-              <h2
-                id="portal-assisted-consents-heading"
-                className="text-lg font-bold text-slate-900"
-              >
-                Conformidades puntuales de atención asistida
-              </h2>
+              <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-slate-950">
+                <h2 id="portal-assisted-consents-heading" className="inline text-sm font-semibold">
+                  Conformidades puntuales de atención asistida
+                </h2>
+              </summary>
               <p className="text-sm leading-relaxed text-slate-700">
                 Si necesitas apoyo presencial o guiado de Admisión HRA para una reserva o
                 programación específica, puedes emitir o revocar conformidades temporales puntuales
@@ -533,7 +529,7 @@ export function PatientPortalPage() {
                   Gestionar conformidades de referencias
                 </Link>
               </div>
-            </section>
+            </details>
           )}
 
           <NotificationConsentPanel

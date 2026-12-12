@@ -270,8 +270,14 @@ export function ChatbotWidget() {
           className="inline-flex min-h-11 items-center gap-2 rounded-full bg-sky-900 px-4 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-sky-950 focus:ring-2 focus:ring-sky-600 focus:ring-offset-2 focus:outline-none"
           aria-expanded={false}
           aria-controls="hra-chatbot-panel"
+          aria-label="Asistente Administrativo HRA"
         >
-          <span>Asistente Administrativo HRA</span>
+          <span className="sm:hidden" aria-hidden="true">
+            Asistente
+          </span>
+          <span className="hidden sm:inline" aria-hidden="true">
+            Asistente Administrativo HRA
+          </span>
         </button>
       ) : (
         <section

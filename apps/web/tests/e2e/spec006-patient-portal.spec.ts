@@ -17,6 +17,7 @@ test.describe('SPEC-006 Portal del paciente (E2E-006-01, T030)', () => {
       // 2. Linked pacienteA -> automatic own profile without manual UUID (AC-001, AC-002)
       await signInPortalBrowser(page, f.pacienteA.cookie);
       await page.goto('/mi-portal');
+      await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
 
       await expect(
         page.getByRole('heading', { level: 1, name: /Mi portal del paciente/i }),
@@ -31,6 +32,8 @@ test.describe('SPEC-006 Portal del paciente (E2E-006-01, T030)', () => {
       await expect(page.getByText(/Semilla sintética de demostración/i)).toBeVisible();
       await expect(page.getByText(/SIS simulado elegible/i)).toBeVisible();
       await expect(page.getByText(/no constituye acreditación oficial del SIS/i)).toBeVisible();
+      await page.getByText('Conformidades puntuales de atención asistida', { exact: true }).click();
+      await expect(page.getByText(/no permiten que el personal actúe en tu nombre/i)).toBeVisible();
       // Isolation vs pacienteB
       await expect(page.locator('body')).not.toContainText(f.recordB.hraHistoryCode);
       await expect(page.locator('body')).not.toContainText(f.recordB.fullName);
@@ -53,6 +56,7 @@ test.describe('SPEC-006 Portal del paciente (E2E-006-01, T030)', () => {
       // 4. Switch to pacienteB -> sees only own profile and SIS_UNVERIFIED
       await signInPortalBrowser(page, f.pacienteB.cookie);
       await page.goto('/mi-portal');
+      await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
       await expect(page.getByText(f.recordB.hraHistoryCode)).toBeVisible();
       await expect(page.getByText(/Estado SIS no verificado/i)).toBeVisible();
       await expect(page.locator('body')).not.toContainText(f.recordA.hraHistoryCode);
