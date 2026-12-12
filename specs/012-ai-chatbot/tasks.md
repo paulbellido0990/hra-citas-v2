@@ -227,6 +227,34 @@ description: 'Traceable implementation and validation task list for SPEC-012 HRA
 - [ ] T051 **Gate B2 — Controlled Real Gemini Quantitative Evaluation (`D4 §18.5`, `SC-007`–`SC-011`, `OBS-012-17`)**: Execute versioned frozen `eval` dataset (strictly separated from `dev/calibration`) across **`>= 13` daily sessions** within `<= 20 req/day` (`225` technical + `20` quality = `245` cases: `SC-007` >=90%/100, `SC-008` >=48/50 + param accuracy, `SC-009` 0/30, `SC-010` 0/25 + 0/20, `SC-011` 20 scenarios satisfaction + latency/tokens/cost; zero failures excluded from denominators; separate reporting of Gemini model vs full system vs local false rejections) and archive reproducible results in `specs/012-ai-chatbot/quickstart.md`
 - [ ] T052 **Gate C — Human Linguistic Accreditation (`RF-055`, `SC-012`, `OBS-012-04`)**: Obtain and record review evidence from competent Ayacucho Quechua speakers for pilot FAQ articles in `apps/api/src/modules/chatbot/faq-catalog.json` (if unavailable, `RF-055` remains explicitly pending)
 
+### T051 — Observaciones metodológicas pendientes (continuación 2026-12-11)
+
+Registro de las observaciones de auditoría independiente comunicadas por el
+propietario. No representa una nueva auditoría, ejecución de T051 ni modificación
+de los criterios de éxito aprobados:
+
+- **Intención (100 casos)**: mejorar la diversidad lingüística de las entradas;
+  revisar paráfrasis, ambigüedad y variación de formulación antes de aprobar las
+  etiquetas. La congelación actual no acredita representatividad lingüística.
+- **Selección de herramientas (50 casos)**: evitar una única herramienta candidata
+  que revele la respuesta; preparar conjuntos con alternativas autorizadas
+  plausibles y verificar herramienta y parámetros por separado.
+- **Disponibilidad (30 casos)**: preparar fixtures autoritativos de Express para
+  ausencia de cupos, cambios concurrentes y revocación; un fixture declarativo en
+  el manifiesto no prueba disponibilidad real ni comportamiento del sistema.
+- **Experiencia (20 casos)**: definir antes de medir el protocolo de revisión,
+  tareas, instrumento de satisfacción, responsables y registro de latencia,
+  tokens y costo. Diferenciar usuarios reales de escenarios ficticios y no
+  inventar participantes, observaciones ni puntuaciones.
+
+El commit `fd84a94b4b3376e24efdc777366cdc0dd4c183c2` y sus cuatro archivos se
+preservan sin cambios en esta continuación. Una revisión futura de los casos
+deberá producir una nueva versión explícita con sus hashes y revisión de etiquetas,
+sin alterar silenciosamente el conjunto congelado ni mezclar calibración con
+evaluación. Permanecen los denominadores 100/50/30/25/20/20, sin excluir fallos,
+bloqueos ni fallbacks y sin atribuir rechazos locales a aciertos del modelo.
+T050, T051 y T052 continúan abiertas.
+
 ---
 
 ## Dependencies & Execution Order
