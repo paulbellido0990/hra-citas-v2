@@ -21,7 +21,7 @@
 ### D-01 (`OBS-012-08`, `OBS-012-14-R1`, `AN-012-02`): Timeouts Monotónicos y Deadline Absoluto Autenticado
 - NGINX `proxy_read_timeout = 15 s` preservado (`http.conf.template`/`tls.conf.template`).
 - **Deadlines compatibles**: turno completo Express **`<= 12,000 ms` (`12 s`)**, HTTP Express→FastAPI **`<= 10,000 ms` (`10 s`)**, SDK `google-genai` **`<= 8,000 ms` (`8 s`)** (`HttpOptions(timeout=effectiveSdkTimeoutMs)` en ms, `attempts=1`).
-- **Deadline absoluto firmado (`X-Hra-Deadline-Epoch-Ms` + `X-Hra-Budget-Ms` + `X-Hra-Internal-Ts`)**: todos los campos temporales forman parte obligatoria de la firma canónica `HRA_AI_INTERNAL_V1`. Express captura `deadlineEpochMs = Date.now() + budgetMs`. FastAPI valida coherencia temporal y deriva máxima de reloj (`<= 2 s` fail-closed), descuenta el tiempo real de tránsito (`remainingAtArrivalMs = min(budgetMs, deadlineEpochMs - arrivalWallMs)` sin extender nunca el presupuesto), convierte ese restante a un **deadline monotónico local del proceso FastAPI** (sin comparar relojes monotónicos entre procesos ni sustituir el tiempo transcurrido por una resta fija de `500 ms`) y descuenta también el tiempo de validación/espera previo al despacho. Solicitudes tardías, manipuladas o con `< 1000 ms` útiles al despacho se rechazan con `dispatchStatus: NOT_DISPATCHED`.
+- **Deadline absoluto firmado (`X-Hra-Deadline-Epoch-Ms` + `X-Hra-Budget-Ms` + `X-Hra-Internal-Ts`)**: todos los campos temporales forman parte obligatoria de la firma canónica `HRA_AI_INTERNAL_V1`. Express captura `deadlineEpochMs = Date.now() + budgetMs`. FastAPI valida coherencia temporal y deriva máxima de reloj (`<= 2 s` fail-closed), descuenta el tiempo real de tránsito (`remainingAtArrivalMs = min(budgetMs - ceil(localAnchorAgeMs), deadlineEpochMs - arrivalWallMs)` sin extender nunca el presupuesto), convierte ese restante a un **deadline monotónico local del proceso FastAPI** (sin comparar relojes monotónicos entre procesos ni sustituir el tiempo transcurrido por una resta fija de `500 ms`) y descuenta también el tiempo de validación/espera previo al despacho. Solicitudes tardías, manipuladas o con `< 1000 ms` útiles al despacho se rechazan con `dispatchStatus: NOT_DISPATCHED`.
 
 ### D-02 (`OBS-012-09-R1`): Concurrencia Global (`2` slots) con `dispatchStatus` Autenticado y `UNCERTAIN` Sin Autoliberación
 - **Clasificación autenticada obligatoria en toda respuesta/error interno de FastAPI**:
@@ -68,3 +68,25 @@
 - Anti-replay FastAPI: `HRA_AI_INTERNAL_V1` (incluyendo `budgetMs` y `deadlineEpochMs`), `AI_ASSISTANT_INTERNAL_SECRET` dedicado, `±30 s`, cuarentena `65 s`, capacidad `10_000`, `_evicted_max_ts`; limitación inter-reinicio explícita (sin inmunidad absoluta ante manipulación del reloj del host).
 - Auth pública reconciliada con `csrf.ts`: `hra_sid` (HTTP) / `__Host-hra_sid` (HTTPS) + `x-csrf-token`; anónimos solo `GET /api/v1/chatbot/faq`; `GET /api/v1/admin/chatbot/metrics` con `requireMfa` + `diagnostics_read` (`SPEC-008`) + `<= 31` días + `limit <= 100`.
 - Aislamiento de red: `ai_net internal: true` en `stub`/CI; en `gemini` autorizado únicamente vía `ai-egress-proxy` con allowlist exclusiva `generativelanguage.googleapis.com:443`.
+
+## Inspeccion local del SDK y remediacion R1 (2026-12-11)
+
+`google-genai==1.75.0` queda fijado reproduciblemente en `pyproject.toml` y
+`requirements.lock` (uv pip compile --extra dev --generate-hashes --universal
+--no-header). El lock completo incluye annotated-types. Se verifican instalacion
+limpia Docker y pip check en el venv aislado. La inspeccion de tipos/transporte y
+27 pruebas Python comprueban HttpRetryOptions(attempts=1), transports retries=0,
+sin redirects, AFC deshabilitada, candidate_count=1, thinking_level=MINIMAL,
+cierre de ambos clientes y deadline absoluto <=8 s incluyendo preparacion.
+MockTransport comprueba un intento ante 429/503/timeout, argumentos invalidos y
+salidas truncadas/no permitidas. usage_metadata se distingue de estimaciones.
+
+Esta evidencia acredita configuracion local del SDK, no disponibilidad, cuotas,
+tokenizacion real ni comportamiento remoto del modelo ratificado. T050 sigue
+diferida; Gemini permanece cerrado, sin claves ni countTokens remoto.
+
+La deriva local nunca acredita sincronizacion Express/FastAPI. R1 exige un ancla
+causal autenticada previa a capturar el presupuesto, descrita en el contrato
+interno. La firma RESP_V2 vincula el hash de la solicitud original. Rechazos de
+replay, autenticacion, reinicio o reloj no liberan la invocacion original. SQL
+registra reserva y limite de autorizacion, sin afirmar despacho efectivo.

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 import {
@@ -115,13 +116,29 @@ it('R1 authoritative HTTP parity: modalities, dates, suppression, eligibility, i
     expect((await (await pending).json()).authoritativeResult.items).toEqual([]);
     expect((await (await api()).json()).items).toEqual([]);
     await lab.configureFault({ delay_ms: 0 });
+    await lab.db.prisma.schedule.update({
+      where: { id: slot.scheduleId },
+      data: { state: 'PUBLISHED' },
+    });
+    const booking = await fetch(`${lab.api1Url}/api/v1/appointments`, {
+      method: 'POST',
+      headers: { ...headers, 'idempotency-key': randomUUID() },
+      body: JSON.stringify({
+        targetSlotId: slot.id,
+        modality: 'PARTICULAR',
+        confirmed: true,
+        acceptsDemoTerms: true,
+      }),
+    });
+    expect(booking.status, await booking.clone().text()).toBe(201);
+    await parity(0);
     const permission = await lab.db.prisma.permission.findUniqueOrThrow({
       where: { resource_action: { resource: 'availability', action: 'read' } },
     });
     await lab.db.prisma.rolePermission.deleteMany({ where: { permissionId: permission.id } });
     expect((await api()).status).toBe(403);
     expect((await turn()).status).toBe(403);
-    expect(await lab.db.prisma.appointment.count()).toBe(0);
+    expect(await lab.db.prisma.appointment.count()).toBe(1);
   } finally {
     await lab.cleanup();
   }

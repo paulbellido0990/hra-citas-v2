@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { expect, it } from 'vitest';
 import {
   LAB_ORIGIN,
+  LAB_PASSWORD,
   createSpec012BookingFixture,
   startSpec012AiLab,
   type Spec012AiLab,
@@ -63,7 +64,22 @@ it.each(['clear', 'logout', 'expiry', 'rbac-revocation'] as const)(
       let pending: Promise<Response> | undefined;
       try {
         await control.query('BEGIN');
-        await control.query('SELECT pg_advisory_xact_lock(17007,0)');
+        if (fault === 'expiry') {
+          // A future PG deadline must actually elapse while waiting on the slot,
+          // after native transaction authorization has already sampled its clock.
+          await lab.db.prisma.$executeRaw`UPDATE chatbot_action_drafts
+            SET expires_at=clock_timestamp()+INTERVAL '3 seconds',
+                created_at=clock_timestamp()-INTERVAL '237 seconds'
+            WHERE id=${draft.draftId}::uuid`;
+          const row = await lab.db.prisma.chatbotActionDraft.findUniqueOrThrow({
+            where: { id: draft.draftId },
+          });
+          await control.query('SELECT id FROM availability_slots WHERE id=$1 FOR UPDATE', [
+            (row.paramsJson as { slotId: string }).slotId,
+          ]);
+        } else {
+          await control.query('SELECT pg_advisory_xact_lock(17007,0)');
+        }
         pending = fetch(`${lab.api2Url}/api/v1/chatbot/confirmations/${draft.draftId}`, {
           method: 'POST',
           headers,
@@ -80,10 +96,15 @@ it.each(['clear', 'logout', 'expiry', 'rbac-revocation'] as const)(
         const deadline = performance.now() + 5000;
         let blocked = false;
         while (performance.now() < deadline) {
-          const result = await control.query(
-            'SELECT 1 FROM pg_locks l WHERE l.database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND l.locktype=$1 AND l.classid=17007 AND NOT l.granted',
-            ['advisory'],
-          );
+          const result =
+            fault === 'expiry'
+              ? await control.query(
+                  'SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid))',
+                )
+              : await control.query(
+                  'SELECT 1 FROM pg_locks l WHERE l.database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND l.locktype=$1 AND l.classid=17007 AND NOT l.granted',
+                  ['advisory'],
+                );
           if (result.rowCount) {
             blocked = true;
             break;
@@ -103,11 +124,25 @@ it.each(['clear', 'logout', 'expiry', 'rbac-revocation'] as const)(
           );
           expect(result.status).toBe(204);
         } else if (fault === 'expiry') {
-          // Expiry is a PostgreSQL fact, sampled on the same authority as confirmation.
-          await lab.db.prisma.$executeRaw`UPDATE chatbot_action_drafts
-            SET expires_at=clock_timestamp()-INTERVAL '1 second',
-                created_at=clock_timestamp()-INTERVAL '301 seconds'
-            WHERE id=${draft.draftId}::uuid`;
+          const beforeExpiry = await control.query(
+            'SELECT clock_timestamp()<expires_at AS valid FROM chatbot_action_drafts WHERE id=$1',
+            [draft.draftId],
+          );
+          expect(beforeExpiry.rows[0].valid).toBe(true);
+          let expired = false;
+          const expiresBy = performance.now() + 5000;
+          while (performance.now() < expiresBy) {
+            const result = await control.query(
+              'SELECT clock_timestamp()>=expires_at AS expired FROM chatbot_action_drafts WHERE id=$1',
+              [draft.draftId],
+            );
+            if (result.rows[0].expired) {
+              expired = true;
+              break;
+            }
+            await delay(10);
+          }
+          expect(expired).toBe(true);
         } else {
           await lab.db.prisma.accountRole.deleteMany({ where: { accountId } });
         }
@@ -116,6 +151,7 @@ it.each(['clear', 'logout', 'expiry', 'rbac-revocation'] as const)(
         expect(response.status).toBe(
           fault === 'logout' ? 401 : fault === 'rbac-revocation' ? 403 : 409,
         );
+        if (fault === 'expiry') expect((await response.clone().json()).code).toBe('DRAFT_EXPIRED');
         expect(await lab.db.prisma.appointment.count()).toBe(0);
         expect(await lab.db.prisma.appointmentReceipt.count()).toBe(0);
         expect(
@@ -133,6 +169,66 @@ it.each(['clear', 'logout', 'expiry', 'rbac-revocation'] as const)(
     });
   },
   60_000,
+);
+
+it.each(['clear', 'account-switch'] as const)(
+  'R1 %s while a real booking-draft turn is in the adapter discards it and creates no new draft',
+  async (action) => {
+    await withDraft(async ({ lab, headers, draft }) => {
+      const replacement = await lab.createPatientSession('replacement_account');
+      const existing = await lab.db.prisma.chatbotActionDraft.findUniqueOrThrow({
+        where: { id: draft.draftId },
+      });
+      const handle = await lab.db.prisma.chatbotOpaqueHandle.findFirstOrThrow({
+        where: { sessionId: existing.sessionId, resourceType: 'SLOT' },
+      });
+      await lab.configureFault({ delay_ms: 1800 });
+      const pending = fetch(`${lab.api2Url}/api/v1/chatbot/turns`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          message: 'Preparar borrador modalidad PARTICULAR',
+          selectedOpaqueHandles: [handle.handleToken],
+        }),
+      });
+      let dispatched = false;
+      const deadline = performance.now() + 5000;
+      while (performance.now() < deadline) {
+        const control = await fetch(`${lab.fastApiUrl}/__harness/control`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        });
+        if (((await control.json()).fault_state.request_captures ?? []).length === 3) {
+          dispatched = true;
+          break;
+        }
+        await delay(10);
+      }
+      expect(dispatched).toBe(true);
+      const invalidation = await fetch(
+        `${lab.api1Url}/api/v1${action === 'clear' ? '/chatbot/session/clear' : '/auth/login'}`,
+        {
+          method: 'POST',
+          headers,
+          ...(action === 'account-switch'
+            ? { body: JSON.stringify({ email: replacement.email, password: LAB_PASSWORD }) }
+            : {}),
+        },
+      );
+      expect(invalidation.status).toBe(action === 'clear' ? 204 : 200);
+      const response = await pending;
+      expect(response.status).toBe(401);
+      expect(await response.text()).not.toContain('paramsSha256');
+      expect(await lab.db.prisma.chatbotActionDraft.count()).toBe(1);
+      expect(
+        (await lab.db.prisma.chatbotActionDraft.findUniqueOrThrow({ where: { id: draft.draftId } }))
+          .status,
+      ).toBe('INVALIDATED');
+      expect(await lab.db.prisma.appointment.count()).toBe(0);
+    });
+  },
+  60000,
 );
 
 it('R1 simultaneous confirmations on two Express replicas return one immutable receipt and create one appointment', async () => {

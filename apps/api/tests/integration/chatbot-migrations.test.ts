@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import { Client } from 'pg';
@@ -7,6 +8,78 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testMaintenanceUrl } from '../support/test-database-target.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
+
+it('R1 upgrades a populated 0024 database through 0028, preserves synthetic domain data and historical uncertain evidence', async () => {
+  const source = process.env.DATABASE_URL!;
+  const name = `hra_spec012_upgrade_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  const admin = new Client({ connectionString: testMaintenanceUrl(source).href });
+  await admin.connect();
+  const target = new URL(source);
+  target.pathname = `/${name}`;
+  const upgrade = new Client({ connectionString: target.href });
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+    await upgrade.connect();
+    const directory = path.join(REPO_ROOT, 'apps/api/prisma/migrations');
+    const migrations = readdirSync(directory)
+      .filter((item) => /^\d{4}_/.test(item))
+      .sort();
+    for (const migration of migrations.filter((item) => Number(item.slice(0, 4)) <= 24)) {
+      await upgrade.query(readFileSync(path.join(directory, migration, 'migration.sql'), 'utf8'));
+    }
+    const id = randomUUID();
+    await upgrade.query(
+      `INSERT INTO hospital_records(id,synthetic_dni,hra_history_code,full_name,is_synthetic,data_source)
+      VALUES($1,'90009991','R1-UPGRADE','Synthetic populated 0024',true,'DEMO_SEED')`,
+      [id],
+    );
+    for (const migration of migrations.filter((item) =>
+      [25, 26].includes(Number(item.slice(0, 4))),
+    )) {
+      await upgrade.query(readFileSync(path.join(directory, migration, 'migration.sql'), 'utf8'));
+    }
+    const evidence = randomUUID();
+    await upgrade.query(
+      `INSERT INTO chatbot_quota_daily(quota_date_pt,daily_limit,used_count,uncertain_count) VALUES('2026-12-10',20,1,1)`,
+    );
+    await upgrade.query(
+      `INSERT INTO chatbot_quota_dispatch_log(id,dispatched_at,reserved_tokens,dispatch_status) VALUES($1,'2026-12-10T20:00:00Z',5120,'DISPATCH_UNCERTAIN')`,
+      [evidence],
+    );
+    await upgrade.query(
+      `UPDATE chatbot_concurrency_leases SET state='UNCERTAIN',lease_id=$1,last_dispatch_status='DISPATCH_UNCERTAIN' WHERE slot_no=1`,
+      [randomUUID()],
+    );
+    for (const migration of migrations.filter((item) => Number(item.slice(0, 4)) >= 27)) {
+      await upgrade.query(readFileSync(path.join(directory, migration, 'migration.sql'), 'utf8'));
+    }
+    expect(
+      (await upgrade.query('SELECT full_name FROM hospital_records WHERE id=$1', [id])).rows,
+    ).toEqual([{ full_name: 'Synthetic populated 0024' }]);
+    const row = (
+      await upgrade.query('SELECT * FROM chatbot_quota_dispatch_log WHERE id=$1', [evidence])
+    ).rows[0];
+    expect(row.dispatch_status).toBe('DISPATCH_UNCERTAIN');
+    expect(row.authorized_until.getTime() - row.reserved_at.getTime()).toBe(12000);
+    expect(
+      (await upgrade.query('SELECT state FROM chatbot_concurrency_leases WHERE slot_no=1')).rows[0]
+        .state,
+    ).toBe('UNCERTAIN');
+    expect(
+      (await upgrade.query('SELECT rpm_limit FROM chatbot_quota_daily')).rows[0].rpm_limit,
+    ).toBeNull();
+    await expect(
+      upgrade.query(
+        `UPDATE chatbot_quota_dispatch_log SET authorized_until=reserved_at+INTERVAL '13 seconds' WHERE id=$1`,
+        [evidence],
+      ),
+    ).rejects.toThrow(/chatbot_dispatch_authorization_bound/);
+  } finally {
+    await upgrade.end();
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
+  }
+}, 60000);
 
 describe('T011 — SPEC-012 additive migrations 0025/0026 clean install, upgrade & CHECK constraints', () => {
   let baseUrl = '';

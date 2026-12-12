@@ -13,6 +13,99 @@ const yaml = createRequire(import.meta.url)('js-yaml') as { load: (text: string)
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
 const OPENAPI_PATH = path.join(REPO_ROOT, 'specs/012-ai-chatbot/contracts/chatbot-openapi.yaml');
 
+it.each([
+  'negative-usage',
+  'inconsistent-total',
+  'unknown-tool',
+  'extra-argument',
+  'intent-tool-mismatch',
+  'request-tool-mismatch',
+  'truncation',
+  'extra-field',
+  'oversized',
+  'malformed-json',
+])('R1 authenticated internal response fails closed at runtime: %s', async (fault) => {
+  const secret = 'r1-synthetic-response-secret-at-least-32-characters';
+  const body = {
+    dispatchStatus: 'NOT_DISPATCHED',
+    operationalMode: 'stub',
+    modelId: 'stub-deterministic-v1',
+    intentCode: 'FAQ_HELP',
+    proposedToolCall: { name: 'get_help_article', arguments: { terms: ['citas'] } },
+    assistantText: 'Synthetic non-authoritative model text',
+    finishReason: 'STOP',
+    usage: {
+      promptTokens: 0,
+      outputTokens: 0,
+      thoughtsTokens: 0,
+      totalTokens: 0,
+      usageEstimated: false,
+    },
+  };
+  if (fault === 'negative-usage') body.usage.promptTokens = -1;
+  if (fault === 'inconsistent-total') {
+    body.usage.promptTokens = 2;
+    body.usage.totalTokens = 1;
+  }
+  if (fault === 'unknown-tool') body.proposedToolCall.name = 'confirm_appointment';
+  if (fault === 'extra-argument')
+    Object.assign(body.proposedToolCall.arguments, { patientId: 'forbidden' });
+  if (fault === 'intent-tool-mismatch') body.intentCode = 'MY_REFERRALS';
+  if (fault === 'request-tool-mismatch') {
+    body.intentCode = 'SEARCH_SPECIALTIES';
+    body.proposedToolCall = { name: 'search_specialties', arguments: {} as { terms: string[] } };
+  }
+  if (fault === 'truncation') body.finishReason = 'MAX_TOKENS';
+  if (fault === 'extra-field') Object.assign(body, { rawPatient: 'forbidden' });
+  if (fault === 'oversized') body.assistantText = 'x'.repeat(17000);
+  const raw = fault === 'malformed-json' ? '{broken' : JSON.stringify(body);
+  let attempts = 0;
+  const fetchImpl: typeof fetch = async (url, init) => {
+    if (String(url).endsWith('/internal/v1/health')) return new Response('{}');
+    attempts++;
+    const headers = init!.headers as Record<string, string>;
+    const signature = createHmac('sha256', secret)
+      .update(
+        [
+          INTERNAL_RESPONSE_VERSION,
+          '200',
+          headers['x-correlation-id'],
+          headers['x-hra-internal-nonce'],
+          'NOT_DISPATCHED',
+          createHash('sha256').update(raw).digest('hex'),
+          createHash('sha256')
+            .update(init!.body as Buffer)
+            .digest('hex'),
+        ].join('\n'),
+      )
+      .digest('hex');
+    return new Response(raw, { headers: { 'x-hra-internal-response-signature': signature } });
+  };
+  const client = new AiAdapterClient({
+    baseUrl: 'http://127.0.0.1:8012',
+    internalSecret: secret,
+    maxHttpTimeoutMs: 10000,
+    fetchImpl,
+  });
+  const result = await client.invokeTurn({
+    payload: {
+      locale: 'es',
+      reconstructedQuery: {
+        administrativeTopic: 'FAQ',
+        normalizedTerms: ['citas'],
+        validatedParams: {},
+      },
+      allowedOpaqueHandles: [],
+      allowedTools: ['get_help_article'],
+    },
+    correlationId: 'r1-runtime-negative',
+    remainingTurnBudgetMs: 11000,
+  });
+  expect(result.ok).toBe(false);
+  expect(result.dispatchStatus).toBe('DISPATCH_UNCERTAIN');
+  expect(attempts).toBe(1);
+});
+
 interface OpenApiDoc {
   paths: Record<string, unknown>;
   components: {

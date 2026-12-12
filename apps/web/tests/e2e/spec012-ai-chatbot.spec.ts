@@ -57,7 +57,7 @@ const AUTHORITATIVE_SLOT = {
   modality: 'SIS',
 };
 
-test.describe('SPEC-012 T042 — ChatbotWidget E2E-11, E2E-12, FAQ contingency & WCAG 2.2 AA', () => {
+test.describe('SPEC-012 T042 — isolated ChatbotWidget UI fixtures, FAQ contingency & WCAG 2.2 AA', () => {
   test('renders accessible ChatbotWidget with curated FAQ, Quechua pilot notice, keyboard Escape, zero browser storage PII, and 0 axe WCAG 2.2 AA violations at 1280/360/320px', async ({
     page,
   }) => {
@@ -137,7 +137,7 @@ test.describe('SPEC-012 T042 — ChatbotWidget E2E-11, E2E-12, FAQ contingency &
           account: {
             id: '00000000-0000-4000-8000-000000000001',
             email: 'paciente.e2e@hra.local',
-            roles: ['PATIENT'],
+            roles: ['PACIENTE'],
             hasLinkedHospitalRecord: true,
           },
         }),

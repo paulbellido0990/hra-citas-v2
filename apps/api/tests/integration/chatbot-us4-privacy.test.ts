@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ChatbotPurgeService } from '../../src/modules/chatbot/chatbot-purge.service.js';
 import { createLogger, sanitizeLogValue } from '../../src/shared/observability/logger.js';
@@ -32,6 +33,41 @@ describe('T032/T034 — US4 positive privacy, Pino redaction, no-store, zero mes
   afterAll(async () => {
     if (lab) await lab.cleanup();
   }, 30_000);
+
+  it('R1 the actual server reconciliation lifecycle purges expired handles and draft parameters without a manual purge call', async () => {
+    const session = await lab.db.prisma.session.findFirstOrThrow({
+      where: { accountId: patient.accountId },
+    });
+    const draftId = randomUUID();
+    const handle = `slot_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
+    await lab.db.prisma.$executeRaw`INSERT INTO chatbot_opaque_handles
+      (handle_token,actor_account_id,session_id,session_epoch,resource_type,resource_id,created_at,expires_at)
+      VALUES(${handle},${patient.accountId}::uuid,${session.id}::uuid,1,'SLOT',${randomUUID()}::uuid,clock_timestamp()-INTERVAL '6 minutes',clock_timestamp()-INTERVAL '2 minutes')`;
+    await lab.db.prisma.$executeRaw`INSERT INTO chatbot_action_drafts
+      (id,actor_account_id,session_id,session_epoch,operation_type,params_json,params_sha256,summary_sha256,created_at,expires_at)
+      VALUES(${draftId}::uuid,${patient.accountId}::uuid,${session.id}::uuid,1,'CONFIRM_APPOINTMENT','{"syntheticTransient":true}'::jsonb,${'a'.repeat(64)},${'b'.repeat(64)},clock_timestamp()-INTERVAL '6 minutes',clock_timestamp()-INTERVAL '2 minutes')`;
+    expect(
+      (await lab.db.prisma.chatbotActionDraft.findUniqueOrThrow({ where: { id: draftId } }))
+        .paramsJson,
+    ).not.toBeNull();
+    const deadline = performance.now() + 35000;
+    while (performance.now() < deadline) {
+      const draft = await lab.db.prisma.chatbotActionDraft.findUniqueOrThrow({
+        where: { id: draftId },
+      });
+      if (draft.status === 'EXPIRED') break;
+      await delay(250);
+    }
+    expect(await lab.db.prisma.chatbotOpaqueHandle.count({ where: { handleToken: handle } })).toBe(
+      0,
+    );
+    const expired = await lab.db.prisma.chatbotActionDraft.findUniqueOrThrow({
+      where: { id: draftId },
+    });
+    expect(expired.status).toBe('EXPIRED');
+    expect(expired.paramsJson).toBeNull();
+    expect(expired.paramsSha256).toBe('a'.repeat(64));
+  }, 45000);
 
   it('R1 captures actual Express-to-FastAPI payloads and actual Pino output without arbitrary text, PII or cookies', async () => {
     const request = await fetch(`${lab.api1Url}/api/v1/chatbot/turns`, {

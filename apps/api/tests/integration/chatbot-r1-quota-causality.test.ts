@@ -46,7 +46,10 @@ it('R1 real two-process RPD denominator: 20 admitted turns, actual rolling-windo
       if (index === 15) await delay(73_000); // Real elapsed time, including the conservative permit.
       const response = await send(lab, index % 2 ? 2 : 1, `rpd_${index}`);
       expect(response.status).toBe(200);
-      expect((await response.json()).outcomeCode).toBe(index < 20 ? 'SUCCESS' : 'FALLBACK_QUOTA');
+      const body = await response.json();
+      expect(body.outcomeCode, `RPD index=${index}: ${body.message}`).toBe(
+        index < 20 ? 'SUCCESS' : 'FALLBACK_QUOTA',
+      );
     }
     expect(await captures(lab)).toHaveLength(20);
     const rows = await lab.db.prisma.chatbotQuotaDaily.findMany();

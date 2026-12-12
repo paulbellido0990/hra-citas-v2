@@ -357,7 +357,7 @@ export class ChatbotConfirmationService {
               throw new HttpError(
                 409,
                 'DRAFT_STALE_REQUIRES_NEW_SUMMARY',
-                'El resumen cambió. Genere un nuevo borrador.',
+                'El resumen cambiÃ³. Genere un nuevo borrador.',
               );
             const booked = await confirmAppointment(context, {
               patientId,
