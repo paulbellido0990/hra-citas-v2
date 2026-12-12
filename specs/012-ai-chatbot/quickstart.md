@@ -627,12 +627,28 @@ red de compilación ni descarga. Las capturas originales no se sustituyen. El
 informe externo `HRA_Demo_a424e9f/DEMOSTRACION.md` distingue la evidencia original,
 los resultados posteriores y cualquier bloqueo real del entorno temporal.
 
-### Mejoras posteriores de experiencia — registradas, no implementadas
+### Cierre focalizado de experiencia — DEMO-04/05/06
 
-- **DEMO-04**: simplificar la navegación administrativa con numerosos enlaces
-  y agrupaciones poco claras, preservando permisos y funciones disponibles.
-- **DEMO-05**: revisar la longitud y jerarquía del portal móvil y el lenguaje
-  técnico de la portada, preservando avisos sintéticos y de seguridad.
-- **DEMO-06**: sustituir la necesidad de introducir UUID manualmente en los
-  flujos administrativos por selección autorizada y comprensible, sin habilitar
-  listados masivos de pacientes ni ampliar acceso a datos.
+- **DEMO-04**: sidebar agrupado y desplegable, ruta activa y menú móvil por
+  teclado, conservando los filtros de rol, MFA y capacidades existentes.
+- **DEMO-05**: citas próximas, referencias y acciones frecuentes antes del perfil;
+  identificación y conformidades puntuales en desplegables con título. Se conservan
+  privacidad, simulación, consentimiento y confirmaciones explícitas. El botón del
+  chatbot se compacta en móvil sin cambiar su nombre accesible ni sus garantías.
+- **DEMO-06**: especialidades por nombre en recepción y corrección de referencias;
+  establecimiento por selector en el filtro de trabajo, con páginas de 50 y carga
+  posterior explícita. Ante falta de acceso al catálogo de orígenes se conserva
+  el filtro técnico anterior y la consulta autorizada sin filtro.
+
+No se incorpora búsqueda masiva de pacientes. El identificador de paciente en
+recepción requiere una búsqueda hospitalaria cuyo permiso no se deduce de
+`receive`; se conserva hasta una decisión de autorización. El filtro público de
+profesional tampoco dispone de un catálogo público con sus identificadores; los
+selectores administrativos de profesionales, horarios y consultorios ya existentes
+se conservan. No se amplían contratos ni RBAC para ocultar estas limitaciones.
+
+La verificación comprende navegación por rol, teclado, reflujo y axe en 1280,
+768, 390, 360 y 320 px, además de contratos, seguridad temporal y confirmaciones
+integradas con stub. Axe no constituye una certificación exhaustiva. Las capturas
+comparativas y resultados concretos se registran en el informe externo de demo;
+las 74 capturas históricas se mantienen con sus hashes. T050–T052 siguen diferidas.

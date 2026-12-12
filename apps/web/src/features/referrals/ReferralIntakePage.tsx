@@ -24,7 +24,6 @@ import {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const formFields = [
   ['patientId', 'Identificador de paciente sintético'],
-  ['requestedSpecialtyId', 'Especialidad solicitada'],
   ['issueDate', 'Fecha de emisión'],
   ['sourceReceivedAt', 'Recepción de la fuente (UTC)'],
 ] as const;
@@ -107,13 +106,27 @@ function Intake() {
         <Label title="Folio sintético">
           <input name="folio" className={field} required maxLength={42} {...errorAttrs('folio')} />
         </Label>
+        <Label title="Especialidad solicitada">
+          <select
+            name="requestedSpecialtyId"
+            className={field}
+            required
+            {...errorAttrs('requestedSpecialtyId')}
+          >
+            <option value="">Selecciona una especialidad</option>
+            {specialties.items.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Label>
         {formFields.map(([name, label]) => (
           <Label key={name} title={label}>
             <input
               name={name}
               className={field}
               required
-              list={name === 'requestedSpecialtyId' ? 'referral-specialties' : undefined}
               type={
                 name === 'issueDate'
                   ? 'date'
@@ -125,11 +138,7 @@ function Intake() {
             />
           </Label>
         ))}
-        <datalist id="referral-specialties">
-          {specialties.items.map(({ id, name }) => (
-            <option key={id} value={id} label={name} />
-          ))}
-        </datalist>
+
         <Label title="Fuente administrativa de prueba">
           <select className={field} name="sourceRef" required {...errorAttrs('sourceRef')}>
             <option value="">Selecciona una fuente</option>

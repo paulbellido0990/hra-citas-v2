@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { createIdempotencyKey } from '../catalogs/catalogs.api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { catalogsApi, createIdempotencyKey, type SpecialtyDto } from '../catalogs/catalogs.api';
 import { httpClient } from '../../shared/api/httpClient';
 import {
   button,
@@ -47,6 +47,28 @@ export function ReferralReviewPanel({
   refresh: () => Promise<void>;
 }) {
   const [history, setHistory] = useState<Page<HistoryItem>>();
+  const [specialties, setSpecialties] = useState<SpecialtyDto[]>([]);
+  const [specialtyCursor, setSpecialtyCursor] = useState<string | null>(null);
+  const [specialtyError, setSpecialtyError] = useState(false);
+  useEffect(() => {
+    if (detail.item.state !== 'OBSERVED') return;
+    let active = true;
+    void catalogsApi
+      .listActiveSpecialties({ limit: 50 })
+      .then(({ data }) => {
+        if (active) {
+          setSpecialties(data.items);
+          setSpecialtyCursor(data.nextCursor);
+          setSpecialtyError(false);
+        }
+      })
+      .catch(() => {
+        if (active) setSpecialtyError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [detail.item.state]);
   const previous = useRef<{ intent: string; key: string } | null>(null);
   const feedback = useFeedback();
   const { run } = feedback;
@@ -155,13 +177,45 @@ export function ReferralReviewPanel({
               />
             </Label>
             <Label title="Especialidad solicitada corregida">
-              <input
+              <select
                 name="requestedSpecialtyId"
                 defaultValue={requestedSpecialtyId}
                 className={field}
                 required
-              />
+              >
+                {!specialties.some((item) => item.id === requestedSpecialtyId) && (
+                  <option value={requestedSpecialtyId}>Especialidad actual de la referencia</option>
+                )}
+                {specialties.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
             </Label>
+            {specialtyError && (
+              <p role="status">
+                No se pudieron cargar las especialidades. Se conserva la selección actual.
+              </p>
+            )}
+            {specialtyCursor && (
+              <button
+                type="button"
+                className={button}
+                onClick={() => {
+                  void catalogsApi
+                    .listActiveSpecialties({ limit: 50, cursor: specialtyCursor })
+                    .then(({ data }) => {
+                      setSpecialties((current) => [...current, ...data.items]);
+                      setSpecialtyCursor(data.nextCursor);
+                      setSpecialtyError(false);
+                    })
+                    .catch(() => setSpecialtyError(true));
+                }}
+              >
+                Cargar más especialidades para corregir
+              </button>
+            )}
             <Select
               name="sourceRef"
               title="Fuente administrativa de corrección"

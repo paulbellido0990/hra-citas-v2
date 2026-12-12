@@ -29,6 +29,12 @@ test('SPEC-005 observes, corrects and resubmits a referral across two authorized
     await expect(page.getByText('Observada', { exact: true })).toBeVisible();
     await signInReferralBrowser(page, preparer.cookie);
     await page.goto(path);
+    await page
+      .getByLabel('Especialidad solicitada corregida')
+      .selectOption(intake.requestedSpecialtyId);
+    await expect(page.getByLabel('Especialidad solicitada corregida')).toHaveValue(
+      intake.requestedSpecialtyId,
+    );
     await page.getByLabel('Fuente administrativa de corrección').selectOption('SYN-SOURCE-002');
     await page.getByRole('button', { name: 'Registrar corrección' }).press('Enter');
     await expect(page.getByText('Corrección registrada.')).toBeVisible();
