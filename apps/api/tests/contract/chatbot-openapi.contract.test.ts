@@ -14,6 +14,67 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
 const OPENAPI_PATH = path.join(REPO_ROOT, 'specs/012-ai-chatbot/contracts/chatbot-openapi.yaml');
 
 it.each([
+  ['INTERNAL_CLOCK_ANOMALY', false, 'NOT_DISPATCHED'],
+  ['INTERNAL_STARTUP_QUARANTINE', false, 'NOT_DISPATCHED'],
+  ['INTERNAL_CLOCK_ANOMALY', true, 'DISPATCH_UNCERTAIN'],
+  ['PROVIDER_UNAVAILABLE', false, 'DISPATCH_UNCERTAIN'],
+])('DEMO-01: %s signed pre-dispatch evidence (tampered=%s)', async (code, tampered, expected) => {
+  const secret = 'a1b2c3d4'.repeat(8);
+  let calls = 0;
+  const client = new AiAdapterClient({
+    baseUrl: 'http://127.0.0.1:8012',
+    internalSecret: secret,
+    maxHttpTimeoutMs: 10000,
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/internal/v1/health')) return new Response('{}');
+      calls++;
+      const h = init!.headers as Record<string, string>;
+      const raw = JSON.stringify({
+        code,
+        message: 'Controlled pre-dispatch rejection',
+        dispatchStatus: 'NOT_DISPATCHED',
+      });
+      const sig = createHmac('sha256', secret)
+        .update(
+          [
+            INTERNAL_RESPONSE_VERSION,
+            '503',
+            h['x-correlation-id'],
+            h['x-hra-internal-nonce'],
+            'NOT_DISPATCHED',
+            createHash('sha256').update(raw).digest('hex'),
+            createHash('sha256')
+              .update(tampered ? 'different request' : (init!.body as Buffer))
+              .digest('hex'),
+          ].join('\n'),
+        )
+        .digest('hex');
+      return new Response(raw, {
+        status: 503,
+        headers: { 'x-hra-internal-response-signature': sig },
+      });
+    },
+  });
+  const result = await client.invokeTurn({
+    payload: {
+      locale: 'es',
+      reconstructedQuery: {
+        administrativeTopic: 'FAQ',
+        normalizedTerms: ['citas'],
+        validatedParams: {},
+      },
+      allowedTools: ['get_help_article'],
+      allowedOpaqueHandles: [],
+    },
+    correlationId: 'demo-01-signed-rejection',
+    remainingTurnBudgetMs: 12000,
+  });
+  expect(result.ok).toBe(false);
+  expect(result.dispatchStatus).toBe(expected);
+  expect(calls).toBe(1);
+});
+
+it.each([
   'negative-usage',
   'inconsistent-total',
   'unknown-tool',

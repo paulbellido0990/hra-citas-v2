@@ -94,6 +94,18 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.get("/internal/v1/ready")
+    async def ready() -> Response:
+        state = await guard.readiness()
+        return Response(
+            content=json.dumps(
+                {"status": "ready" if state.ok else "not_ready", "code": state.code}
+            ),
+            status_code=200 if state.ok else 503,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.post("/internal/v1/ai/turn")
     async def process_turn(request: Request) -> Response:
         raw_body = await request.body()

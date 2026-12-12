@@ -20,6 +20,86 @@ TEST_SECRET = "7a6b5c4d3e2f1098a7b6c5d4e3f21098a7b6c5d4e3f21098a7b6c5d4e3f21098"
 
 
 @pytest.mark.asyncio
+async def test_readiness_observes_quarantine_and_real_clock_jump_without_dispatch() -> None:
+    clock = {"wall": 1_760_000_000.0, "mono": 1000.0}
+    app = create_app(
+        settings=AiAssistantSettings(mode="stub", internal_secret=TEST_SECRET),
+        wall_clock=lambda: clock["wall"],
+        monotonic_clock=lambda: clock["mono"],
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://ai.internal"
+    ) as client:
+        assert (await client.get("/internal/v1/health")).status_code == 200
+        assert (await client.get("/internal/v1/ready")).status_code == 503
+        clock["wall"] += 66
+        clock["mono"] += 66
+        assert (await client.get("/internal/v1/ready")).status_code == 200
+        clock["wall"] -= 3
+        rejected = await client.get("/internal/v1/ready")
+        assert rejected.status_code == 503
+        assert rejected.json()["code"] == "INTERNAL_CLOCK_ANOMALY"
+        clock["wall"] += 64
+        clock["mono"] += 64
+        assert (await client.get("/internal/v1/ready")).status_code == 503
+        clock["wall"] += 2
+        clock["mono"] += 2
+        assert (await client.get("/internal/v1/ready")).status_code == 200
+        assert (await client.post("/internal/v1/ai/turn", content=b"{}")).status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wall_jump", [-20, 20])
+async def test_wall_jump_rejects_then_recovers_only_after_full_quarantine(wall_jump: int) -> None:
+    clock = {"wall": 1_760_000_000.0, "mono": 1000.0}
+    guard = InternalAuthGuard(
+        secret=TEST_SECRET,
+        wall_clock=lambda: clock["wall"],
+        monotonic_clock=lambda: clock["mono"],
+    )
+    clock["wall"] += 66
+    clock["mono"] += 66
+    accepted = _signed_headers(guard=guard, body=b"{}", ts_ms=int(clock["wall"] * 1000))
+    first = await guard.verify(
+        method="POST", path="/internal/v1/ai/turn", raw_headers=accepted, raw_body=b"{}"
+    )
+    assert first.ok
+    nonce_count = len(guard._nonces)
+    old_expiries = {n: entry[0] for n, entry in guard._nonces.items()}
+
+    clock["wall"] += wall_jump
+    rejected = _signed_headers(guard=guard, body=b"{}", ts_ms=int(clock["wall"] * 1000))
+    result = await guard.verify(
+        method="POST", path="/internal/v1/ai/turn", raw_headers=rejected, raw_body=b"{}"
+    )
+    assert not result.ok and result.code == "INTERNAL_CLOCK_ANOMALY"
+    assert result.retry_after == 65
+    assert not guard._dispatch_anchors
+    assert len(guard._nonces) == nonce_count
+    assert all(guard._nonces[n][0] >= expiry for n, expiry in old_expiries.items())
+
+    clock["wall"] += 64
+    clock["mono"] += 64
+    result = await guard.verify(
+        method="POST",
+        path="/internal/v1/ai/turn",
+        raw_headers=_signed_headers(guard=guard, body=b"{}", ts_ms=int(clock["wall"] * 1000)),
+        raw_body=b"{}",
+    )
+    assert not result.ok and result.code == "INTERNAL_STARTUP_QUARANTINE"
+    clock["wall"] += 2
+    clock["mono"] += 2
+    result = await guard.verify(
+        method="POST",
+        path="/internal/v1/ai/turn",
+        raw_headers=_signed_headers(guard=guard, body=b"{}", ts_ms=int(clock["wall"] * 1000)),
+        raw_body=b"{}",
+    )
+    assert result.ok
+    assert guard.remaining_sdk_timeout_ms(result.local_deadline_mono_ms) <= 8000
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("receiver_offset_ms", [-2000, 0, 2000])
 async def test_independent_clocks_causal_anchor_bounds_real_sender_budget(
     receiver_offset_ms: int,

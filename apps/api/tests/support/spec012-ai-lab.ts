@@ -169,7 +169,9 @@ export interface Spec012AiLab {
 }
 
 function loadBaseDatabaseUrl(): string {
-  dotenv.config({ path: path.join(REPO_ROOT, 'apps/api/.env') });
+  if (!process.env.DATABASE_URL) {
+    dotenv.config({ path: path.join(REPO_ROOT, 'apps/api/.env') });
+  }
   const baseUrl = process.env.DATABASE_URL;
   if (!baseUrl) {
     throw new Error('DATABASE_URL is required for SPEC-012 lab');

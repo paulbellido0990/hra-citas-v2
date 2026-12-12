@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import math
 import re
 import time
@@ -222,6 +223,83 @@ class InternalAuthGuard:
             return None
         return min(MAX_SDK_TIMEOUT_MS, remaining)
 
+    def _check_temporal_state(
+        self, now_mono: float, now_wall: float, correlation_id: str | None
+    ) -> InternalAuthResult | None:
+        if not math.isfinite(now_mono) or not math.isfinite(now_wall) or now_mono < self._last_mono:
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_CLOCK_ANOMALY",
+                message="Anomalía en reloj monotónico local.",
+                correlation_id=correlation_id,
+            )
+        self._last_mono = now_mono
+
+        # Check wall clock drift vs process monotonic anchor
+        expected_wall_ms = int((self._anchor_wall + (now_mono - self._anchor_mono)) * 1000)
+        drift_ms = abs(int(now_wall * 1000) - expected_wall_ms)
+        if drift_ms > self._max_wall_drift_ms:
+            logging.getLogger(__name__).warning(
+                "Internal clock drift: delta_ms=%d wall=%.6f monotonic=%.6f",
+                drift_ms,
+                now_wall,
+                now_mono,
+            )
+            # A genuine jump rejects this request and starts a full recovery quarantine.
+            # Keep replay evidence, extending retention under the new wall anchor.
+            self._anchor_mono = now_mono
+            self._anchor_wall = now_wall
+            self._quarantine_until_mono = now_mono + self._quarantine_seconds
+            self._dispatch_anchors.clear()
+            self._nonces = {
+                nonce: (
+                    max(expiry, self._compute_nonce_exp_mono(now_mono=now_mono, ts_int=ts)),
+                    ts,
+                )
+                for nonce, (expiry, ts) in self._nonces.items()
+            }
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_CLOCK_ANOMALY",
+                message="Deriva de reloj de pared supera el margen seguro permitido.",
+                retry_after=max(1, math.ceil(self._quarantine_seconds)),
+                correlation_id=correlation_id,
+            )
+
+        # Non-regressive watermark check against deep wall-clock rollback
+        if (
+            self._evicted_max_ts is not None
+            and now_wall <= self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS
+        ):
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_CLOCK_ANOMALY",
+                message="Reloj en zona temporal previamente purgada (fail-closed).",
+                correlation_id=correlation_id,
+            )
+
+        # Startup quarantine (65 s monotonic)
+        if now_mono < self._quarantine_until_mono:
+            retry_after = max(1, math.ceil(self._quarantine_until_mono - now_mono))
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_STARTUP_QUARANTINE",
+                message="Adaptador en cuarentena monotónica de arranque.",
+                retry_after=retry_after,
+                correlation_id=correlation_id,
+            )
+        return None
+
+    async def readiness(self) -> InternalAuthResult:
+        """Use the same temporal gate as dispatch; liveness alone is not readiness."""
+        async with self._lock:
+            error = self._check_temporal_state(self._monotonic_clock(), self._wall_clock(), None)
+            return error or InternalAuthResult(ok=True)
+
     async def verify(
         self,
         *,
@@ -242,60 +320,14 @@ class InternalAuthGuard:
 
         now_mono = self._monotonic_clock()
         now_wall = self._wall_clock()
-        arrival_wall_ms = int(now_wall * 1000)
-        arrival_mono_ms = int(now_mono * 1000)
 
         async with self._lock:
-            if (
-                not math.isfinite(now_mono)
-                or not math.isfinite(now_wall)
-                or now_mono < self._last_mono
-            ):
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_CLOCK_ANOMALY",
-                    message="Anomalía en reloj monotónico local.",
-                    correlation_id=corr,
-                )
-            self._last_mono = now_mono
+            temporal_error = self._check_temporal_state(now_mono, now_wall, corr)
+            if temporal_error:
+                return temporal_error
 
-            # Check wall clock drift vs process monotonic anchor
-            expected_wall_ms = int((self._anchor_wall + (now_mono - self._anchor_mono)) * 1000)
-            drift_ms = abs(arrival_wall_ms - expected_wall_ms)
-            if drift_ms > self._max_wall_drift_ms:
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_CLOCK_ANOMALY",
-                    message="Deriva de reloj de pared supera el margen seguro permitido.",
-                    correlation_id=corr,
-                )
-
-            # Non-regressive watermark check against deep wall-clock rollback
-            if (
-                self._evicted_max_ts is not None
-                and now_wall <= self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS
-            ):
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_CLOCK_ANOMALY",
-                    message="Reloj en zona temporal previamente purgada (fail-closed).",
-                    correlation_id=corr,
-                )
-
-            # Startup quarantine (65 s monotonic)
-            if now_mono < self._quarantine_until_mono:
-                retry_after = max(1, math.ceil(self._quarantine_until_mono - now_mono))
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_STARTUP_QUARANTINE",
-                    message="Adaptador en cuarentena monotónica de arranque.",
-                    retry_after=retry_after,
-                    correlation_id=corr,
-                )
+            arrival_wall_ms = int(now_wall * 1000)
+            arrival_mono_ms = int(now_mono * 1000)
 
             ts_raw, ts_dup = _extract_single_header(headers_list, "X-Hra-Internal-Ts")
             nonce_raw, nonce_dup = _extract_single_header(headers_list, "X-Hra-Internal-Nonce")

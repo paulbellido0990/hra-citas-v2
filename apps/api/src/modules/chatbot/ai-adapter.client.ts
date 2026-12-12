@@ -576,9 +576,12 @@ export class AiAdapterClient {
         dispatchStatus:
           response.status === 504 ||
           (dispatchStatus === 'NOT_DISPATCHED' &&
-            !['INTERNAL_VALIDATION_ERROR', 'INTERNAL_DEADLINE_INVALID'].includes(
-              String(parsed?.code),
-            ))
+            ![
+              'INTERNAL_VALIDATION_ERROR',
+              'INTERNAL_DEADLINE_INVALID',
+              'INTERNAL_CLOCK_ANOMALY',
+              'INTERNAL_STARTUP_QUARANTINE',
+            ].includes(String(parsed?.code)))
             ? 'DISPATCH_UNCERTAIN'
             : dispatchStatus,
         statusCode: response.status,

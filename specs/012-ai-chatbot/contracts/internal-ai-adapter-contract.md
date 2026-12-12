@@ -4,6 +4,23 @@
 
 ## 1. Frontera, Timeouts y Firma Canónica con Deadline Absoluto Autenticado (`OBS-012-08`, `OBS-012-14-R1`, `AN-012-02`)
 
+- **Readiness temporal (DEMO-01)**: `GET /internal/v1/health` conserva liveness y
+  el ancla autenticada existente; no acredita disponibilidad para despachar.
+  `GET /internal/v1/ready` devuelve 200 solo cuando la misma guardia temporal del
+  turno permite operar, o 503 con el código interno de bloqueo, sin secretos ni
+  invocación del proveedor. Docker utiliza esta segunda sonda y contempla la
+  cuarentena original de 65 s, sin acortar su duración.
+- **Recuperación conservadora tras deriva**: una desviación local superior al
+  límite existente de 2000 ms rechaza la solicitud, invalida anclas causales
+  pendientes, conserva la marca no regresiva y todos los nonces, extiende sus
+  retenciones cuando corresponde y rearma 65 s monotónicos completos. Una nueva
+  anomalía vuelve a rechazar y rearmar; no se normaliza un deadline firmado ni se
+  amplían los presupuestos 8/10/12/15 s. Solo errores de reloj/cuarentena con
+  `NOT_DISPATCHED` autenticado y vinculado a la petición constituyen evidencia de
+  ausencia de despacho. Respuestas adulteradas, errores del proveedor y timeouts
+  conservan el tratamiento incierto previo. Esto no autoriza liberar leases
+  históricos `UNCERTAIN` ni reescribir sus registros de despacho.
+
 - **FastAPI NO accede a PostgreSQL, Redis de dominio, cookies (`hra_sid`/`__Host-hra_sid`) ni credenciales de usuario; NO se expone por NGINX ni publica puertos.**
 - **Presupuesto monotónico compatible con NGINX `proxy_read_timeout = 15 s`**:
   - **Captura en Express**: al iniciar el turno Express fija `turnDeadlineMono = perf_now() + 12_000 ms` (`<= 12 s`) y antes del despacho calcula `budgetMs = floor(min(10_000, remainingTurnBudgetMs - 1_000))` (`redirect: 'error'`, `0` reintentos). Si `budgetMs < 1_500 ms`, Express no despacha a FastAPI y degrada directamente a `FAQ_FALLBACK`.
