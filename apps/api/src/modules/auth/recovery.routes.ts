@@ -39,8 +39,18 @@ export function auditMalformedRecoveryJson(service: RecoveryService): ErrorReque
   };
 }
 
-export function createRecoveryRouter(service: RecoveryService) {
+export function createRecoveryRouter(
+  service: RecoveryService,
+  options?: { allowRealEmails?: boolean },
+) {
   const router = Router();
+  const acceptedResponse =
+    options?.allowRealEmails === true
+      ? {
+          message:
+            'Si el correo es elegible, recibirás las instrucciones de recuperación en tu bandeja de entrada.',
+        }
+      : accepted;
   router.post('/auth/recovery/request', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const body = requestSchema.safeParse(req.body);
@@ -50,7 +60,7 @@ export function createRecoveryRouter(service: RecoveryService) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Ingresa un correo válido para continuar.');
     }
     await service.request(body.data.email, ip);
-    res.status(202).json(accepted);
+    res.status(202).json(acceptedResponse);
   });
   router.post('/auth/recovery/confirm', async (req, res) => {
     res.set('Cache-Control', 'no-store');

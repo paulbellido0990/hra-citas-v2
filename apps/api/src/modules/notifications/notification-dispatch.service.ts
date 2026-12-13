@@ -6,6 +6,7 @@ import {
   type NotificationType,
   type PrismaClient,
 } from '../../generated/prisma/client.js';
+import type { ContactDeliveryPort } from '../../shared/delivery/contact-delivery.js';
 import type { DemoMailCaptureRepository } from './demo-mail-capture.repository.js';
 import {
   NotificationResourceFailure,
@@ -41,6 +42,11 @@ export class NotificationDispatchService {
     private readonly webBaseUrl: string,
     private readonly test?: TestOptions,
     private readonly evidence?: NotificationEvidenceRepository,
+    private readonly mailDelivery?: {
+      mode: 'synthetic' | 'smtp';
+      fromAddress: string;
+      port: ContactDeliveryPort;
+    },
   ) {
     if (test) {
       const url = new URL(test.url);
@@ -111,7 +117,10 @@ export class NotificationDispatchService {
 
     let mail: Awaited<ReturnType<typeof composeNotification>>;
     try {
-      mail = await composeNotification(notice.type, notice.recipient_email, this.webBaseUrl);
+      mail = await composeNotification(notice.type, notice.recipient_email, this.webBaseUrl, {
+        mailMode: this.mailDelivery?.mode,
+        fromAddress: this.mailDelivery?.fromAddress,
+      });
     } catch {
       await this.markPermanentFailure(
         notice.id,
@@ -125,6 +134,14 @@ export class NotificationDispatchService {
     try {
       const result = await this.attempts.execute(notificationId, async (r) => {
         await this.test?.beforeMaterialize?.(r);
+        if (this.mailDelivery?.mode === 'smtp' && this.mailDelivery.port.sendNotification) {
+          await this.mailDelivery.port.sendNotification({
+            recipientEmail: mail.envelopeTo,
+            subject: mail.subject,
+            text: mail.text,
+            correlationId: notice.correlation_id,
+          });
+        }
         return this.captures.materialize(notificationId, r, mail);
       });
       if (result.kind === 'MATERIALIZED') {

@@ -17,13 +17,39 @@ export interface ContactDeliveryMessage {
 }
 
 export interface ContactDeliveryResult {
-  channel: 'mailpit_smtp' | 'synthetic_outbox';
+  channel: 'mailpit_smtp' | 'synthetic_outbox' | 'smtp_tls';
   correlationId: string;
   messageId: string;
 }
 
+export interface NotificationEmailMessage {
+  recipientEmail: string;
+  subject: string;
+  text: string;
+  correlationId: string;
+}
+
 export interface ContactDeliveryPort {
   send(message: ContactDeliveryMessage): Promise<ContactDeliveryResult>;
+  sendNotification?(message: NotificationEmailMessage): Promise<{ messageId: string }>;
+}
+
+export function assertDeliveryRecipient(
+  recipientEmail: string,
+  allowedSyntheticDomain: string | null,
+): string {
+  const normalized = recipientEmail.trim().toLowerCase();
+  if (
+    !BASIC_EMAIL_PATTERN.test(normalized) ||
+    normalized.length > 254 ||
+    /[\r\n<>]/.test(normalized)
+  ) {
+    throw new Error('Correo electrónico destinatario inválido.');
+  }
+  if (allowedSyntheticDomain !== null) {
+    return assertSyntheticRecipient(normalized, allowedSyntheticDomain);
+  }
+  return normalized;
 }
 
 export function assertSyntheticRecipient(recipientEmail: string, allowedDomain: string): string {
@@ -208,6 +234,135 @@ export class SyntheticOutboxContactDeliveryAdapter implements ContactDeliveryPor
   }
 }
 
+export interface SmtpDeliveryOptions {
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  fromAddress: string;
+  webBaseUrl: string;
+  logger?: Logger;
+}
+
+export class SmtpContactDeliveryAdapter implements ContactDeliveryPort {
+  private readonly transporter: Transporter;
+  private readonly fromAddress: string;
+  private readonly webBaseUrl: string;
+  private readonly logger?: Logger;
+
+  constructor(options: SmtpDeliveryOptions) {
+    this.fromAddress = assertDeliveryRecipient(options.fromAddress, null);
+    this.webBaseUrl = options.webBaseUrl.replace(/\/+$/, '');
+    this.logger = options.logger;
+
+    this.transporter = nodemailer.createTransport({
+      host: options.smtpHost.trim(),
+      port: options.smtpPort,
+      secure: options.smtpSecure,
+      requireTLS: !options.smtpSecure,
+      auth: {
+        user: options.smtpUser,
+        pass: options.smtpPass,
+      },
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 10_000,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+  }
+
+  async send(message: ContactDeliveryMessage): Promise<ContactDeliveryResult> {
+    const recipient = assertDeliveryRecipient(message.recipientEmail, null);
+    const subject = assertSafeSubject(message.subject);
+    const correlationId = resolveRequiredDeliveryCorrelationId(message.correlationId);
+    const encodedToken = encodeURIComponent(message.verificationToken);
+    const actionUrl =
+      message.purpose === 'PASSWORD_RECOVERY'
+        ? `${this.webBaseUrl}/recovery/confirm?token=${encodedToken}`
+        : `${this.webBaseUrl}/verify-contact?token=${encodedToken}`;
+    const actionLabel =
+      message.purpose === 'PASSWORD_RECOVERY'
+        ? 'Restablecer contraseña'
+        : 'Verificar correo electrónico';
+
+    const textBody = [
+      'Hospital Regional de Ayacucho — HRA Citas V2',
+      '',
+      `${actionLabel}:`,
+      actionUrl,
+      '',
+      `Código de un solo uso: ${message.verificationToken}`,
+      `Vigente hasta (UTC): ${message.expiresAt.toISOString()}`,
+      '',
+      'Si no solicitaste esta operación, puedes ignorar este correo de forma segura.',
+      'Aviso de privacidad (Ley N.° 29733 — LPDP Perú): este mensaje es estrictamente administrativo y no incluye información clínica.',
+      'Soporte administrativo: soporte@hracitas.app',
+    ].join('\n');
+
+    const info = await this.transporter.sendMail({
+      from: `HRA Citas <${this.fromAddress}>`,
+      replyTo: 'soporte@hracitas.app',
+      to: recipient,
+      subject,
+      text: textBody,
+      headers: {
+        'X-Correlation-Id': correlationId,
+      },
+    });
+
+    this.logger?.info(
+      {
+        channel: 'smtp_email',
+        adapter: 'smtp_tls',
+        purpose: message.purpose,
+        correlationId,
+        messageId: info.messageId,
+      },
+      'Mensaje transaccional entregado vía SMTP TLS',
+    );
+
+    return {
+      channel: 'smtp_tls',
+      correlationId,
+      messageId: info.messageId,
+    };
+  }
+
+  async sendNotification(message: NotificationEmailMessage): Promise<{ messageId: string }> {
+    const recipient = assertDeliveryRecipient(message.recipientEmail, null);
+    const subject = assertSafeSubject(message.subject);
+    const correlationId = resolveRequiredDeliveryCorrelationId(message.correlationId);
+    const info = await this.transporter.sendMail({
+      from: `HRA Citas <${this.fromAddress}>`,
+      replyTo: 'soporte@hracitas.app',
+      to: recipient,
+      subject,
+      text: message.text,
+      headers: {
+        'X-Correlation-Id': correlationId,
+      },
+    });
+
+    this.logger?.info(
+      {
+        channel: 'smtp_notification',
+        adapter: 'smtp_tls',
+        correlationId,
+        messageId: info.messageId,
+      },
+      'Notificación administrativa entregada vía SMTP TLS',
+    );
+
+    return { messageId: info.messageId };
+  }
+
+  close(): void {
+    this.transporter.close();
+  }
+}
+
 export function createContactDeliveryPort(
   env: AppEnv,
   prisma: PrismaClient,
@@ -217,6 +372,19 @@ export function createContactDeliveryPort(
     return new SyntheticOutboxContactDeliveryAdapter({
       prisma,
       allowedSyntheticDomain: env.SYNTHETIC_EMAIL_DOMAIN,
+      logger,
+    });
+  }
+
+  if (env.MAIL_DELIVERY_MODE === 'smtp' && env.SMTP_USER && env.SMTP_PASS) {
+    return new SmtpContactDeliveryAdapter({
+      smtpHost: env.SMTP_HOST,
+      smtpPort: env.SMTP_PORT,
+      smtpSecure: env.SMTP_SECURE,
+      smtpUser: env.SMTP_USER,
+      smtpPass: env.SMTP_PASS,
+      fromAddress: env.MAIL_FROM,
+      webBaseUrl: env.WEB_BASE_URL,
       logger,
     });
   }

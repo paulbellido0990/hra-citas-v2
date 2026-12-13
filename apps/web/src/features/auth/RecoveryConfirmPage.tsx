@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { registrationError } from './RegisterPage';
@@ -8,6 +8,8 @@ const fieldClass =
   'block min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950';
 
 export function RecoveryConfirmPage() {
+  const [searchParams] = useSearchParams();
+  const initialToken = searchParams.get('token') ?? '';
   const { refresh } = useAuth();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,6 +58,7 @@ export function RecoveryConfirmPage() {
           <input
             name="token"
             type="password"
+            defaultValue={initialToken}
             autoComplete="one-time-code"
             minLength={32}
             maxLength={128}

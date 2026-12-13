@@ -14,16 +14,31 @@ export async function composeNotification(
   kind: NotificationType,
   recipient: string,
   webBaseUrl: string,
+  options?: { mailMode?: 'synthetic' | 'smtp'; fromAddress?: string },
 ) {
-  if (!/^[^\s@<>\r\n]+@synthetic\.hra\.local$/.test(recipient))
+  const isSmtp = options?.mailMode === 'smtp';
+  if (isSmtp) {
+    if (!/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(recipient) || recipient.length > 254)
+      throw new Error('Only a valid verified recipient email is permitted.');
+  } else if (!/^[^\s@<>\r\n]+@synthetic\.hra\.local$/.test(recipient)) {
     throw new Error('Only a verified synthetic recipient is permitted.');
+  }
   if (!Object.hasOwn(descriptions, kind)) throw new Error('Unsupported notification type.');
   const base = new URL(webBaseUrl);
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password)
     throw new Error('Invalid portal origin.');
   const portal = new URL('/mi-portal', base.origin).href;
-  const messageId = randomBytes(24).toString('base64url') + '@synthetic.hra.local';
-  const envelopeFrom = 'avisos@synthetic.hra.local';
+  const senderDomain = isSmtp
+    ? (options?.fromAddress?.split('@')[1] ?? 'hracitas.app')
+    : 'synthetic.hra.local';
+  const messageId = randomBytes(24).toString('base64url') + '@' + senderDomain;
+  const envelopeFrom = isSmtp
+    ? (options?.fromAddress ?? 'no-reply@hracitas.app')
+    : 'avisos@synthetic.hra.local';
+  const subject = (isSmtp ? 'HRA Citas - ' : 'HRA DEMO - ') + descriptions[kind];
+  const text = isSmtp
+    ? `HRA Citas — ${descriptions[kind]}.\nConsulte los detalles en su portal autenticado:\n${portal}\nEste aviso es estrictamente administrativo y no contiene información clínica (Ley N.° 29733 — LPDP Perú).\nSoporte: soporte@hracitas.app\n`
+    : `HRA DEMO: ${descriptions[kind]}.\nConsulte su portal autenticado:\n${portal}\nEste aviso no reserva ni garantiza cupo.\nCaptura DEMO administrativa; no entrega SMTP ni acredita recepcion o lectura.\n`;
   // streamTransport only composes bytes; it cannot connect to SMTP or provide acceptance.
   const composer = nodemailer.createTransport({
     streamTransport: true,
@@ -35,8 +50,8 @@ export async function composeNotification(
     to: recipient,
     envelope: { from: envelopeFrom, to: [recipient] },
     messageId,
-    subject: 'HRA DEMO - ' + descriptions[kind],
-    text: `HRA DEMO: ${descriptions[kind]}.\nConsulte su portal autenticado:\n${portal}\nEste aviso no reserva ni garantiza cupo.\nCaptura DEMO administrativa; no entrega SMTP ni acredita recepcion o lectura.\n`,
+    subject,
+    text,
   });
   if (!Buffer.isBuffer(result.message)) throw new Error('Expected complete buffered MIME.');
   const bytes = result.message;
@@ -47,7 +62,9 @@ export async function composeNotification(
     envelopeFrom,
     envelopeTo: recipient,
     messageId,
+    subject,
+    text,
     mimeSha256: createHash('sha256').update(bytes).digest('hex'),
-    templateVersion: 'generic-v1',
+    templateVersion: isSmtp ? 'smtp-v1' : 'generic-v1',
   };
 }

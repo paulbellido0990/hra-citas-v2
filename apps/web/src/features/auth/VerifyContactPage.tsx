@@ -1,8 +1,11 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import { httpClient, ApiClientError } from '../../shared/api/httpClient';
 import { registrationError } from './RegisterPage';
 
 export function VerifyContactPage() {
+  const [searchParams] = useSearchParams();
+  const initialToken = searchParams.get('token') ?? '';
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
@@ -46,6 +49,7 @@ export function VerifyContactPage() {
           <input
             className={inputClass}
             name="token"
+            defaultValue={initialToken}
             autoComplete="one-time-code"
             spellCheck={false}
             minLength={32}
