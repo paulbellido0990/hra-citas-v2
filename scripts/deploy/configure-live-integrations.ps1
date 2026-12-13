@@ -54,6 +54,7 @@ Put-SsmSecret '/hra-citas-v2/prod/gemini_api_key' $geminiKey
 Put-SsmSecret '/hra-citas-v2/prod/apiperu_api_token' $apiPeruToken
 
 $remoteScript = @"
+#!/usr/bin/env bash
 set -euo pipefail
 ENV_FILE="/etc/hra-citas/.env.deploy"
 APP_DIR="/opt/hra-citas-v2"
@@ -124,7 +125,8 @@ docker ps --format '{{.Names}} | {{.Status}}'
 "@
 
 $payloadFile = Join-Path $env:TEMP 'hra-ssm-live-integrations.json'
-@{ commands = @($remoteScript) } | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $payloadFile
+$payloadJson = @{ commands = @($remoteScript) } | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText($payloadFile, $payloadJson, [System.Text.UTF8Encoding]::new($false))
 
 Write-Host 'Aplicando configuración y redesplegando en EC2 vía AWS SSM...' -ForegroundColor Cyan
 $cmdId = aws ssm send-command --region $AwsRegion --instance-ids $InstanceId --document-name AWS-RunShellScript --parameters "file://$payloadFile" --query 'Command.CommandId' --output text
