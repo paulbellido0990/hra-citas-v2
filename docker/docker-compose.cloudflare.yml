@@ -1,4 +1,4 @@
-# Cloudflare Tunnel + 4 GiB EC2 resource limits overlay for HRA Citas V2.
+# Cloudflare Tunnel + 2 GiB Free-Tier EC2 resource limits overlay for HRA Citas V2.
 # Combine with base deploy and TLS overlays:
 #   docker compose -f docker/docker-compose.deploy.yml \
 #     -f docker/docker-compose.tls.yml \
@@ -7,31 +7,31 @@
 
 services:
   postgres:
-    mem_limit: 768m
+    mem_limit: 384m
     pids_limit: 256
 
   redis:
-    mem_limit: 320m
+    mem_limit: 288m
     pids_limit: 128
 
   api-1:
-    mem_limit: 512m
+    mem_limit: 320m
     pids_limit: 256
 
   api-2:
-    mem_limit: 512m
+    mem_limit: 320m
     pids_limit: 256
 
   dni-adapter:
-    mem_limit: 256m
+    mem_limit: 192m
     pids_limit: 128
 
   ai-assistant:
-    mem_limit: 384m
+    mem_limit: 256m
     pids_limit: 128
 
   nginx:
-    mem_limit: 128m
+    mem_limit: 96m
     pids_limit: 128
     volumes:
       - ./nginx/cloudflare-realip.conf:/etc/nginx/conf.d/00-cloudflare-realip.conf:ro
@@ -40,7 +40,7 @@ services:
     image: cloudflare/cloudflared:latest
     command: ['tunnel', '--no-autoupdate', 'run']
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: 96m
     pids_limit: 128
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN is required}

@@ -12,7 +12,7 @@
 param(
   [string]$TunnelId = '4562da47-779b-400b-b222-3f788c312e3e',
   [string]$AwsRegion = 'us-east-1',
-  [string]$InstanceType = 't4g.medium',
+  [string]$InstanceType = 't3.small',
   [string]$GitBranch = 'deploy/cloudflare-aws-prep',
   [string]$AlertEmail = '',
   [switch]$PlanOnly

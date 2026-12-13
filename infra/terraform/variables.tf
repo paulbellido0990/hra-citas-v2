@@ -23,9 +23,9 @@ variable "domain_name" {
 }
 
 variable "instance_type" {
-  description = "EC2 instance type (t4g.medium ARM64 recommended: 2 vCPU, 4 GiB RAM, ~$31/mo)."
+  description = "EC2 instance type (t3.small Free-Tier-eligible x86_64: 2 vCPU, 2 GiB RAM + 2 GiB swap, ~$21/mo)."
   type        = string
-  default     = "t4g.medium"
+  default     = "t3.small"
 }
 
 variable "root_volume_size_gb" {

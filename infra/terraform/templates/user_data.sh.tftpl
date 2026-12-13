@@ -144,9 +144,9 @@ fi
 # 6. Fail-closed environment validation before launching containers.
 bash "$APP_DIR/scripts/deploy/validate-env.sh" --env-file "$ENV_FILE"
 
-# 7. Build and start the full stack (Postgres, Redis, Migrate, API x2, DNI, AI, NGINX TLS, Cloudflared).
+# 7. Build sequentially to stay comfortably within 2 GiB RAM + 2 GiB swap, then start full stack.
 cd "$APP_DIR"
-docker compose -p hra-citas-v2 \
+COMPOSE_PARALLEL_LIMIT=1 docker compose -p hra-citas-v2 \
   -f docker/docker-compose.deploy.yml \
   -f docker/docker-compose.tls.yml \
   -f docker/docker-compose.cloudflare.yml \
