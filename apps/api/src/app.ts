@@ -205,6 +205,9 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     undefined,
     db.resources,
   );
+  const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
+  const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
+  const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
   const notificationDispatch = new NotificationDispatchService(
     db.prisma,
     notificationAttempts,
@@ -213,6 +216,9 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     env.WEB_BASE_URL,
     undefined,
     notificationEvidence,
+    env.MAIL_DELIVERY_MODE === 'smtp'
+      ? { mode: 'smtp', fromAddress: env.MAIL_FROM, port: contactDelivery }
+      : undefined,
   );
   const notificationWorker = new NotificationWorker(
     db.prisma,
@@ -225,9 +231,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       logger.error('No fue posible procesar el ciclo de notificaciones administrativas.');
     },
   );
-  const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
-  const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
-  const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
 
   const allowedOrigin = normalizeOrigin(env.WEB_BASE_URL);
 
@@ -464,21 +467,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock, notificationSource),
   );
 
-  apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
-
-  apiRouter.use(createSessionRouter(login, authzDeps, csrf.cookieNames, env));
-  apiRouter.use(createRecoveryRouter(recovery));
-  const mfa = new MfaService(
-    db.prisma,
-    sessionService,
-    auditRepository,
-    env,
-    abuseProtection,
-    options.clock,
-  );
-  apiRouter.use(createMfaRouter(mfa, authzDeps, csrf.cookieNames, env.COOKIE_SECURE));
-  apiRouter.use(createAdminMfaRouter(mfa, authzDeps));
-
   const dniQuotaRepository = new DniQuotaRepository(db.prisma);
   const dniAttestationRepository = new DniAttestationRepository(db.prisma);
   const dniProvenanceService = env.DNI_PROVENANCE_SEAL_KEY
@@ -490,8 +478,44 @@ export function createApp(options: CreateAppOptions): CreatedApp {
         internalSecret: env.DNI_ADAPTER_INTERNAL_SECRET,
         timeoutMs: env.DNI_ADAPTER_TIMEOUT_MS,
         maxConcurrency: env.DNI_ADAPTER_MAX_CONCURRENCY,
+        expectedMode: env.DNI_ADAPTER_MODE,
       })
     : null;
+
+  apiRouter.use(
+    createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN, {
+      allowRealEmails: env.MAIL_DELIVERY_MODE === 'smtp',
+      turnstileSiteKey: env.TURNSTILE_SITE_KEY,
+      turnstileSecretKey: env.TURNSTILE_SECRET_KEY,
+      dniAutofill:
+        env.DNI_ADAPTER_MODE === 'live' &&
+        env.DNI_ADAPTER_LIVE_AUTHORIZED &&
+        dniAdapterClient !== null
+          ? {
+              enabled: true,
+              adapterClient: dniAdapterClient,
+              quotaRepository: dniQuotaRepository,
+              dailyQuota: env.DNI_ADAPTER_DAILY_QUOTA,
+              abuseProtection,
+            }
+          : undefined,
+    }),
+  );
+
+  apiRouter.use(createSessionRouter(login, authzDeps, csrf.cookieNames, env));
+  apiRouter.use(
+    createRecoveryRouter(recovery, { allowRealEmails: env.MAIL_DELIVERY_MODE === 'smtp' }),
+  );
+  const mfa = new MfaService(
+    db.prisma,
+    sessionService,
+    auditRepository,
+    env,
+    abuseProtection,
+    options.clock,
+  );
+  apiRouter.use(createMfaRouter(mfa, authzDeps, csrf.cookieNames, env.COOKIE_SECURE));
+  apiRouter.use(createAdminMfaRouter(mfa, authzDeps));
   const hospitalRecords = new HospitalRecordsService(db.prisma, auditRepository, clock);
   const hospitalRecordAdmin = new HospitalRecordAdminService(
     db.prisma,

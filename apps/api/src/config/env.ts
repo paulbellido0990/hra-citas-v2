@@ -155,8 +155,19 @@ const envSchema = z
     CSRF_SECRET: z.string().min(32, 'CSRF_SECRET debe tener al menos 32 caracteres'),
     MFA_ENCRYPTION_KEY: mfaEncryptionKeySchema,
     REPORT_SEAL_KEY: reportSealKey.optional(),
+    MAIL_DELIVERY_MODE: z.enum(['synthetic', 'smtp']).default('synthetic'),
     SMTP_HOST: z.string().min(1).default('127.0.0.1'),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+    SMTP_SECURE: booleanStringSchema.default(false),
+    SMTP_USER: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    SMTP_PASS: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    MAIL_FROM: z.email().max(254).default('no-reply@hracitas.app'),
     SYNTHETIC_EMAIL_DOMAIN: z.string().min(3).default('synthetic.hra.local'),
 
     // Parámetros canónicos alineados con specs/001-auth-roles/research.md §2 y contracts/auth-openapi.yaml
@@ -189,16 +200,25 @@ const envSchema = z
     ABUSE_RECOVERY_WINDOW_MINUTES: z.coerce.number().int().positive().default(15),
     ABUSE_RECOVERY_BLOCK_MINUTES: z.coerce.number().int().positive().default(15),
 
-    // SPEC-011: Adaptador de consulta autorizada de DNI (modo stub estricto en entrega)
+    // SPEC-011: Adaptador de consulta autorizada de DNI (modo live requiere autorización explícita)
+    DNI_ADAPTER_LIVE_AUTHORIZED: booleanStringSchema.default(false),
     DNI_ADAPTER_MODE: z
       .preprocess(
         (value) => (typeof value === 'string' ? value.trim().toLowerCase() : value),
-        z.literal('stub', {
+        z.enum(['stub', 'live'], {
           message:
-            "DNI_ADAPTER_MODE solo admite 'stub' en la versión entregable de SPEC-011; 'sandbox' y 'live' están prohibidos en todos los entornos ejecutables.",
+            "DNI_ADAPTER_MODE solo admite 'stub' en la versión entregable de SPEC-011; 'sandbox' y 'live' están prohibidos salvo DNI_ADAPTER_LIVE_AUTHORIZED=true.",
         }),
       )
       .default('stub'),
+    TURNSTILE_SITE_KEY: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().min(10).optional(),
+    ),
+    TURNSTILE_SECRET_KEY: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().min(10).optional(),
+    ),
     DNI_ADAPTER_BASE_URL: z
       .string()
       .default('http://127.0.0.1:8000')
@@ -264,14 +284,9 @@ const envSchema = z
     DNI_ADAPTER_ABUSE_THRESHOLD: exactContractInt(11, 'DNI_ADAPTER_ABUSE_THRESHOLD'),
     DNI_ADAPTER_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(8),
     DNI_ADAPTER_TIMEOUT_MS: z.coerce.number().int().min(500).max(3500).default(3500),
-    // SPEC-012 — Adaptador auxiliar de Asistente Virtual Administrativo (Gemini real deshabilitado por defecto)
-    AI_ASSISTANT_MODE: z
-      .enum(['stub', 'faq_fallback', 'gemini'])
-      .refine(
-        (mode) => mode === 'stub' || mode === 'faq_fallback',
-        'AI_ASSISTANT_MODE=gemini está deshabilitado en entornos entregables hasta acreditar Gate B1 (T050).',
-      )
-      .default('stub'),
+    // SPEC-012 — Adaptador auxiliar de Asistente Virtual Administrativo (Gemini real requiere autorización explícita)
+    AI_ASSISTANT_GEMINI_AUTHORIZED: booleanStringSchema.default(false),
+    AI_ASSISTANT_MODE: z.enum(['stub', 'faq_fallback', 'gemini']).default('stub'),
     AI_ASSISTANT_BASE_URL: z
       .string()
       .default('http://ai-assistant:8001')
@@ -337,6 +352,47 @@ const envSchema = z
         message: 'COOKIE_SECURE=false está prohibido cuando NODE_ENV=production',
       });
     }
+    if (data.MAIL_DELIVERY_MODE === 'smtp') {
+      if (data.NODE_ENV === 'test') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MAIL_DELIVERY_MODE'],
+          message: 'MAIL_DELIVERY_MODE=smtp está prohibido en NODE_ENV=test.',
+        });
+      }
+      if (!data.SMTP_USER || PLACEHOLDER_PATTERN.test(data.SMTP_USER)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SMTP_USER'],
+          message: 'SMTP_USER es obligatorio y sin marcadores cuando MAIL_DELIVERY_MODE=smtp.',
+        });
+      }
+      if (!data.SMTP_PASS || PLACEHOLDER_PATTERN.test(data.SMTP_PASS)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SMTP_PASS'],
+          message: 'SMTP_PASS es obligatorio y sin marcadores cuando MAIL_DELIVERY_MODE=smtp.',
+        });
+      }
+      if (
+        data.NODE_ENV === 'production' &&
+        ['127.0.0.1', 'localhost', '::1', 'mailpit'].includes(data.SMTP_HOST.trim().toLowerCase())
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SMTP_HOST'],
+          message: 'SMTP_HOST debe apuntar a un relay TLS real cuando MAIL_DELIVERY_MODE=smtp.',
+        });
+      }
+    }
+    if (data.DNI_ADAPTER_MODE === 'live' && !data.DNI_ADAPTER_LIVE_AUTHORIZED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DNI_ADAPTER_MODE'],
+        message:
+          "DNI_ADAPTER_MODE solo admite 'stub' en la versión entregable de SPEC-011; 'live' requiere DNI_ADAPTER_LIVE_AUTHORIZED=true.",
+      });
+    }
     if (
       data.NODE_ENV === 'production' &&
       new URL(data.DNI_ADAPTER_BASE_URL).hostname.toLowerCase() !== 'dni-adapter'
@@ -378,6 +434,14 @@ const envSchema = z
         code: 'custom',
         path: ['DNI_PROVENANCE_SEAL_KEY'],
         message: 'DNI_PROVENANCE_SEAL_KEY debe ser distinto de DNI_ADAPTER_INTERNAL_SECRET.',
+      });
+    }
+    if (data.AI_ASSISTANT_MODE === 'gemini' && !data.AI_ASSISTANT_GEMINI_AUTHORIZED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_ASSISTANT_MODE'],
+        message:
+          'AI_ASSISTANT_MODE=gemini está deshabilitado en entornos entregables hasta acreditar Gate B1 (T050) o activar AI_ASSISTANT_GEMINI_AUTHORIZED=true.',
       });
     }
     if (

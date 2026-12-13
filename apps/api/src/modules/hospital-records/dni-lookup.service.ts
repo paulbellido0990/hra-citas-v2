@@ -32,38 +32,47 @@ import { SYNTHETIC_DNI_REGEX } from './hospital-record-validation.js';
 export const INSTITUTIONAL_STUB_NOTICE =
   'Resultado en modo stub (datos sintéticos). No equivale a consulta oficial RENIEC, autenticación del titular ni verificación SIS.';
 
-const dniLookupRequestSchema = z
-  .object({
-    syntheticDni: z
-      .string()
-      .regex(
-        SYNTHETIC_DNI_REGEX,
-        'Debe ingresar un único DNI sintético válido de 8 dígitos iniciando en 9.',
-      ),
-    purposeCode: z.enum([
-      'ADMISSION_NEW_RECORD',
-      'ADMISSION_RECORD_CORRECTION',
-      'ADMISSION_IDENTITY_ASSISTANCE',
-    ]),
-    consentAttestation: z
-      .object({
-        attested: z.literal(true, {
-          message: 'Se requiere constancia explícita sintética (attested=true).',
-        }),
-        attestationId: z.uuid('attestationId debe ser un UUID válido.'),
-        basisType: z.literal('SYNTHETIC_EXPLICIT_CONSENT'),
-        targetScope: z.literal('SINGLE_DNI_LOOKUP'),
-      })
-      .strict(),
-  })
-  .strict();
+export const INSTITUTIONAL_LIVE_NOTICE =
+  'Consulta informativa asistida (apiperu.pe) autorizada con consentimiento bajo Ley N.° 29733 (LPDP Perú). No sustituye validación presencial de identidad ni verificación SIS.';
+
+const PERUVIAN_DNI_REGEX = /^[0-9]{8}$/;
+
+function buildDniLookupRequestSchema(allowRealDni: boolean) {
+  return z
+    .object({
+      syntheticDni: z
+        .string()
+        .regex(
+          allowRealDni ? PERUVIAN_DNI_REGEX : SYNTHETIC_DNI_REGEX,
+          allowRealDni
+            ? 'Debe ingresar un único DNI válido de 8 dígitos numéricos.'
+            : 'Debe ingresar un único DNI sintético válido de 8 dígitos iniciando en 9.',
+        ),
+      purposeCode: z.enum([
+        'ADMISSION_NEW_RECORD',
+        'ADMISSION_RECORD_CORRECTION',
+        'ADMISSION_IDENTITY_ASSISTANCE',
+      ]),
+      consentAttestation: z
+        .object({
+          attested: z.literal(true, {
+            message: 'Se requiere constancia explícita de consentimiento (attested=true).',
+          }),
+          attestationId: z.uuid('attestationId debe ser un UUID válido.'),
+          basisType: z.literal('SYNTHETIC_EXPLICIT_CONSENT'),
+          targetScope: z.literal('SINGLE_DNI_LOOKUP'),
+        })
+        .strict(),
+    })
+    .strict();
+}
 
 export type DniLookupActor = AccessActor;
 
 export interface DniLookupMatchedResponse {
   status: 'MATCHED';
-  operationalMode: 'stub';
-  dataSource: 'DNI_ADAPTER_STUB';
+  operationalMode: 'stub' | 'live';
+  dataSource: 'DNI_ADAPTER_STUB' | 'DNI_ADAPTER_API_PERU';
   observedAt: string;
   expiresAt: string;
   freshnessWindowSeconds: typeof PROVENANCE_FRESHNESS_WINDOW_SECONDS;
@@ -75,8 +84,8 @@ export interface DniLookupMatchedResponse {
 
 export interface DniLookupNotFoundResponse {
   status: 'NOT_FOUND';
-  operationalMode: 'stub';
-  dataSource: 'DNI_ADAPTER_STUB';
+  operationalMode: 'stub' | 'live';
+  dataSource: 'DNI_ADAPTER_STUB' | 'DNI_ADAPTER_API_PERU';
   observedAt: string;
   manualFallbackAllowed: true;
   institutionalNotice: string;
@@ -208,7 +217,11 @@ export class DniLookupService {
     const correlationId = resolveCorrelationId(correlationIdInput);
 
     // 1. Strict input validation (before quota/abuse consumption)
-    const parsed = dniLookupRequestSchema.safeParse(rawBody);
+    const isLive = this.deps.env.DNI_ADAPTER_MODE === 'live';
+    const operationalMode = isLive ? ('live' as const) : ('stub' as const);
+    const dataSource = isLive ? ('DNI_ADAPTER_API_PERU' as const) : ('DNI_ADAPTER_STUB' as const);
+    const institutionalNotice = isLive ? INSTITUTIONAL_LIVE_NOTICE : INSTITUTIONAL_STUB_NOTICE;
+    const parsed = buildDniLookupRequestSchema(isLive).safeParse(rawBody);
     if (!parsed.success) {
       throw new HttpError(
         400,
@@ -424,8 +437,8 @@ export class DniLookupService {
               correlationId,
               metadata: {
                 purposeCode: input.purposeCode,
-                operationalMode: 'stub',
-                dataSource: 'DNI_ADAPTER_STUB',
+                operationalMode,
+                dataSource,
                 resultStatus: 'NOT_FOUND',
               },
             });
@@ -439,11 +452,11 @@ export class DniLookupService {
 
           return {
             status: 'NOT_FOUND' as const,
-            operationalMode: 'stub' as const,
-            dataSource: 'DNI_ADAPTER_STUB' as const,
+            operationalMode,
+            dataSource,
             observedAt: observedAtDate.toISOString(),
             manualFallbackAllowed: true as const,
-            institutionalNotice: INSTITUTIONAL_STUB_NOTICE,
+            institutionalNotice,
           };
         }
 
@@ -469,8 +482,8 @@ export class DniLookupService {
           establishmentId: finalEstId,
           attestationId: attestation.attestationId,
           purposeCode: input.purposeCode as DniLookupPurposeCode,
-          dataSource: 'DNI_ADAPTER_STUB',
-          operationalMode: 'stub',
+          dataSource,
+          operationalMode,
           syntheticDni: input.syntheticDni,
           fullName: adapterResult.normalizedIdentity!.fullName,
           issuedAt: attestation.issuedAt,
@@ -488,8 +501,8 @@ export class DniLookupService {
             correlationId,
             metadata: {
               purposeCode: input.purposeCode,
-              operationalMode: 'stub',
-              dataSource: 'DNI_ADAPTER_STUB',
+              operationalMode,
+              dataSource,
               resultStatus: 'MATCHED',
               receiptJti,
             },
@@ -504,13 +517,13 @@ export class DniLookupService {
 
         return {
           status: 'MATCHED' as const,
-          operationalMode: 'stub' as const,
-          dataSource: 'DNI_ADAPTER_STUB' as const,
+          operationalMode,
+          dataSource,
           observedAt: observedAtDate.toISOString(),
           expiresAt: issued.expiresAt.toISOString(),
           freshnessWindowSeconds: PROVENANCE_FRESHNESS_WINDOW_SECONDS,
           manualFallbackAllowed: true as const,
-          institutionalNotice: INSTITUTIONAL_STUB_NOTICE,
+          institutionalNotice,
           normalizedIdentity: adapterResult.normalizedIdentity!,
           provenanceReceipt: issued.receipt,
         };

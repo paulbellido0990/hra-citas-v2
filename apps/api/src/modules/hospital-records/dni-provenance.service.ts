@@ -13,7 +13,7 @@ const DOMAIN_SESSION_BIND = 'HRA_SESSION_BIND_V1';
 export type DniAdapterDataSource =
   'DNI_ADAPTER_STUB' | 'DNI_ADAPTER_SANDBOX' | 'DNI_ADAPTER_API_PERU';
 
-export type DniOperationalMode = 'stub';
+export type DniOperationalMode = 'stub' | 'live';
 
 export type ProvenanceErrorCode =
   | 'PROVENANCE_NAME_MISMATCH'
@@ -228,7 +228,7 @@ export class DniProvenanceService {
       typeof p.attestationId !== 'string' ||
       typeof p.purposeCode !== 'string' ||
       typeof p.dataSource !== 'string' ||
-      p.operationalMode !== 'stub' ||
+      (p.operationalMode !== 'stub' && p.operationalMode !== 'live') ||
       typeof p.sessionBindHash !== 'string' ||
       typeof p.dniHash !== 'string' ||
       typeof p.nameHash !== 'string' ||
