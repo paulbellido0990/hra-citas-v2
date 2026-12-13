@@ -206,7 +206,11 @@ export class ChatbotService {
     const { session, body, correlationId } = params;
     const configuredMode = this.deps.env.AI_ASSISTANT_MODE;
     const metricMode: ChatbotOperationalMode =
-      configuredMode === 'faq_fallback' ? 'FAQ_FALLBACK' : 'STUB';
+      configuredMode === 'faq_fallback'
+        ? 'FAQ_FALLBACK'
+        : configuredMode === 'gemini'
+          ? 'GEMINI'
+          : 'STUB';
 
     // 1. Per-actor rate limit (5 req / 5 min via AbuseProtectionStore)
     const abuse = await this.deps.abuseProtection.consumeAttempt({
@@ -238,7 +242,7 @@ export class ChatbotService {
       selectedOpaqueHandles: body.selectedOpaqueHandles,
       knownSpecialtyCodes: knownSpecialties,
       operationalMode: configuredMode,
-      verifiableTokenBoundProven: false,
+      verifiableTokenBoundProven: this.deps.env.AI_ASSISTANT_GEMINI_AUTHORIZED,
     });
 
     if (gate.kind === 'CLINICAL_REFUSAL') {
@@ -603,7 +607,9 @@ export class ChatbotService {
             ? 'Revise el resumen. La operación requiere su confirmación explícita.'
             : 'Consulta administrativa procesada con datos verificados de Express.',
           administrativeNotice:
-            'Asistencia administrativa automatizada (modo stub determinista; datos sintéticos).',
+            adapterBody.operationalMode === 'gemini'
+              ? 'Asistencia administrativa automatizada (Gemini API; sin diagnósticos ni decisiones clínicas).'
+              : 'Asistencia administrativa automatizada (modo stub determinista; datos sintéticos).',
           fallbackActivated: false,
           clinicalRefusal: false,
           procedureSource,

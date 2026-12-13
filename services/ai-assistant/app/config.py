@@ -48,10 +48,29 @@ class AiAssistantSettings:
 
 def load_settings_from_env() -> AiAssistantSettings:
     raw_mode = os.environ.get("AI_ASSISTANT_MODE", "stub").strip().lower()
+    secret = os.environ.get("AI_ASSISTANT_INTERNAL_SECRET", "").strip()
+    if raw_mode == "gemini":
+        authorized = os.environ.get("AI_ASSISTANT_GEMINI_AUTHORIZED", "").strip().lower() == "true"
+        if not authorized:
+            raise ValueError(
+                "AI_ASSISTANT_MODE debe ser 'stub' en entornos entregables "
+                "(modo 'gemini' bloqueado hasta Gate B1 T050)."
+            )
+        gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        model_id = (
+            os.environ.get("AI_ASSISTANT_GEMINI_MODEL", "gemini-2.5-flash-lite").strip()
+            or "gemini-2.5-flash-lite"
+        )
+        return AiAssistantSettings(
+            mode="gemini",
+            internal_secret=secret,
+            gemini_api_key=gemini_key,
+            gemini_model_id=model_id,
+            allow_gemini_in_test_transport=True,
+        )
     if raw_mode != "stub":
         raise ValueError(
             "AI_ASSISTANT_MODE debe ser 'stub' en entornos entregables "
             "(modo 'gemini' bloqueado hasta Gate B1 T050)."
         )
-    secret = os.environ.get("AI_ASSISTANT_INTERNAL_SECRET", "").strip()
     return AiAssistantSettings(mode="stub", internal_secret=secret)

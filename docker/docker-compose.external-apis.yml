@@ -1,0 +1,63 @@
+# Optional production overlay enabling controlled egress for real Gemini AI and/or apiperu.pe DNI.
+# Keeps data_net (postgres/redis) with ZERO internet egress and restricts external HTTPS strictly
+# to generativelanguage.googleapis.com:443 and api.apiperu.pe:443 via egress-proxy.
+
+services:
+  egress-proxy:
+    image: ubuntu/squid:6.10-24.04_beta
+    restart: unless-stopped
+    mem_limit: 96m
+    pids_limit: 128
+    volumes:
+      - ./egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - external_egress_net
+      - external_wan_net
+
+  api-1:
+    environment:
+      AI_ASSISTANT_GEMINI_AUTHORIZED: ${AI_ASSISTANT_GEMINI_AUTHORIZED:-false}
+      DNI_ADAPTER_LIVE_AUTHORIZED: ${DNI_ADAPTER_LIVE_AUTHORIZED:-false}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+
+  api-2:
+    environment:
+      AI_ASSISTANT_GEMINI_AUTHORIZED: ${AI_ASSISTANT_GEMINI_AUTHORIZED:-false}
+      DNI_ADAPTER_LIVE_AUTHORIZED: ${DNI_ADAPTER_LIVE_AUTHORIZED:-false}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+
+  ai-assistant:
+    depends_on:
+      - egress-proxy
+    environment:
+      AI_ASSISTANT_GEMINI_AUTHORIZED: ${AI_ASSISTANT_GEMINI_AUTHORIZED:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      AI_ASSISTANT_GEMINI_MODEL: ${AI_ASSISTANT_GEMINI_MODEL:-gemini-2.5-flash-lite}
+      HTTPS_PROXY: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+    networks:
+      - ai_net
+      - external_egress_net
+
+  dni-adapter:
+    depends_on:
+      - egress-proxy
+    environment:
+      DNI_ADAPTER_LIVE_AUTHORIZED: ${DNI_ADAPTER_LIVE_AUTHORIZED:-false}
+      APIPERU_API_TOKEN: ${APIPERU_API_TOKEN:-}
+      APIPERU_BASE_URL: ${APIPERU_BASE_URL:-https://api.apiperu.dev}
+      APIPERU_DNI_PATH: ${APIPERU_DNI_PATH:-/dni}
+      HTTPS_PROXY: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+    networks:
+      - identity_net
+      - external_egress_net
+
+networks:
+  external_egress_net:
+    driver: bridge
+    internal: true
+  external_wan_net:
+    driver: bridge

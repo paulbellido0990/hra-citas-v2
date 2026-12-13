@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 
 import httpx
@@ -137,22 +138,36 @@ class GeminiModelAdapter:
 
     def build_http_options(self, effective_timeout_ms: int) -> types.HttpOptions:
         clamped_ms = max(1_000, min(MAX_SDK_TIMEOUT_MS, int(effective_timeout_ms)))
-        transport = self._httpx_async_transport or httpx.AsyncHTTPTransport(retries=0)
+        proxy_url = (
+            os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
+        ).strip() or None
+        transport = self._httpx_async_transport or httpx.AsyncHTTPTransport(
+            retries=0,
+            proxy=proxy_url,
+        )
         return types.HttpOptions(
             timeout=clamped_ms,
             retry_options=types.HttpRetryOptions(attempts=1),
-            client_args={"transport": httpx.HTTPTransport(retries=0), "follow_redirects": False},
+            client_args={
+                "transport": httpx.HTTPTransport(retries=0, proxy=proxy_url),
+                "follow_redirects": False,
+            },
             async_client_args={"transport": transport, "follow_redirects": False},
         )
 
     def build_generate_config(self, allowed_tools: list[str]) -> types.GenerateContentConfig:
         decls = [d for d in TOOL_DECLARATIONS if d.name in allowed_tools]
+        thinking_cfg = (
+            types.ThinkingConfig(thinking_budget=0)
+            if "gemini-2.5" in self._model_id
+            else types.ThinkingConfig(thinking_level="minimal")
+        )
         return types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
             temperature=0.0,
             candidate_count=1,
             max_output_tokens=1024,
-            thinking_config=types.ThinkingConfig(thinking_level="minimal"),
+            thinking_config=thinking_cfg,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             tools=[types.Tool(function_declarations=decls)] if decls else None,
         )
