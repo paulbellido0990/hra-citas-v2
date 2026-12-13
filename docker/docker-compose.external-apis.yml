@@ -4,12 +4,12 @@
 
 services:
   egress-proxy:
-    image: ubuntu/squid:6.10-24.04_beta
+    build:
+      context: ..
+      dockerfile: docker/egress-proxy/Dockerfile
     restart: unless-stopped
     mem_limit: 96m
     pids_limit: 128
-    volumes:
-      - ./egress-proxy/squid.conf:/etc/squid/squid.conf:ro
     networks:
       - external_egress_net
       - external_wan_net
