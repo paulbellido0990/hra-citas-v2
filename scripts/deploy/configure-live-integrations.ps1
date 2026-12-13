@@ -16,8 +16,8 @@ param(
   [string]$TurnstileSiteKey = '0x4AAAAAAGuFGPCnOA9VCIVP',
   [string]$MailFrom = 'no-reply@hracitas.app',
   [string]$GeminiModel = 'gemini-2.5-flash-lite',
-  [string]$ApiPeruBaseUrl = 'https://api.apiperu.dev',
-  [string]$ApiPeruDniPath = '/dni'
+  [string]$ApiPeruBaseUrl = 'https://api.apiperu.pe',
+  [string]$ApiPeruDniPath = '/api/dni'
 )
 
 Set-StrictMode -Version Latest
@@ -43,7 +43,7 @@ $apiPeruToken = Read-PlainSecret '4/4 apiperu.pe / apiperu.dev API Token'
 
 function Put-SsmSecret([string]$Name, [string]$Value) {
   if ([string]::IsNullOrWhiteSpace($Value)) { return }
-  aws ssm put-parameter --region $AwsRegion --name $Name --type SecureString --value $Value --overwrite --output none
+  aws ssm put-parameter --region $AwsRegion --name $Name --type SecureString --value $Value --overwrite --output json | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Failed storing SSM parameter $Name" }
   Write-Host "  [OK] Guardado cifrado en SSM: $Name" -ForegroundColor Green
 }

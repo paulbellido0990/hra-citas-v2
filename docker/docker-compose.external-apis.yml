@@ -47,8 +47,8 @@ services:
     environment:
       DNI_ADAPTER_LIVE_AUTHORIZED: ${DNI_ADAPTER_LIVE_AUTHORIZED:-false}
       APIPERU_API_TOKEN: ${APIPERU_API_TOKEN:-}
-      APIPERU_BASE_URL: ${APIPERU_BASE_URL:-https://api.apiperu.dev}
-      APIPERU_DNI_PATH: ${APIPERU_DNI_PATH:-/dni}
+      APIPERU_BASE_URL: ${APIPERU_BASE_URL:-https://api.apiperu.pe}
+      APIPERU_DNI_PATH: ${APIPERU_DNI_PATH:-/api/dni}
       HTTPS_PROXY: http://egress-proxy:3128
       NO_PROXY: localhost,127.0.0.1
     networks:
