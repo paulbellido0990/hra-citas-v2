@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (ignored by Git) only if you want to override defaults.
+# NEVER put cloudflare_tunnel_token in this file; pass it via TF_VAR_cloudflare_tunnel_token
+# (scripts/deploy/deploy-aws-terraform.ps1 fetches it automatically from the cf CLI).
+
+aws_region            = "us-east-1"
+project_name          = "hra-citas-v2"
+environment           = "prod"
+domain_name           = "hracitas.app"
+instance_type         = "t4g.medium"
+root_volume_size_gb   = 30
+git_repo_url          = "https://github.com/paulbellido0990/hra-citas-v2.git"
+git_branch            = "deploy/cloudflare-aws-prep"
+enable_synthetic_seed = true
+budget_limit_usd      = 50
+alert_email           = ""
