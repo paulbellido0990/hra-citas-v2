@@ -29,8 +29,10 @@ PROFILE_ALLOWED_ROUTES: dict[AssistantProfile, tuple[str, ...]] = {
     "PATIENT": (
         "/mi-portal",
         "/disponibilidad",
+        "/reservar",
         "/mis-citas",
         "/mis-referencias",
+        "/my-hospital-record",
         "/catalogos",
         "/accesibilidad",
     ),
@@ -38,6 +40,8 @@ PROFILE_ALLOWED_ROUTES: dict[AssistantProfile, tuple[str, ...]] = {
         "/admin/pacientes",
         "/admin/citas",
         "/admin/referencias",
+        "/admin/referencias/recepcion",
+        "/admin/referencias/conformidades",
         "/admin/programacion",
         "/admin/notificaciones",
         "/admin/reportes/citas",
@@ -49,8 +53,9 @@ PROFILE_ALLOWED_ROUTES: dict[AssistantProfile, tuple[str, ...]] = {
         "/admin/diagnostico",
         "/admin/catalogos",
         "/admin/programacion/politica",
-        "/admin/cuentas",
-        "/admin/auditoria",
+        "/admin/account-access",
+        "/admin/audit-logs",
+        "/admin/mfa-reset",
         "/admin/reportes/citas",
         "/admin/reportes/referencias",
     ),
@@ -111,7 +116,7 @@ PROFILE_SYSTEM_INSTRUCTIONS: dict[AssistantProfile, str] = {
         "(ADMIN_SEGURIDAD con MFA) de HRA Citas V2. Responde con precisión técnica, claridad "
         "conversacional y criterio de experto. Tu alcance está AISLADO al panel de Seguridad y "
         "Configuración (/admin/diagnostico, /admin/catalogos, /admin/programacion/politica, "
-        "/admin/cuentas, /admin/auditoria). "
+        "/admin/account-access, /admin/audit-logs, /admin/mfa-reset). "
         "Puedes: 1) interpretar las métricas técnicas y de seguridad entregadas en roleContext "
         "(latencia HTTP p50/p95, errores 4xx/5xx, hit/miss ratio de Redis, uso de cuotas diarias "
         "de Gemini y apiperu.pe, y conteos anonimizados de auditoría 24 h como fallos de login, "
@@ -220,13 +225,18 @@ async def generate_assist_with_gemini(
     transport = httpx_async_transport or httpx.AsyncHTTPTransport(retries=0, proxy=proxy_url)
 
     http_options = types.HttpOptions(
-        timeout=clamped_ms,
+        timeout=max(10_000, clamped_ms),
         retry_options=types.HttpRetryOptions(attempts=1),
         client_args={
             "transport": httpx.HTTPTransport(retries=0, proxy=proxy_url),
             "follow_redirects": False,
+            "timeout": clamped_ms / 1000.0,
         },
-        async_client_args={"transport": transport, "follow_redirects": False},
+        async_client_args={
+            "transport": transport,
+            "follow_redirects": False,
+            "timeout": clamped_ms / 1000.0,
+        },
     )
 
     thinking_cfg = (

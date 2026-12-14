@@ -58,8 +58,8 @@ def load_settings_from_env() -> AiAssistantSettings:
             )
         gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
         model_id = (
-            os.environ.get("AI_ASSISTANT_GEMINI_MODEL", "gemini-2.5-flash-lite").strip()
-            or "gemini-2.5-flash-lite"
+            os.environ.get("AI_ASSISTANT_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+            or "gemini-3.5-flash-lite"
         )
         return AiAssistantSettings(
             mode="gemini",
