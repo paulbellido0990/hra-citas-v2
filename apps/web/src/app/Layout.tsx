@@ -6,6 +6,11 @@ import { ChatbotWidget } from '../features/chatbot/ChatbotWidget';
 import { Icon, routeIcon } from '../shared/ui/Icon';
 import { accessPresentation, routePresentation } from './routePresentation';
 import { readReportCapabilities, type ReportAction } from '../features/reports/report-capabilities';
+import { httpClient } from '../shared/api/httpClient';
+
+export interface LayoutOutletContext {
+  liveMode: boolean;
+}
 
 interface NavigationItem {
   to: string;
@@ -21,7 +26,22 @@ const NAVIGATION_ITEMS: ReadonlyArray<NavigationItem> = [
 export function Layout() {
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [liveMode, setLiveMode] = useState(false);
   const { state } = useAuth();
+  useEffect(() => {
+    let active = true;
+    void httpClient
+      .get<{ allowRealEmails: boolean }>('/auth/registration-config')
+      .then((res) => {
+        if (active) setLiveMode(Boolean(res.data.allowRealEmails));
+      })
+      .catch(() => {
+        // Keep safe default synthetic mode when unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const sessionLabel =
     state.status === 'authenticated' || state.status === 'mfa-pending'
       ? 'Mi sesión'
@@ -73,7 +93,14 @@ export function Layout() {
     ...(canBook ? [{ to: '/mis-citas', label: 'Mis citas' }] : []),
     ...(canBook ? [{ to: '/mis-referencias', label: 'Mis referencias' }] : []),
     ...(canSchedule ? [{ to: '/admin/pacientes', label: 'Pacientes HRA' }] : []),
-    ...(canSchedule ? [{ to: '/admin/notificaciones', label: 'Notificaciones DEMO' }] : []),
+    ...(canSchedule
+      ? [
+          {
+            to: '/admin/notificaciones',
+            label: liveMode ? 'Notificaciones' : 'Notificaciones DEMO',
+          },
+        ]
+      : []),
     ...(canSchedule ? [{ to: '/admin/citas', label: 'Citas de Admisión' }] : []),
     ...(canSchedule ? [{ to: '/admin/referencias', label: 'Referencias recibidas' }] : []),
     ...(canViewAvailability ? [{ to: '/disponibilidad', label: 'Disponibilidad' }] : []),
@@ -210,7 +237,9 @@ export function Layout() {
             </span>
           </Link>
           <div className="hra-topbar-actions">
-            <span className="hra-demo">DEMO · Datos ficticios</span>
+            <span className="hra-demo">
+              {liveMode ? 'Portal en línea · HRA' : 'DEMO · Datos ficticios'}
+            </span>
             <Link className="hra-button" to="/login">
               <Icon name={workspace ? 'user' : 'arrow'} />
               {workspace ? accountLabel : 'Iniciar sesión'}
@@ -261,8 +290,10 @@ export function Layout() {
             ))}
             <div className="hra-sidebar-note">
               <Icon name="shield" />
-              <strong>Un espacio para tu atención</strong>Gestiona tus trámites con claridad. Solo
-              datos sintéticos en este entorno.
+              <strong>Un espacio para tu atención</strong>
+              {liveMode
+                ? 'Gestiona tus citas y trámites en línea con protección Ley N.° 29733.'
+                : 'Gestiona tus trámites con claridad. Solo datos sintéticos en este entorno.'}
             </div>
           </nav>
         </aside>
@@ -307,18 +338,20 @@ export function Layout() {
                 </ol>
               </aside>
               <div className="hra-auth-form">
-                <Outlet />
+                <Outlet context={{ liveMode } satisfies LayoutOutletContext} />
               </div>
             </div>
           ) : (
-            <Outlet />
+            <Outlet context={{ liveMode } satisfies LayoutOutletContext} />
           )}
         </main>
       </div>
       <footer className="hra-footer">
         <p>Hospital Regional de Ayacucho · Plataforma administrativa de citas.</p>
         <p>
-          Entorno de demostración · Sin datos personales reales ·{' '}
+          {liveMode
+            ? 'Plataforma en línea · Protección de datos Ley N.° 29733 · '
+            : 'Entorno de demostración · Sin datos personales reales · '}
           <Link to="/accesibilidad">Accesibilidad</Link>
         </p>
       </footer>

@@ -38,8 +38,11 @@ export function registrationSchemas(domain: string, options?: { allowRealEmails?
     register: z
       .strictObject({
         email,
-        password: z.string().min(12).max(128),
-        turnstileToken: z.string().min(1).max(2048).optional(),
+        password: z
+          .string()
+          .min(12, 'La contraseña debe tener al menos 12 caracteres.')
+          .max(128, 'La contraseña no puede superar 128 caracteres.'),
+        turnstileToken: z.string().min(1).max(4096).optional(),
       })
       .superRefine(({ email, password }, ctx) => {
         for (const message of validatePasswordPolicy(password, { email }).violations) {
@@ -55,7 +58,7 @@ export function registrationSchemas(domain: string, options?: { allowRealEmails?
       turnstileToken: z
         .string()
         .min(1, 'Completa la verificación anti-bot de Cloudflare Turnstile.')
-        .max(2048),
+        .max(4096),
     }),
     resend: z.strictObject({ email }),
     verify: z.strictObject({ token: z.string().min(32).max(128) }),
@@ -135,6 +138,10 @@ export function createRegistrationRouter(
     const result = schema.safeParse(body);
     if (!result.success) {
       await service.recordInvalidInput(policy, ip);
+      const firstIssue = result.error.issues[0]?.message;
+      if (firstIssue) {
+        throw new HttpError(400, 'VALIDATION_ERROR', firstIssue);
+      }
       throw result.error;
     }
     return result.data;

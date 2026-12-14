@@ -1,9 +1,12 @@
-import { Link } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
 import { useAuth } from './AuthContext';
+import type { LayoutOutletContext } from './Layout';
 import { Icon } from '../shared/ui/Icon';
 import { ServiceRibbon } from './ServiceRibbon';
 
 export function HomePage() {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const { state } = useAuth();
   const signedIn = state.status === 'authenticated';
   const patient = signedIn && state.identity.account.roles.includes('PACIENTE');
@@ -39,7 +42,9 @@ export function HomePage() {
           </div>
           <p className="hra-hero-proof">
             <Icon name="shield" />
-            Entorno de demostración · Solo datos sintéticos
+            {liveMode
+              ? 'Plataforma en línea · Verificación por correo y protección Ley N.° 29733'
+              : 'Entorno de demostración · Solo datos sintéticos'}
           </p>
         </div>
         <div className="hra-hero-art" aria-hidden="true">

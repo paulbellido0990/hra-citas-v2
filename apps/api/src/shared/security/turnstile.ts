@@ -11,7 +11,7 @@ export async function verifyTurnstileToken(params: {
   remoteIp?: string;
 }): Promise<TurnstileVerificationResult> {
   const trimmedToken = params.token.trim();
-  if (!trimmedToken || trimmedToken.length > 2048) {
+  if (!trimmedToken || trimmedToken.length > 4096) {
     return { ok: false, errorCodes: ['missing-or-invalid-input-response'] };
   }
 

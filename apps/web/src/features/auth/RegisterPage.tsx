@@ -5,8 +5,9 @@ import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 export function registrationError(error: unknown): string {
   if (error instanceof ApiClientError) {
     if (error.status === 429) return 'Demasiados intentos. Espera antes de volver a intentar.';
-    if (error.status === 403) return 'La comprobación de seguridad caducó. Vuelve a intentar.';
-    if (error.status === 400) return 'Revisa los datos y vuelve a intentar.';
+    if (error.status === 403)
+      return error.message || 'La comprobación de seguridad caducó. Vuelve a intentar.';
+    if (error.status === 400) return error.message || 'Revisa los datos y vuelve a intentar.';
   }
   return 'No pudimos completar la solicitud. Vuelve a intentar más tarde.';
 }
@@ -61,6 +62,8 @@ export function RegisterPage() {
   });
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [dniInput, setDniInput] = useState('');
   const [lpdpConsent, setLpdpConsent] = useState(false);
@@ -184,9 +187,45 @@ export function RegisterPage() {
     }
   }
 
+  const emailLocalPart = emailInput.trim().toLowerCase().split('@')[0] ?? '';
+  const pwChecks = {
+    length: passwordInput.length >= 12 && passwordInput.length <= 128,
+    upper: /[A-Z]/.test(passwordInput),
+    lower: /[a-z]/.test(passwordInput),
+    digitOrSymbol: /[0-9]|[^A-Za-z0-9]/.test(passwordInput),
+    noEmail:
+      !passwordInput ||
+      (emailLocalPart.length < 4 ? true : !passwordInput.toLowerCase().includes(emailLocalPart)),
+  };
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    if (!pwChecks.length) {
+      setMessage('La contraseña debe tener entre 12 y 128 caracteres.');
+      result.current?.focus();
+      return;
+    }
+    if (!pwChecks.upper) {
+      setMessage('La contraseña debe incluir al menos una letra mayúscula (A-Z).');
+      result.current?.focus();
+      return;
+    }
+    if (!pwChecks.lower) {
+      setMessage('La contraseña debe incluir al menos una letra minúscula (a-z).');
+      result.current?.focus();
+      return;
+    }
+    if (!pwChecks.digitOrSymbol) {
+      setMessage('La contraseña debe incluir al menos un número o símbolo.');
+      result.current?.focus();
+      return;
+    }
+    if (!pwChecks.noEmail) {
+      setMessage('La contraseña no puede contener tu correo electrónico.');
+      result.current?.focus();
+      return;
+    }
     if (config.turnstileSiteKey && !turnstileToken) {
       setMessage('Completa la verificación anti-bot antes de solicitar tu registro.');
       result.current?.focus();
@@ -206,6 +245,8 @@ export function RegisterPage() {
       const response = await httpClient.post<{ message: string }>('/auth/register', payload);
       setMessage(response.data.message);
       form.reset();
+      setEmailInput('');
+      setPasswordInput('');
       setDniInput('');
       setLpdpConsent(false);
       setResolvedFullName('');
@@ -300,6 +341,8 @@ export function RegisterPage() {
             type="email"
             autoComplete="email"
             maxLength={254}
+            value={emailInput}
+            onChange={(event) => setEmailInput(event.target.value)}
             required
           />
         </label>
@@ -312,14 +355,47 @@ export function RegisterPage() {
             autoComplete="new-password"
             minLength={12}
             maxLength={128}
+            value={passwordInput}
+            onChange={(event) => setPasswordInput(event.target.value)}
             aria-describedby="password-help"
             required
           />
         </label>
-        <p id="password-help">
-          Usa de 12 a 128 caracteres, con mayúsculas, minúsculas y al menos un número o símbolo.
-          Evita incluir tu correo o DNI.
-        </p>
+        <div id="password-help" className="space-y-1 text-sm text-[#355249]">
+          <p>
+            Usa de 12 a 128 caracteres, con mayúsculas, minúsculas y al menos un número o símbolo.
+            Evita incluir tu correo o DNI.
+          </p>
+          {passwordInput.length > 0 && (
+            <ul className="grid gap-1 rounded-xl border border-[#dde4dc] bg-[#f8faf6] p-3 text-xs sm:grid-cols-2">
+              <li className={pwChecks.length ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'}>
+                {pwChecks.length ? '✓' : '○'} 12 a 128 caracteres ({passwordInput.length})
+              </li>
+              <li className={pwChecks.upper ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'}>
+                {pwChecks.upper ? '✓' : '○'} Al menos una mayúscula (A-Z)
+              </li>
+              <li className={pwChecks.lower ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'}>
+                {pwChecks.lower ? '✓' : '○'} Al menos una minúscula (a-z)
+              </li>
+              <li
+                className={
+                  pwChecks.digitOrSymbol ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'
+                }
+              >
+                {pwChecks.digitOrSymbol ? '✓' : '○'} Al menos un número o símbolo
+              </li>
+              <li
+                className={
+                  pwChecks.noEmail
+                    ? 'font-semibold text-[#075b56] sm:col-span-2'
+                    : 'font-semibold text-rose-800 sm:col-span-2'
+                }
+              >
+                {pwChecks.noEmail ? '✓' : '✕'} No contiene parte de tu correo electrónico
+              </li>
+            </ul>
+          )}
+        </div>
 
         {config.turnstileSiteKey && (
           <div className="space-y-1">
