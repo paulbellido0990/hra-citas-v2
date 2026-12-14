@@ -335,12 +335,17 @@ export function RegisterPage() {
       <p ref={result} tabIndex={-1} role="status" aria-live="polite">
         {message}
       </p>
-      <Link
-        to="/verify-contact"
-        className="inline-flex min-h-11 items-center text-sky-900 underline"
-      >
-        Verificar mi contacto
-      </Link>
+      <div className="flex flex-wrap gap-x-5">
+        <Link
+          to="/verify-contact"
+          className="inline-flex min-h-11 items-center text-sky-900 underline"
+        >
+          Verificar mi contacto
+        </Link>
+        <Link to="/login" className="inline-flex min-h-11 items-center text-sky-900 underline">
+          Ya tengo cuenta · Iniciar sesión
+        </Link>
+      </div>
     </section>
   );
 }
