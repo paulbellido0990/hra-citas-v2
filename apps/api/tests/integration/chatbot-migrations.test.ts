@@ -160,10 +160,10 @@ describe('T011 — SPEC-012 additive migrations 0025/0026 clean install, upgrade
       ),
     ).rejects.toThrow(/chatbot_concurrency_leases_slot_check/);
 
-    // daily_limit <= 20
+    // daily_limit <= 200
     await expect(
       client.query(
-        `INSERT INTO chatbot_quota_daily (quota_date_pt, daily_limit, used_count) VALUES ('2026-12-15', 25, 0)`,
+        `INSERT INTO chatbot_quota_daily (quota_date_pt, daily_limit, used_count) VALUES ('2026-12-15', 250, 0)`,
       ),
     ).rejects.toThrow(/chatbot_quota_daily_limit_check/);
 

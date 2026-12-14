@@ -10,6 +10,11 @@ from typing import Any
 from fastapi import FastAPI, Request, Response
 from pydantic import ValidationError
 
+from app.assist_adapter import (
+    InternalAssistRequest,
+    generate_assist_stub,
+    generate_assist_with_gemini,
+)
 from app.config import MAX_BODY_BYTES, AiAssistantSettings, load_settings_from_env
 from app.gemini_adapter import GeminiModelAdapter
 from app.internal_auth import InternalAuthGuard, compute_response_signature
@@ -230,6 +235,108 @@ def create_app(
             correlation_id=corr,
             nonce=nonce,
             dispatch_status=turn_res.dispatchStatus,
+        )
+
+    @app.post("/internal/v1/ai/assist")
+    async def process_assist(request: Request) -> Response:
+        raw_body = await request.body()
+        assist_json = partial(_signed_json, request_sha256=hashlib.sha256(raw_body).hexdigest())
+        corr_fallback = request.headers.get("X-Correlation-Id", "missing-corr").strip()[:64]
+        nonce_fallback = request.headers.get("X-Hra-Internal-Nonce", "").strip()
+
+        if len(raw_body) > MAX_BODY_BYTES:
+            return assist_json(
+                status_code=413,
+                payload={
+                    "code": "INTERNAL_PAYLOAD_TOO_LARGE",
+                    "message": "Cuerpo de solicitud interna excede 16 KiB.",
+                    "dispatchStatus": "NOT_DISPATCHED",
+                },
+                correlation_id=corr_fallback or "missing-corr",
+                nonce=nonce_fallback,
+                dispatch_status="NOT_DISPATCHED",
+            )
+
+        auth = await guard.verify(
+            method="POST",
+            path="/internal/v1/ai/assist",
+            raw_headers=request.headers.raw,
+            raw_body=raw_body,
+        )
+        corr = auth.correlation_id or corr_fallback or "missing-corr"
+        nonce = auth.nonce or nonce_fallback
+        if not auth.ok or auth.local_deadline_mono_ms is None:
+            return assist_json(
+                status_code=auth.status_code,
+                payload={
+                    "code": auth.code,
+                    "message": auth.message,
+                    "dispatchStatus": "NOT_DISPATCHED",
+                },
+                correlation_id=corr,
+                nonce=nonce,
+                dispatch_status="NOT_DISPATCHED",
+                retry_after=auth.retry_after,
+            )
+
+        try:
+            assist_req = InternalAssistRequest.model_validate_json(raw_body)
+        except ValidationError:
+            return assist_json(
+                status_code=400,
+                payload={
+                    "code": "INTERNAL_VALIDATION_ERROR",
+                    "message": "Solicitud de asistencia conversacional inválida.",
+                    "dispatchStatus": "NOT_DISPATCHED",
+                },
+                correlation_id=corr,
+                nonce=nonce,
+                dispatch_status="NOT_DISPATCHED",
+            )
+
+        effective_ms = guard.remaining_sdk_timeout_ms(auth.local_deadline_mono_ms)
+        if effective_ms is None:
+            return assist_json(
+                status_code=400,
+                payload={
+                    "code": "INTERNAL_DEADLINE_INVALID",
+                    "message": "Presupuesto agotado antes del despacho al proveedor.",
+                    "dispatchStatus": "NOT_DISPATCHED",
+                },
+                correlation_id=corr,
+                nonce=nonce,
+                dispatch_status="NOT_DISPATCHED",
+            )
+
+        try:
+            if cfg.mode == "gemini":
+                assist_res = await generate_assist_with_gemini(
+                    assist_req,
+                    api_key=cfg.gemini_api_key or "",
+                    model_id=cfg.gemini_model_id,
+                    effective_timeout_ms=effective_ms,
+                )
+            else:
+                assist_res = generate_assist_stub(assist_req)
+        except AdapterError as err:
+            return assist_json(
+                status_code=err.status_code,
+                payload={
+                    "code": err.code,
+                    "message": err.message,
+                    "dispatchStatus": err.dispatch_status,
+                },
+                correlation_id=corr,
+                nonce=nonce,
+                dispatch_status=err.dispatch_status,
+            )
+
+        return assist_json(
+            status_code=200,
+            payload=assist_res.model_dump(),
+            correlation_id=corr,
+            nonce=nonce,
+            dispatch_status=assist_res.dispatchStatus,
         )
 
     return app

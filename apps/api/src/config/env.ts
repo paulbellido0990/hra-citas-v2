@@ -337,7 +337,7 @@ const envSchema = z
         'AI_ASSISTANT_INTERNAL_SECRET no puede usar marcadores de ejemplo.',
       )
       .optional(),
-    AI_ASSISTANT_DAILY_QUOTA: z.coerce.number().int().min(1).max(20).default(20),
+    AI_ASSISTANT_DAILY_QUOTA: z.coerce.number().int().min(1).max(200).default(20),
     AI_ASSISTANT_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(2).default(2),
     AI_ASSISTANT_TURN_TIMEOUT_MS: z.coerce.number().int().min(2500).max(12000).default(12000),
     AI_ASSISTANT_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1500).max(10000).default(10000),
@@ -442,6 +442,13 @@ const envSchema = z
         path: ['AI_ASSISTANT_MODE'],
         message:
           'AI_ASSISTANT_MODE=gemini está deshabilitado en entornos entregables hasta acreditar Gate B1 (T050) o activar AI_ASSISTANT_GEMINI_AUTHORIZED=true.',
+      });
+    }
+    if (data.AI_ASSISTANT_DAILY_QUOTA > 20 && !data.AI_ASSISTANT_GEMINI_AUTHORIZED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_ASSISTANT_DAILY_QUOTA'],
+        message: 'AI_ASSISTANT_DAILY_QUOTA > 20 requiere AI_ASSISTANT_GEMINI_AUTHORIZED=true.',
       });
     }
     if (

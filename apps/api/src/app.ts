@@ -54,6 +54,7 @@ import { ChatbotEpochHandleRepository } from './modules/chatbot/chatbot-epoch-ha
 import { ChatbotMetricsService } from './modules/chatbot/chatbot-metrics.service.js';
 import { ChatbotQuotaRepository } from './modules/chatbot/chatbot-quota.repository.js';
 import { ChatbotToolsExecutor } from './modules/chatbot/chatbot-tools.executor.js';
+import { ChatbotAssistService } from './modules/chatbot/chatbot-assist.service.js';
 import { ChatbotService } from './modules/chatbot/chatbot.service.js';
 import { createChatbotRouter } from './modules/chatbot/chatbot.routes.js';
 import { FaqCatalogService } from './modules/chatbot/faq-catalog.service.js';
@@ -611,6 +612,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     chatbotEpochHandleRepo,
     specialtyService,
   );
+  const chatbotAiClient = AiAdapterClient.fromEnv(env);
   const chatbotService = new ChatbotService({
     env,
     prisma: db.prisma,
@@ -621,9 +623,18 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     epochHandleRepo: chatbotEpochHandleRepo,
     quotaRepo: chatbotQuotaRepo,
     toolsExecutor: chatbotToolsExecutor,
-    aiClient: AiAdapterClient.fromEnv(env),
+    aiClient: chatbotAiClient,
     sessionCookieName: csrf.cookieNames.sessionCookieName,
     createBookingDraft: (input) => chatbotConfirmationService.createBookingDraft(input),
+  });
+  const chatbotAssistService = new ChatbotAssistService({
+    env,
+    prisma: db.prisma,
+    abuseProtection,
+    quotaRepo: chatbotQuotaRepo,
+    aiClient: chatbotAiClient,
+    getMetricsSnapshot: () => metrics.snapshot(),
+    getPerformanceSnapshot: () => performanceTracker.snapshot(),
   });
   const chatbotMetricsService = new ChatbotMetricsService(db.prisma);
   apiRouter.use(
@@ -632,6 +643,13 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       epochHandleRepo: chatbotEpochHandleRepo,
       handlers: {
         listFaq: (input) => chatbotService.listFaq(input),
+        assist: ({ req, session, body, correlationId }) =>
+          chatbotAssistService.assist({
+            session,
+            ipAddress: req.ip,
+            body,
+            correlationId,
+          }),
         processTurn: ({ req, body, correlationId }) => {
           const work = () =>
             chatbotService.processTurn({
