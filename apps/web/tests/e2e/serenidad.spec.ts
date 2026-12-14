@@ -228,6 +228,52 @@ test('US1/US4 public access, local 3D, reflow, tokens and reduced motion', async
   }
 });
 
+test('US1 timed service ribbon advances, pauses, loops and honors reduced motion', async ({
+  page,
+}) => {
+  await mockApi(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/');
+  const ribbon = page.getByRole('region', { name: '¿Cómo podemos acompañarte?' });
+  const track = ribbon.locator('.hra-ribbon-track');
+  await expect(ribbon.locator('article[aria-hidden="false"]')).toHaveCount(3);
+  await page.clock.runFor(6100);
+  await expect(track).toHaveAttribute('style', /-1 \*/);
+  await page.clock.runFor(700);
+  await expect(ribbon.locator('article[aria-hidden="false"]')).toHaveCount(3);
+  await ribbon.getByRole('button', { name: 'Pausar animación' }).click();
+  await page.getByRole('heading', { level: 1 }).click();
+  const pausedPosition = await track.getAttribute('style');
+  await page.clock.runFor(13000);
+  await expect(track).toHaveAttribute('style', pausedPosition!);
+  await ribbon.getByRole('button', { name: 'Reanudar animación' }).click();
+  await page.getByRole('heading', { level: 1 }).click();
+  await page.clock.runFor(6100);
+  await expect(track).toHaveAttribute('style', /-2 \*/);
+  await page.clock.runFor(6100);
+  const focusedCard = ribbon.getByRole('link', { name: 'Buscar una atención' });
+  await focusedCard.focus();
+  await page.clock.runFor(2000);
+  await expect(focusedCard).toBeFocused();
+  await expect(track).toHaveAttribute('style', /-3 \*/);
+  await page.getByRole('heading', { level: 1 }).click();
+  await page.clock.runFor(700);
+  await expect(track).toHaveAttribute('style', /-0 \*/);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(ribbon.getByRole('button', { name: 'Sin movimiento automático' })).toBeDisabled();
+  await expect(ribbon.locator('article[aria-hidden="false"]')).toHaveCount(1);
+  const reducedPosition = await track.getAttribute('style');
+  await page.clock.runFor(13000);
+  await expect(track).toHaveAttribute('style', reducedPosition!);
+  await ribbon.getByRole('button', { name: 'Servicio siguiente' }).click();
+  await expect(ribbon.getByRole('heading', { name: 'Tus referencias, paso a paso' })).toBeVisible();
+  await expect(ribbon.getByRole('link', { name: 'Consultar referencias' })).toBeVisible();
+  await expect(ribbon.getByRole('heading', { name: 'Citas a tu alcance' })).toHaveCount(0);
+});
+
 test('US2 reserve retains explicit confirmation, selected slot and authoritative ticket', async ({
   page,
 }) => {

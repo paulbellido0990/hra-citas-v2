@@ -46,6 +46,8 @@ Incrementos: especificación; sistema visual y acceso; paciente/operación; vali
 
 ### Incremento visual solicitado: fondo de landing saturado
 
+- [x] T012 Convertir las tres tarjetas de inicio en cinta con avance de 6 segundos, transición suave de 650 ms, controles de pausa/anterior/siguiente, pausa al enfocar/pasar cursor y reducción de movimiento; mejorar escala tipográfica global sin cambiar contratos. Verificación: avance/pausa/ciclo y conservación de foco aprobados con reloj controlado; accesibilidad y reflujo de landing aprobados; tipado de frontend, build, ESLint y Prettier aprobados. Regresión de 25 escenarios: 24 aprobados en ejecución conjunta; uno de foco de reportes falló de forma intermitente y pasó al repetir íntegramente ese módulo (3/3), sin modificar el módulo o su prueba. Capturas de escritorio y móvil revisadas.
+
 - [x] T011 Aplicar fondo esmeralda/turquesa con malla de gradientes, compatible con arte 3D y tarjetas marfil, limitado a inicio; comprobar contraste, reflujo y compilación. Referencia de diseño consultada: https://meshsvg.com/gradients/teal/ (Deep Sea / Tidal Glass). CSS local adaptado a la identidad HRA; no se incorporan imágenes remotas. Verificación: 2/2 pruebas de landing aprobadas (smoke y Serenidad public access), axe/reflujo a 320/390/768/1440 px, build de frontend, ESLint y Prettier aprobados; captura real revisada.
 
 - Checklist de especificación: 8/8 satisfechos antes de implementar.

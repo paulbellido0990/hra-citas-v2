@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import { useAuth } from './AuthContext';
 import { Icon } from '../shared/ui/Icon';
+import { ServiceRibbon } from './ServiceRibbon';
 
 export function HomePage() {
   const { state } = useAuth();
@@ -52,43 +53,34 @@ export function HomePage() {
           </div>
         </div>
       </div>
-      <div className="hra-service-grid">
-        <article className="hra-service-card">
-          <Icon name="calendar" />
-          <h2>Citas a tu alcance</h2>
-          <p>
-            Consulta las especialidades y los cupos publicados. Revisa los datos antes de confirmar
-            tu reserva.
-          </p>
-          <Link to={signedIn ? '/disponibilidad' : '/login'}>
-            Buscar una atención
-            <Icon name="arrow" />
-          </Link>
-        </article>
-        <article className="hra-service-card">
-          <Icon name="file" />
-          <h2>Tus referencias, paso a paso</h2>
-          <p>
-            Conoce el estado de tus referencias recibidas por el HRA y consulta su programación.
-          </p>
-          <Link to={patient ? '/mis-referencias' : admission ? '/admin/referencias' : '/login'}>
-            Consultar referencias
-            <Icon name="arrow" />
-          </Link>
-        </article>
-        <article className="hra-service-card">
-          <Icon name="help" />
-          <h2>Orientación cuando la necesitas</h2>
-          <p>
-            Encuentra ayuda para tus trámites administrativos. El asistente te orienta sin realizar
-            diagnósticos.
-          </p>
-          <Link to="/accesibilidad">
-            Navegar con facilidad
-            <Icon name="arrow" />
-          </Link>
-        </article>
-      </div>
+      <ServiceRibbon
+        services={[
+          {
+            icon: 'calendar',
+            title: 'Citas a tu alcance',
+            description:
+              'Consulta las especialidades y los cupos publicados. Revisa los datos antes de confirmar tu reserva.',
+            action: 'Buscar una atención',
+            to: signedIn ? '/disponibilidad' : '/login',
+          },
+          {
+            icon: 'file',
+            title: 'Tus referencias, paso a paso',
+            description:
+              'Conoce el estado de tus referencias recibidas por el HRA y consulta su programación.',
+            action: 'Consultar referencias',
+            to: patient ? '/mis-referencias' : admission ? '/admin/referencias' : '/login',
+          },
+          {
+            icon: 'help',
+            title: 'Orientación cuando la necesitas',
+            description:
+              'Encuentra ayuda para tus trámites administrativos. El asistente te orienta sin realizar diagnósticos.',
+            action: 'Navegar con facilidad',
+            to: '/accesibilidad',
+          },
+        ]}
+      />
       <section className="hra-home-guide" aria-labelledby="guide-title">
         <div>
           <span className="hra-eyebrow">ASÍ DE SENCILLO</span>
