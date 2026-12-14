@@ -492,7 +492,7 @@ export function ChatbotWidget() {
             setOpen(true);
             setTimeout(() => inputRef.current?.focus(), 0);
           }}
-          className="inline-flex min-h-11 items-center gap-2 rounded-full bg-sky-900 px-4 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-sky-950 focus:ring-2 focus:ring-sky-600 focus:ring-offset-2 focus:outline-none"
+          className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#c5d1c8] bg-white px-4 py-2.5 text-sm font-semibold text-[#075b56] shadow-lg hover:bg-[#edf3eb] focus:ring-2 focus:ring-[#075b56] focus:ring-offset-2 focus:outline-none"
           aria-expanded={false}
           aria-controls="hra-chatbot-panel"
           aria-label="Asistente Administrativo HRA"
@@ -509,12 +509,12 @@ export function ChatbotWidget() {
           id="hra-chatbot-panel"
           role="dialog"
           aria-label="Panel del Asistente Virtual Administrativo HRA"
-          className="flex max-h-[80vh] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl"
+          className="flex max-h-[80vh] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[22px] border border-[#dde4dc] bg-white shadow-2xl"
         >
-          <header className="flex items-center justify-between gap-2 bg-sky-900 px-4 py-3 text-white">
+          <header className="flex items-center justify-between gap-2 bg-[#075b56] px-4 py-3 text-white">
             <div>
               <h2 className="text-sm font-bold">Asistente Administrativo HRA</h2>
-              <p className="text-xs text-sky-100">
+              <p className="text-xs text-emerald-100">
                 {profileMeta.badge} · Aislado por rol · Sin diagnóstico
               </p>
             </div>
@@ -526,7 +526,7 @@ export function ChatbotWidget() {
                 id="chatbot-locale"
                 value={locale}
                 onChange={(e) => setLocale(e.target.value as ChatbotLocale)}
-                className="min-h-9 rounded bg-sky-800 px-2 py-1 text-xs font-medium text-white"
+                className="min-h-9 rounded-lg bg-[#054743] px-2 py-1 text-xs font-medium text-white"
               >
                 <option value="es">ES</option>
                 <option value="qu">QU (Piloto)</option>
@@ -538,7 +538,7 @@ export function ChatbotWidget() {
                   toggleBtnRef.current?.focus();
                 }}
                 aria-label="Cerrar asistente"
-                className="min-h-9 min-w-9 rounded bg-sky-800 px-2 text-xs font-semibold text-white hover:bg-sky-700"
+                className="min-h-9 min-w-9 rounded-lg bg-[#054743] px-2 text-xs font-semibold text-white hover:bg-[#043b38]"
               >
                 Cerrar
               </button>
@@ -546,9 +546,9 @@ export function ChatbotWidget() {
           </header>
 
           <div className="flex-1 space-y-3 overflow-y-auto p-3 text-sm">
-            <div className="rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs text-slate-900">
-              <p className="font-semibold text-sky-950">{profileMeta.badge}</p>
-              <p className="mt-0.5 text-slate-800">{profileMeta.hint}</p>
+            <div className="rounded-xl border border-[#dde4dc] bg-[#f8faf6] p-2.5 text-xs text-[#173c38]">
+              <p className="font-semibold text-[#075b56]">{profileMeta.badge}</p>
+              <p className="mt-0.5 text-[#52675e]">{profileMeta.hint}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {profileMeta.prompts.map((promptText) => (
                   <button
@@ -556,7 +556,7 @@ export function ChatbotWidget() {
                     type="button"
                     disabled={busy}
                     onClick={() => void handleSend(promptText)}
-                    className="min-h-9 rounded-md border border-sky-800 bg-white px-2.5 py-1 text-left text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
+                    className="min-h-9 rounded-lg border border-[#075b56] bg-white px-2.5 py-1 text-left text-xs font-medium text-[#075b56] hover:bg-[#edf3eb] disabled:opacity-50"
                   >
                     {promptText}
                   </button>
@@ -594,8 +594,8 @@ export function ChatbotWidget() {
                 key={msg.id}
                 className={
                   msg.role === 'user'
-                    ? 'ml-6 rounded-lg bg-sky-50 p-2.5 text-slate-900'
-                    : 'mr-4 rounded-lg border border-slate-200 bg-white p-2.5 text-slate-900'
+                    ? 'ml-6 rounded-xl bg-[#edf3eb] p-2.5 text-[#173c38]'
+                    : 'mr-4 rounded-xl border border-[#dde4dc] bg-white p-2.5 text-[#173c38]'
                 }
               >
                 {msg.operationalMode && (
@@ -632,7 +632,7 @@ export function ChatbotWidget() {
                                 slot.opaqueHandle,
                               ])
                             }
-                            className="min-h-9 rounded bg-sky-900 px-2.5 py-1 text-xs font-semibold text-white"
+                            className="min-h-9 rounded-lg bg-[#075b56] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#054743]"
                           >
                             Preparar borrador
                           </button>
@@ -681,7 +681,7 @@ export function ChatbotWidget() {
                       <Link
                         key={lnk.route + lnk.label}
                         to={lnk.route}
-                        className="text-xs font-semibold text-sky-900 underline"
+                        className="text-xs font-semibold text-[#075b56] underline"
                       >
                         {lnk.label}
                       </Link>
@@ -754,7 +754,7 @@ export function ChatbotWidget() {
             {!isAuthenticated && (
               <p className="mb-2 text-xs text-slate-700">
                 Orientación disponible sin sesión. Para citas o paneles privados:{' '}
-                <Link to="/login" className="font-semibold text-sky-900 underline">
+                <Link to="/login" className="font-semibold text-[#075b56] underline">
                   Ir a Iniciar sesión
                 </Link>
               </p>
@@ -825,7 +825,7 @@ export function ChatbotWidget() {
                     className={`min-h-11 rounded-md border px-3 py-2 text-xs font-semibold ${
                       listening
                         ? 'border-rose-800 bg-rose-800 text-white'
-                        : 'border-sky-900 bg-white text-sky-950 hover:bg-sky-50'
+                        : 'border-[#075b56] bg-white text-[#075b56] hover:bg-[#edf3eb]'
                     } disabled:opacity-50`}
                   >
                     {listening ? 'Detener' : 'Voz'}
@@ -834,7 +834,7 @@ export function ChatbotWidget() {
                 <button
                   type="submit"
                   disabled={busy || !draftInput.trim()}
-                  className="min-h-11 rounded-md bg-sky-900 px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  className="min-h-11 rounded-lg bg-[#075b56] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#054743] disabled:opacity-50"
                 >
                   Enviar
                 </button>

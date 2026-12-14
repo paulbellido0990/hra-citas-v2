@@ -34,6 +34,11 @@ type Assigned = {
   endsAt: string;
   expiresAt: string;
 };
+type AssignedSchedulingContext = Assigned & {
+  requestedSpecialtyId: string;
+  modality: string;
+  simulationLabel: string;
+};
 type Attempt = {
   attemptId: string;
   referralId: string;
@@ -227,6 +232,7 @@ export function ReferredConsentPanel({
 
 function AssignedQueue() {
   const [page, setPage] = useState<Page<Assigned>>();
+  const [contexts, setContexts] = useState<Record<string, AssignedSchedulingContext>>({});
   const [outcomes, setOutcomes] = useState<Record<string, Attempt>>({});
   const keys = useRef(new Map<string, string>());
   const feedback = useFeedback();
@@ -243,6 +249,15 @@ function AssignedQueue() {
         items: cursor ? [...(current?.items ?? []), ...data.items] : data.items,
       }));
     });
+  }
+  async function inspectContext(item: Assigned) {
+    const query = new URLSearchParams({ grantId: item.grantId });
+    await run(async () => {
+      const { data } = await httpClient.get<AssignedSchedulingContext>(
+        referralRoot + '/' + encodeURIComponent(item.referralId) + '/scheduling-context?' + query,
+      );
+      setContexts((current) => ({ ...current, [item.grantId]: data }));
+    }, 'Contexto de programación consultado.');
   }
   async function schedule(event: FormEvent<HTMLFormElement>, item: Assigned) {
     event.preventDefault();
@@ -283,12 +298,47 @@ function AssignedQueue() {
       <ul className="space-y-4" aria-label="Conformidades vigentes">
         {page?.items.map((item) => {
           const attempt = outcomes[item.grantId];
+          const context = contexts[item.grantId];
           return (
             <li key={item.grantId} className={panel}>
               <p>
                 Cupo del {formatted(item.startsAt)} al {formatted(item.endsAt)}.
               </p>
               <p>Conformidad vigente hasta {formatted(item.expiresAt)}.</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className="hra-button-secondary"
+                  type="button"
+                  disabled={feedback.busy}
+                  onClick={() => void inspectContext(item)}
+                >
+                  {context ? 'Actualizar contexto' : 'Ver contexto de programación'}
+                </button>
+              </div>
+              {context && (
+                <dl className="grid gap-2 rounded-xl border border-[#dde4dc] bg-[#f8faf6] p-3 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="font-medium text-[#52675e]">Modalidad</dt>
+                    <dd className="font-semibold text-[#173c38]">{context.modality}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-medium text-[#52675e]">Versión de referencia</dt>
+                    <dd className="font-semibold text-[#173c38]">v{context.version}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="font-medium text-[#52675e]">Especialidad solicitada</dt>
+                    <dd className="break-all font-medium text-[#173c38]">
+                      {context.requestedSpecialtyId}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="font-medium text-[#52675e]">Referencia</dt>
+                    <dd className="break-all text-xs text-[#52675e]">
+                      {context.referralId} · {context.simulationLabel}
+                    </dd>
+                  </div>
+                </dl>
+              )}
               {attempt?.status === 'COMMITTED' ? (
                 <p role="status">Cita referida confirmada.</p>
               ) : attempt?.status === 'NOT_COMMITTED' ? (

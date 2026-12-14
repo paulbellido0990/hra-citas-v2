@@ -25,8 +25,10 @@ const ROUTE_CATALOG: Record<AssistantProfile, Record<string, string>> = {
   PATIENT: {
     '/mi-portal': 'Mi portal del paciente',
     '/disponibilidad': 'Ver disponibilidad y reservar cita',
+    '/reservar': 'Reservar cita',
     '/mis-citas': 'Mis citas',
     '/mis-referencias': 'Mis referencias',
+    '/my-hospital-record': 'Mi registro hospitalario',
     '/catalogos': 'Catálogos y especialidades HRA',
     '/accesibilidad': 'Accesibilidad',
   },
@@ -34,6 +36,8 @@ const ROUTE_CATALOG: Record<AssistantProfile, Record<string, string>> = {
     '/admin/pacientes': 'Pacientes y registros hospitalarios',
     '/admin/citas': 'Citas de Admisión',
     '/admin/referencias': 'Referencias recibidas',
+    '/admin/referencias/recepcion': 'Recepción de referencias',
+    '/admin/referencias/conformidades': 'Conformidades de referencias',
     '/admin/programacion': 'Programación médica',
     '/admin/notificaciones': 'Notificaciones administrativas',
     '/admin/reportes/citas': 'Reportes de citas',
@@ -42,11 +46,12 @@ const ROUTE_CATALOG: Record<AssistantProfile, Record<string, string>> = {
     '/catalogos': 'Catálogos HRA',
   },
   SECURITY_ADMIN: {
-    '/admin/diagnostico': 'Diagnóstico técnico y observabilidad',
+    '/admin/diagnostico': 'Diagnóstico técnico y métricas de IA',
     '/admin/catalogos': 'Administrar catálogos',
     '/admin/programacion/politica': 'Política de programación',
-    '/admin/cuentas': 'Cuentas, roles y MFA',
-    '/admin/auditoria': 'Auditoría de seguridad',
+    '/admin/account-access': 'Cuentas, roles y permisos',
+    '/admin/audit-logs': 'Auditoría de seguridad',
+    '/admin/mfa-reset': 'Recuperación MFA',
     '/admin/reportes/citas': 'Reportes de citas',
     '/admin/reportes/referencias': 'Reportes de referencias',
   },
@@ -56,8 +61,9 @@ const SECURITY_ROUTES = [
   '/admin/diagnostico',
   '/admin/catalogos',
   '/admin/programacion/politica',
-  '/admin/cuentas',
-  '/admin/auditoria',
+  '/admin/account-access',
+  '/admin/audit-logs',
+  '/admin/mfa-reset',
 ];
 
 const ADMISSION_ROUTES = [

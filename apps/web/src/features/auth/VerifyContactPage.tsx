@@ -33,10 +33,8 @@ export function VerifyContactPage() {
       result.current?.focus();
     }
   }
-  const inputClass =
-    'min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950';
-  const buttonClass =
-    'min-h-11 rounded bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-70';
+  const inputClass = 'hra-field';
+  const buttonClass = 'hra-button disabled:opacity-70';
   return (
     <section aria-labelledby="verify-title" className="mx-auto max-w-lg space-y-4">
       <h1 id="verify-title" className="text-2xl font-bold">

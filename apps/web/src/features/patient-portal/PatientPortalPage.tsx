@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import { Icon } from '../../shared/ui/Icon';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
 import { NotificationConsentPanel } from './NotificationConsentPanel';
@@ -65,47 +66,51 @@ export function PatientPortalPage() {
 
   return (
     <section aria-labelledby="patient-portal-heading" className="space-y-6">
-      <header className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1
-            id="patient-portal-heading"
-            className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl"
-          >
-            Mi portal del paciente
-          </h1>
-          <span className="inline-flex items-center rounded-md border border-sky-900 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950">
-            Entorno sintético HRA · Datos ficticios
-          </span>
+      <header className="hra-portal-banner">
+        <div className="space-y-4">
+          <span className="hra-eyebrow">TU ESPACIO DE ATENCIÓN</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1
+              id="patient-portal-heading"
+              className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl"
+            >
+              Mi portal del paciente
+            </h1>
+            <span className="inline-flex items-center rounded-md border border-sky-900 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950">
+              Entorno sintético HRA · Datos ficticios
+            </span>
+          </div>
+          <p className="text-sm leading-relaxed text-slate-700">
+            {summary?.simulationLabel ??
+              'Entorno sintético del Hospital Regional de Ayacucho (HRA) — Solo datos ficticios de prueba.'}
+          </p>
+          {isPatient && summary?.account.hasLinkedHospitalRecord && (
+            <nav
+              aria-label="Accesos directos del portal"
+              className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:flex sm:flex-wrap"
+            >
+              <Link
+                to="/disponibilidad"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sky-900 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-800"
+              >
+                <Icon name="plus" /> Reservar cita
+              </Link>
+              <Link
+                to="/mis-citas"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+              >
+                Mis citas y tickets
+              </Link>
+              <Link
+                to="/mis-referencias"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
+              >
+                Mis referencias
+              </Link>
+            </nav>
+          )}
         </div>
-        <p className="text-sm leading-relaxed text-slate-700">
-          {summary?.simulationLabel ??
-            'Entorno sintético del Hospital Regional de Ayacucho (HRA) — Solo datos ficticios de prueba.'}
-        </p>
-        {isPatient && summary?.account.hasLinkedHospitalRecord && (
-          <nav
-            aria-label="Accesos directos del portal"
-            className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:flex sm:flex-wrap"
-          >
-            <Link
-              to="/disponibilidad"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sky-900 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-800"
-            >
-              Reservar cita
-            </Link>
-            <Link
-              to="/mis-citas"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
-            >
-              Mis citas y tickets
-            </Link>
-            <Link
-              to="/mis-referencias"
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50"
-            >
-              Mis referencias
-            </Link>
-          </nav>
-        )}
+        <img src="/art/calendar-3d.png" alt="" width="132" height="132" />
       </header>
 
       {state.status === 'checking' && (

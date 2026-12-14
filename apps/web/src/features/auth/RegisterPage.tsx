@@ -49,12 +49,9 @@ declare global {
   }
 }
 
-const inputClass =
-  'min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950';
-const buttonClass =
-  'min-h-11 rounded bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-70';
-const secondaryButtonClass =
-  'min-h-11 rounded border border-sky-900 bg-white px-4 py-2 font-semibold text-sky-950 disabled:opacity-70';
+const inputClass = 'hra-field';
+const buttonClass = 'hra-button disabled:opacity-70';
+const secondaryButtonClass = 'hra-button-secondary disabled:opacity-70';
 
 export function RegisterPage() {
   const [config, setConfig] = useState<RegistrationConfig>({

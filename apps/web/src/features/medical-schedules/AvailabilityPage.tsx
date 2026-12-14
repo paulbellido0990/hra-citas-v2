@@ -1,4 +1,6 @@
 import { Link } from 'react-router';
+import { Journey } from '../../shared/ui/Journey';
+import { Icon } from '../../shared/ui/Icon';
 import { useAuth } from '../../app/AuthContext';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { catalogsApi, type SpecialtyDto } from '../catalogs/catalogs.api';
@@ -57,6 +59,7 @@ function Availability() {
   }
   return (
     <section className="space-y-5">
+      {canBook && <Journey current={1} />}
       <h1 className="text-2xl font-bold">Disponibilidad de atención</h1>
       <p>
         Consulta los cupos publicados del HRA. La disponibilidad se muestra en hora de Lima y no
@@ -114,18 +117,26 @@ function Availability() {
           </p>
         )}
         {!!offer?.items.length && (
-          <ul className="space-y-2">
+          <ul className="hra-slot-grid">
             {offer.items.map((slot) => (
-              <li key={slot.id} className="border-b border-slate-300 pb-2">
-                <strong>{slot.physicianName}</strong> · {slot.specialtyName}
-                <br />
-                {slot.date} · {timeFormat.format(new Date(slot.startsAt))}–
-                {timeFormat.format(new Date(slot.endsAt))}
+              <li key={slot.id} className="hra-slot">
+                <Icon name="calendar" />
+                <strong>{slot.specialtyName}</strong>
+                <p>{slot.physicianName}</p>
+                <p>
+                  {slot.date} · {timeFormat.format(new Date(slot.startsAt))}–
+                  {timeFormat.format(new Date(slot.endsAt))}
+                </p>
                 {canBook && (
                   <p>
-                    <Link className="text-sky-900 underline" to={'/reservar?cupo=' + slot.id}>
+                    <Link
+                      className="text-sky-900 underline"
+                      to={'/reservar?cupo=' + slot.id}
+                      state={{ selectedSlot: slot }}
+                    >
                       Reservar cupo de {slot.specialtyName} a las{' '}
                       {timeFormat.format(new Date(slot.startsAt))}
+                      <Icon name="arrow" />
                     </Link>
                   </p>
                 )}

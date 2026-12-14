@@ -3,6 +3,8 @@ import { Link, Outlet, useLocation } from 'react-router';
 
 import { useAuth } from './AuthContext';
 import { ChatbotWidget } from '../features/chatbot/ChatbotWidget';
+import { Icon, routeIcon } from '../shared/ui/Icon';
+import { accessPresentation, routePresentation } from './routePresentation';
 import { readReportCapabilities, type ReportAction } from '../features/reports/report-capabilities';
 
 interface NavigationItem {
@@ -59,7 +61,14 @@ export function Layout() {
   const navItems: NavigationItem[] = [
     ...NAVIGATION_ITEMS,
     ...(state.status === 'authenticated' ? [{ to: '/catalogos', label: 'Catálogos HRA' }] : []),
-    ...(canManageCatalogs ? [{ to: '/admin/catalogos', label: 'Administrar catálogos' }] : []),
+    ...(canManageCatalogs
+      ? [
+          { to: '/admin/catalogos', label: 'Administrar catálogos' },
+          { to: '/admin/account-access', label: 'Cuentas y accesos' },
+          { to: '/admin/audit-logs', label: 'Auditoría' },
+          { to: '/admin/mfa-reset', label: 'Recuperación MFA' },
+        ]
+      : []),
     ...(canBook ? [{ to: '/mi-portal', label: 'Mi portal' }] : []),
     ...(canBook ? [{ to: '/mis-citas', label: 'Mis citas' }] : []),
     ...(canBook ? [{ to: '/mis-referencias', label: 'Mis referencias' }] : []),
@@ -144,106 +153,105 @@ export function Layout() {
             : (navItems.find((item) => item.to === location.pathname)?.label ??
               'Página de HRA Citas V2.');
 
+  const workspace = state.status === 'authenticated' || state.status === 'mfa-pending';
+  const accessPage = [
+    '/login',
+    '/register',
+    '/verify-contact',
+    '/recovery/request',
+    '/recovery/confirm',
+    '/mfa/enroll',
+    '/mfa/verify',
+  ].includes(location.pathname);
+  const presentation = routePresentation(location.pathname);
+  const access = accessPresentation(location.pathname);
+  const accountLabel = canManageCatalogs
+    ? 'Seguridad HRA'
+    : canSchedule
+      ? 'Admisión HRA'
+      : canBook
+        ? 'Paciente'
+        : 'Acceso HRA';
+  const mobileLinks = [
+    { to: '/mi-portal', label: 'Portal', icon: 'home' as const },
+    { to: '/mis-citas', label: 'Citas', icon: 'calendar' as const },
+    { to: '/mis-referencias', label: 'Referencias', icon: 'file' as const },
+    { to: '/my-hospital-record', label: 'Perfil', icon: 'user' as const },
+  ];
+
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+    <div className="hra-shell">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-sky-900 focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:bg-sky-900 focus:px-4 focus:py-3 focus:text-white"
       >
         Saltar al contenido principal
       </a>
-
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1480px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link
-            to="/"
-            className="flex min-h-11 items-center gap-3 rounded-lg font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-700"
-          >
-            <span
-              aria-hidden="true"
-              className="grid size-10 place-items-center rounded-xl bg-sky-950 text-lg text-white"
-            >
-              +
+      <header className="hra-topbar">
+        <div className="hra-topbar-inner">
+          <Link to="/" className="hra-brand">
+            <span className="hra-brand-mark">
+              <svg aria-hidden="true" viewBox="0 0 28 28" fill="none">
+                <rect
+                  x="4"
+                  y="4"
+                  width="20"
+                  height="20"
+                  rx="4"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
+                <path d="M12 8h4v4h4v4h-4v4h-4v-4H8v-4h4z" fill="currentColor" />
+              </svg>
             </span>
             <span>
-              HRA Citas V2
-              <span className="block text-xs font-normal text-slate-600">
-                Atención administrativa
-              </span>
+              <strong>HRA Citas V2</strong>
+              <small>Hospital Regional de Ayacucho</small>
             </span>
           </Link>
-          <div className="flex items-center gap-2">
-            <span className="hidden rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950 sm:inline-flex">
-              Entorno con datos sintéticos
-            </span>
+          <div className="hra-topbar-actions">
+            <span className="hra-demo">DEMO · Datos ficticios</span>
+            <Link className="hra-button" to="/login">
+              <Icon name={workspace ? 'user' : 'arrow'} />
+              {workspace ? accountLabel : 'Iniciar sesión'}
+            </Link>
             <button
               type="button"
+              className="hra-menu-toggle"
               aria-expanded={menuOpen}
               aria-controls="app-navigation"
               onClick={() => setMenuOpen((open) => !open)}
-              className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-900 md:hidden"
             >
+              <Icon name={menuOpen ? 'close' : 'menu'} />
               {menuOpen ? 'Cerrar menú' : 'Abrir menú'}
             </button>
           </div>
         </div>
       </header>
-
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {routeAnnouncement}
       </div>
-
-      <div className="mx-auto grid w-full max-w-[1480px] flex-1 gap-6 px-4 py-5 sm:px-6 md:grid-cols-[15.5rem_minmax(0,1fr)] md:gap-8 md:py-7">
-        <aside id="app-navigation" className={`${menuOpen ? 'block' : 'hidden'} min-w-0 md:block`}>
-          <nav
-            aria-label="Navegación principal"
-            className="rounded-2xl bg-slate-950 p-3 text-slate-100 shadow-sm md:sticky md:top-24 md:max-h-[calc(100vh-7rem)] md:overflow-y-auto"
-          >
-            <p className="px-3 py-3 text-xs font-medium tracking-wide text-slate-300">
-              SOLO DATOS SINTÉTICOS
-            </p>
+      <div className={workspace ? 'hra-workspace' : 'contents'}>
+        <aside
+          id="app-navigation"
+          className={
+            (workspace ? 'hra-sidebar' : 'hra-public-navigation') + (menuOpen ? ' is-open' : '')
+          }
+        >
+          <nav aria-label="Navegación principal">
             {groups.map((group) => (
-              <details
-                key={group.label}
-                open
-                className="border-t border-slate-800 py-2 first:border-0"
-              >
-                <summary className="min-h-11 cursor-pointer rounded-lg px-3 py-3 text-xs font-semibold tracking-wide text-slate-300 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300">
-                  {group.label}
-                </summary>
-                <ul className="space-y-1">
+              <details key={group.label} open>
+                <summary>{group.label}</summary>
+                <ul>
                   {group.items.map((item) => (
                     <li key={item.to}>
                       <Link
+                        className="hra-nav-link"
                         to={item.to}
                         onClick={() => setMenuOpen(false)}
                         aria-current={activeItem?.to === item.to ? 'page' : undefined}
-                        className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 ${activeItem?.to === item.to ? 'bg-sky-100 text-sky-950' : 'text-slate-200 hover:bg-slate-800 hover:text-white'}`}
                       >
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.7"
-                          className="size-5 shrink-0"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d={
-                              item.to.includes('report') || item.to.includes('diagnostico')
-                                ? 'M4 20V10m6 10V4m6 16v-8m4 8H2'
-                                : item.to.includes('citas') ||
-                                    item.to.includes('programacion') ||
-                                    item.to.includes('disponibilidad')
-                                  ? 'M5 5h14v15H5zM8 3v4m8-4v4M5 10h14M8 14h3m-3 3h6'
-                                  : item.to.includes('referencia')
-                                    ? 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h5'
-                                    : 'M4 10l8-7 8 7v10h-6v-6h-4v6H4z'
-                            }
-                          />
-                        </svg>
+                        <Icon name={routeIcon(item.to)} />
                         <span>{item.label}</span>
                       </Link>
                     </li>
@@ -251,27 +259,83 @@ export function Layout() {
                 </ul>
               </details>
             ))}
+            <div className="hra-sidebar-note">
+              <Icon name="shield" />
+              <strong>Un espacio para tu atención</strong>Gestiona tus trámites con claridad. Solo
+              datos sintéticos en este entorno.
+            </div>
           </nav>
         </aside>
         <main
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
-          className="min-w-0 pb-20 outline-none md:pb-8"
+          className={
+            'hra-main' + (!workspace ? ' hra-main-public' : '') + (canBook ? ' has-bottom-nav' : '')
+          }
         >
-          <p className="mb-4 text-xs font-medium text-slate-500">
-            HRA / {activeItem?.label ?? 'Atención administrativa'}
-          </p>
-          <Outlet />
+          {location.pathname !== '/' && !accessPage && (
+            <>
+              <div className="hra-breadcrumb">
+                <Icon name="home" />
+                <span>HRA</span>
+                <span aria-hidden="true">/</span>
+                <span>{activeItem?.label ?? presentation.section}</span>
+              </div>
+              <div className="hra-page-caption">
+                <div>
+                  <span className="hra-eyebrow">{presentation.section}</span>
+                  <p>{presentation.description}</p>
+                </div>
+                <span className="hra-page-caption-icon">
+                  <Icon name={routeIcon(location.pathname)} />
+                </span>
+              </div>
+            </>
+          )}
+          {accessPage ? (
+            <div className="hra-auth-layout">
+              <aside className="hra-auth-story" aria-label="Orientación para el acceso">
+                <span className="hra-eyebrow">{access.eyebrow}</span>
+                <h2>{access.title}</h2>
+                <p>{access.description}</p>
+                <img src="/art/calendar-3d.png" width="320" height="320" alt="" />
+                <ol>
+                  {access.steps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+              </aside>
+              <div className="hra-auth-form">
+                <Outlet />
+              </div>
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
-
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-1 px-4 py-4 text-sm text-slate-700 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p>Hospital Regional de Ayacucho — Plataforma administrativa de citas.</p>
-          <p>Cumplimiento base WCAG 2.2 AA · Sin datos personales reales.</p>
-        </div>
+      <footer className="hra-footer">
+        <p>Hospital Regional de Ayacucho · Plataforma administrativa de citas.</p>
+        <p>
+          Entorno de demostración · Sin datos personales reales ·{' '}
+          <Link to="/accesibilidad">Accesibilidad</Link>
+        </p>
       </footer>
+      {canBook && (
+        <nav className="hra-bottom-nav" aria-label="Accesos rápidos móviles">
+          {mobileLinks.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              aria-current={location.pathname.startsWith(item.to) ? 'page' : undefined}
+            >
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+            </Link>
+          ))}
+        </nav>
+      )}
       <ChatbotWidget />
     </div>
   );

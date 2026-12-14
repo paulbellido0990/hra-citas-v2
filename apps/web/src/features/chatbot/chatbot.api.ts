@@ -1,3 +1,5 @@
+import { httpClient } from '../../shared/api/httpClient';
+
 export type ChatbotLocale = 'es' | 'qu';
 export type AssistantProfile = 'PUBLIC' | 'PATIENT' | 'ADMISSION_ADMIN' | 'SECURITY_ADMIN';
 
@@ -183,4 +185,42 @@ export async function clearChatbotSessionApi(): Promise<void> {
     credentials: 'include',
     headers: { 'X-CSRF-Token': csrfToken },
   });
+}
+
+export interface ChatbotMetricItem {
+  metricDateUtc: string;
+  intentCode: string;
+  operationalMode: 'STUB' | 'GEMINI' | 'FAQ_FALLBACK';
+  outcomeCode: string;
+  usageEstimated: boolean;
+  requestCount: number;
+  toolCallCount: number;
+  avgLatencyMs: number;
+  promptTokens: number;
+  outputTokens: number;
+  thoughtsTokens: number;
+}
+
+export interface ChatbotMetricsResponse {
+  fromDate: string;
+  toDate: string;
+  items: ChatbotMetricItem[];
+}
+
+export async function getChatbotMetrics(params: {
+  fromDate: string;
+  toDate: string;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<ChatbotMetricsResponse> {
+  const query = new URLSearchParams({
+    fromDate: params.fromDate,
+    toDate: params.toDate,
+    limit: String(params.limit ?? 50),
+  });
+  const { data } = await httpClient.get<ChatbotMetricsResponse>(
+    `/admin/chatbot/metrics?${query.toString()}`,
+    { signal: params.signal },
+  );
+  return data;
 }
