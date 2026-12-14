@@ -1,12 +1,28 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { httpClient } from '../../shared/api/httpClient';
 import { registrationError } from './RegisterPage';
 
 export function RecoveryRequestPage() {
+  const [allowRealEmails, setAllowRealEmails] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const status = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void httpClient
+      .get<{ allowRealEmails: boolean }>('/auth/registration-config')
+      .then((res) => {
+        if (active) setAllowRealEmails(Boolean(res.data.allowRealEmails));
+      })
+      .catch(() => {
+        // Keep safe default copy if config endpoint is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,7 +50,11 @@ export function RecoveryRequestPage() {
       <h1 id="recovery-request-title" className="text-2xl font-bold">
         Recuperar acceso
       </h1>
-      <p>Usa el correo sintético de tu cuenta para solicitar un código de recuperación.</p>
+      <p>
+        {allowRealEmails
+          ? 'Ingresa el correo electrónico de tu cuenta para recibir el enlace y código de recuperación.'
+          : 'Usa el correo sintético de tu cuenta para solicitar un código de recuperación.'}
+      </p>
       <form onSubmit={submit} className="space-y-4">
         <label className="block">
           Correo de la cuenta

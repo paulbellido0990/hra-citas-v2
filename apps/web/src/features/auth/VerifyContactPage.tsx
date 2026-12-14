@@ -1,14 +1,31 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { httpClient, ApiClientError } from '../../shared/api/httpClient';
 import { registrationError } from './RegisterPage';
 
 export function VerifyContactPage() {
   const [searchParams] = useSearchParams();
   const initialToken = searchParams.get('token') ?? '';
+  const [allowRealEmails, setAllowRealEmails] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const result = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void httpClient
+      .get<{ allowRealEmails: boolean }>('/auth/registration-config')
+      .then((res) => {
+        if (active) setAllowRealEmails(Boolean(res.data.allowRealEmails));
+      })
+      .catch(() => {
+        // Keep safe default synthetic copy when config endpoint is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   async function submit(event: FormEvent<HTMLFormElement>, resend: boolean) {
     event.preventDefault();
     if (busy) return;
@@ -40,7 +57,11 @@ export function VerifyContactPage() {
       <h1 id="verify-title" className="text-2xl font-bold">
         Verificar contacto
       </h1>
-      <p>Introduce el código que recibiste en el canal sintético.</p>
+      <p>
+        {allowRealEmails
+          ? 'Introduce el código que recibiste en tu correo electrónico para activar tu cuenta.'
+          : 'Introduce el código que recibiste en el canal sintético.'}
+      </p>
       <form className="space-y-3" onSubmit={(event) => void submit(event, false)}>
         <label className="block">
           Código de verificación
@@ -62,7 +83,7 @@ export function VerifyContactPage() {
       <h2 className="text-xl font-semibold">Solicitar otro código</h2>
       <form className="space-y-3" onSubmit={(event) => void submit(event, true)}>
         <label className="block">
-          Correo sintético
+          {allowRealEmails ? 'Correo electrónico' : 'Correo sintético'}
           <input
             className={inputClass}
             name="email"
@@ -79,6 +100,14 @@ export function VerifyContactPage() {
       <p ref={result} tabIndex={-1} role="status" aria-live="polite">
         {message}
       </p>
+      <div className="flex flex-wrap gap-x-5">
+        <Link to="/login" className="inline-flex min-h-11 items-center text-sky-900 underline">
+          Ir a iniciar sesión
+        </Link>
+        <Link to="/register" className="inline-flex min-h-11 items-center text-sky-900 underline">
+          Crear cuenta
+        </Link>
+      </div>
     </section>
   );
 }

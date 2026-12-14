@@ -301,12 +301,29 @@ export class SmtpContactDeliveryAdapter implements ContactDeliveryPort {
       'Soporte administrativo: soporte@hracitas.app',
     ].join('\n');
 
+    const htmlBody = [
+      '<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#f8faf6;border:1px solid #dde4dc;border-radius:16px;color:#173c38;">',
+      '<p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:0.08em;color:#075b56;text-transform:uppercase;">Hospital Regional de Ayacucho · HRA Citas V2</p>',
+      `<h1 style="margin:0 0 12px;font-size:20px;color:#173c38;">${actionLabel}</h1>`,
+      '<p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#355249;">Usa el siguiente botón para completar tu solicitud de forma segura:</p>',
+      `<p style="margin:0 0 20px;"><a href="${actionUrl}" style="display:inline-block;background:#075b56;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:10px;">${actionLabel}</a></p>`,
+      '<p style="margin:0 0 8px;font-size:13px;color:#52675e;">Si el botón no abre, copia y pega este enlace en tu navegador:</p>',
+      `<p style="margin:0 0 16px;font-size:12px;word-break:break-all;color:#075b56;">${actionUrl}</p>`,
+      `<p style="margin:0 0 6px;font-size:12px;color:#52675e;"><strong>Código de un solo uso:</strong> <code>${message.verificationToken}</code></p>`,
+      `<p style="margin:0 0 16px;font-size:12px;color:#52675e;"><strong>Vigente hasta (UTC):</strong> ${message.expiresAt.toISOString()}</p>`,
+      '<hr style="border:none;border-top:1px solid #dde4dc;margin:16px 0;" />',
+      '<p style="margin:0 0 6px;font-size:11px;color:#52675e;">Si no solicitaste esta operación, puedes ignorar este correo de forma segura.</p>',
+      '<p style="margin:0;font-size:11px;color:#52675e;">Aviso de privacidad (Ley N.° 29733 — LPDP Perú): este mensaje es estrictamente administrativo y no incluye información clínica. Soporte: soporte@hracitas.app</p>',
+      '</div>',
+    ].join('');
+
     const info = await this.transporter.sendMail({
       from: `HRA Citas <${this.fromAddress}>`,
       replyTo: 'soporte@hracitas.app',
       to: recipient,
       subject,
       text: textBody,
+      html: htmlBody,
       headers: {
         'X-Correlation-Id': correlationId,
       },

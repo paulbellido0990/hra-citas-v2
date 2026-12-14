@@ -172,6 +172,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   requireReportSealConfiguration(env);
   const logger = options.logger ?? createLogger();
   const auditRepository = new AuditRepository(db.prisma);
+  const allowRealEmails = env.MAIL_DELIVERY_MODE === 'smtp';
   const notificationSource = new NotificationSourceRepository(
     async (tx, referralId, appointmentId) => {
       const history = await inspectReferralScheduling(tx, referralId);
@@ -180,6 +181,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
         [...history.projections.values()].some((value) => value.appointmentId === appointmentId)
       );
     },
+    allowRealEmails,
   );
   const notificationPertinence: NotificationPertinenceSql = (input) =>
     notificationPertinenceSql({
@@ -188,7 +190,11 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     });
   const notificationEvidence = new NotificationEvidenceRepository(auditRepository);
   const notificationMechanism = new NotificationMechanismService(db.prisma);
-  const notificationIntents = new NotificationIntentService(db.prisma, notificationEvidence);
+  const notificationIntents = new NotificationIntentService(
+    db.prisma,
+    notificationEvidence,
+    allowRealEmails,
+  );
   const notificationAttempts = new NotificationAttemptService(
     env.DATABASE_URL,
     notificationEvidence,
@@ -199,12 +205,15 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     env.CSRF_SECRET,
     notificationEvidence,
     notificationPertinence,
+    undefined,
+    allowRealEmails,
   );
   const notificationRecovery = new NotificationRecoveryService(
     env.DATABASE_URL,
     notificationEvidence,
     undefined,
     db.resources,
+    allowRealEmails,
   );
   const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
   const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
