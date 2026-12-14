@@ -179,7 +179,10 @@ export class RegistrationService {
           action: 'CONTACT_VERIFICATION_SENT',
           targetResource: 'digital_account',
           targetId: accountId,
-          metadata: { ...context.metadata, channel: 'synthetic_email' },
+          metadata: {
+            ...context.metadata,
+            channel: this.env.MAIL_DELIVERY_MODE === 'smtp' ? 'smtp_email' : 'synthetic_email',
+          },
         }),
       );
     } catch {
