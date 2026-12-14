@@ -220,13 +220,18 @@ async def generate_assist_with_gemini(
     transport = httpx_async_transport or httpx.AsyncHTTPTransport(retries=0, proxy=proxy_url)
 
     http_options = types.HttpOptions(
-        timeout=clamped_ms,
+        timeout=max(10_000, clamped_ms),
         retry_options=types.HttpRetryOptions(attempts=1),
         client_args={
             "transport": httpx.HTTPTransport(retries=0, proxy=proxy_url),
             "follow_redirects": False,
+            "timeout": clamped_ms / 1000.0,
         },
-        async_client_args={"transport": transport, "follow_redirects": False},
+        async_client_args={
+            "transport": transport,
+            "follow_redirects": False,
+            "timeout": clamped_ms / 1000.0,
+        },
     )
 
     thinking_cfg = (
