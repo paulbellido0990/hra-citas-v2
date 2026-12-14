@@ -57,8 +57,36 @@ const metricsQuerySchema = z
   })
   .strict();
 
+const assistBodySchema = z
+  .object({
+    message: z.string().trim().min(1).max(1000),
+    locale: z.enum(['es', 'qu']).default('es'),
+    currentRoute: z
+      .string()
+      .trim()
+      .max(120)
+      .regex(/^\/[^\s]*$/)
+      .default('/'),
+    history: z
+      .array(
+        z.strictObject({
+          role: z.enum(['user', 'assistant']),
+          text: z.string().trim().min(1).max(800),
+        }),
+      )
+      .max(6)
+      .default([]),
+  })
+  .strict();
+
 export interface ChatbotRouteHandlers {
   listFaq?: (input: z.infer<typeof faqQuerySchema>) => Promise<{ status: number; body: unknown }>;
+  assist?: (input: {
+    req: Request;
+    session: import('../auth/session.service.js').ValidatedSessionContext | null;
+    body: z.infer<typeof assistBodySchema>;
+    correlationId: string;
+  }) => Promise<{ status: number; body: unknown; retryAfterSeconds?: number }>;
   processTurn?: (input: {
     req: AuthenticatedRequest;
     body: z.infer<typeof turnBodySchema>;
@@ -170,6 +198,70 @@ export function createChatbotRouter(deps: ChatbotRouterDeps): Router {
       next(err);
     }
   });
+
+  // 1b. Free-form role-isolated conversational assistant (server derives profile from verified session)
+  router.post(
+    '/chatbot/assist',
+    enforceChatbotPayloadLimit,
+    async (req: Request, res: Response, next: NextFunction) => {
+      const correlationId = resolveCorrelationId(req.header('x-correlation-id'));
+      try {
+        const parsed = assistBodySchema.safeParse(req.body);
+        if (!parsed.success) {
+          sendNoStoreJson(
+            res,
+            400,
+            {
+              code: 'VALIDATION_ERROR',
+              message: 'Solicitud del asistente inválida.',
+              correlationId,
+            },
+            correlationId,
+          );
+          return;
+        }
+        if (!handlers.assist) {
+          sendNoStoreJson(
+            res,
+            503,
+            {
+              code: 'CHATBOT_QUOTA_UNAVAILABLE',
+              message: 'Servicio del asistente aún no inicializado.',
+              correlationId,
+            },
+            correlationId,
+          );
+          return;
+        }
+        const rawCookie =
+          typeof req.cookies?.[deps.authzDeps.sessionCookieName] === 'string'
+            ? (req.cookies[deps.authzDeps.sessionCookieName] as string)
+            : undefined;
+        let session: import('../auth/session.service.js').ValidatedSessionContext | null = null;
+        if (rawCookie) {
+          const validated = await deps.authzDeps.sessionService.validateSession({
+            rawToken: rawCookie,
+            touchActivity: true,
+            ipAddress: req.ip ?? null,
+            correlationId,
+          });
+          if (validated.valid) session = validated.session;
+        }
+        const result = await handlers.assist({
+          req,
+          session,
+          body: parsed.data,
+          correlationId,
+        });
+        if (result.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(result.retryAfterSeconds));
+        }
+        sendNoStoreJson(res, result.status, result.body, correlationId);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   // 2. Authenticated administrative turn (session + CSRF, never downgrades to anonymous)
   router.post(

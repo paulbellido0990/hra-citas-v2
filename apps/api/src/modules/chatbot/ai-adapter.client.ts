@@ -233,6 +233,52 @@ export interface InternalTurnRequestPayload {
   allowedTools: AllowedInternalTool[];
 }
 
+export type AssistantProfile = 'PATIENT' | 'ADMISSION_ADMIN' | 'SECURITY_ADMIN' | 'PUBLIC';
+
+export interface InternalAssistRequestPayload {
+  profile: AssistantProfile;
+  locale: 'es' | 'qu';
+  currentRoute: string;
+  message: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  roleContext: Record<string, unknown>;
+}
+
+const internalAssistSuccessSchema = z.strictObject({
+  dispatchStatus: z.enum(['NOT_DISPATCHED', 'TERMINAL_PROVIDER_RESPONSE']),
+  operationalMode: z.enum(['stub', 'gemini']),
+  modelId: z.string().min(1).max(120),
+  profile: z.enum(['PATIENT', 'ADMISSION_ADMIN', 'SECURITY_ADMIN', 'PUBLIC']),
+  replyText: z.string().min(1).max(2500),
+  suggestedRoutes: z.array(z.string().max(120)).max(4),
+  usage: z.strictObject({
+    promptTokens: count.max(8192),
+    outputTokens: count.max(1024),
+    thoughtsTokens: count.max(1024),
+    totalTokens: count.max(9216),
+    usageEstimated: z.boolean(),
+  }),
+});
+
+export type InternalAssistSuccessBody = z.infer<typeof internalAssistSuccessSchema>;
+
+export type InternalAssistResult =
+  | {
+      ok: true;
+      authenticated: true;
+      dispatchStatus: DispatchStatus;
+      statusCode: 200;
+      body: InternalAssistSuccessBody;
+    }
+  | {
+      ok: false;
+      authenticated: boolean;
+      dispatchStatus: DispatchStatus;
+      statusCode: number;
+      errorCode: string;
+      message: string;
+    };
+
 export interface InternalTurnSuccessBody {
   dispatchStatus: DispatchStatus;
   operationalMode: 'stub' | 'gemini';
@@ -577,6 +623,188 @@ export class AiAdapterClient {
         // prior admission with the same nonce (including after restart or eviction).
         // Only local proof that no POST was sent or a successful terminal response
         // can close the original invocation. Error codes are not termination evidence.
+        dispatchStatus: 'DISPATCH_UNCERTAIN',
+        statusCode: response.status,
+        errorCode:
+          parsed && typeof parsed.code === 'string' ? parsed.code : 'INTERNAL_ADAPTER_ERROR',
+        message:
+          parsed && typeof parsed.message === 'string'
+            ? parsed.message
+            : 'Error del adaptador auxiliar de IA.',
+      };
+    } catch {
+      return {
+        ok: false,
+        authenticated: false,
+        dispatchStatus: 'DISPATCH_UNCERTAIN',
+        statusCode: 504,
+        errorCode: 'INTERNAL_TRANSPORT_ERROR',
+        message: 'Timeout o fallo de transporte hacia el adaptador interno.',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async dispatchAssist(params: {
+    payload: InternalAssistRequestPayload;
+    correlationId: string;
+    budgetMs: number;
+    nowMs?: number;
+  }): Promise<InternalAssistResult> {
+    let budgetMs = Math.max(1_500, Math.min(this.maxHttpTimeoutMs, Math.floor(params.budgetMs)));
+    const rawBody = Buffer.from(JSON.stringify(params.payload), 'utf8');
+    if (rawBody.byteLength > 16 * 1024) {
+      return {
+        ok: false,
+        authenticated: true,
+        dispatchStatus: 'NOT_DISPATCHED',
+        statusCode: 413,
+        errorCode: 'INTERNAL_PAYLOAD_TOO_LARGE',
+        message: 'Solicitud de asistencia excede el límite interno de 16 KiB.',
+      };
+    }
+
+    const anchorStarted = performance.now();
+    const nonce = randomUUID();
+    try {
+      const anchor = await this.fetchImpl(`${this.baseUrl}/internal/v1/health`, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(Math.min(1000, budgetMs)),
+        headers: {
+          'x-hra-anchor-nonce': nonce,
+          'x-hra-anchor-signature': createHmac('sha256', this.internalSecret)
+            .update(`HRA_AI_ANCHOR_V1\n${nonce}`)
+            .digest('hex'),
+        },
+      });
+      await readBoundedResponse(anchor);
+      if (!anchor.ok) throw new Error('ANCHOR_REJECTED');
+    } catch {
+      return {
+        ok: false,
+        authenticated: true,
+        dispatchStatus: 'NOT_DISPATCHED',
+        statusCode: 503,
+        errorCode: 'INTERNAL_CLOCK_ANOMALY',
+        message: 'No se pudo acreditar el presupuesto temporal causal.',
+      };
+    }
+    budgetMs = Math.floor(budgetMs - (performance.now() - anchorStarted));
+    if (budgetMs < 1_500) {
+      return {
+        ok: false,
+        authenticated: true,
+        dispatchStatus: 'NOT_DISPATCHED',
+        statusCode: 504,
+        errorCode: 'TURN_BUDGET_EXHAUSTED',
+        message: 'Presupuesto temporal agotado antes de la asistencia.',
+      };
+    }
+
+    const tsMs = params.nowMs ?? this.nowMs();
+    const ts = String(Math.floor(tsMs / 1000));
+    const deadlineEpochMs = String(tsMs + budgetMs);
+    const budgetStr = String(budgetMs);
+    const path = '/internal/v1/ai/assist';
+
+    const signature = computeInternalRequestSignature({
+      secret: this.internalSecret,
+      method: 'POST',
+      path,
+      ts,
+      nonce,
+      correlationId: params.correlationId,
+      budgetMs: budgetStr,
+      deadlineEpochMs,
+      rawBody,
+    });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), budgetMs);
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method: 'POST',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: {
+          'content-type': 'application/json',
+          'x-hra-internal-ts': ts,
+          'x-hra-internal-nonce': nonce,
+          'x-correlation-id': params.correlationId,
+          'x-hra-budget-ms': budgetStr,
+          'x-hra-deadline-epoch-ms': deadlineEpochMs,
+          'x-hra-internal-signature': signature,
+        },
+        body: rawBody,
+      });
+
+      const respBuf = await readBoundedResponse(response);
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = JSON.parse(respBuf.toString('utf8')) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+
+      const rawDispatch =
+        parsed && typeof parsed.dispatchStatus === 'string' ? parsed.dispatchStatus : '';
+      const validDispatch =
+        rawDispatch === 'NOT_DISPATCHED' ||
+        rawDispatch === 'TERMINAL_PROVIDER_RESPONSE' ||
+        rawDispatch === 'DISPATCH_UNCERTAIN';
+
+      const respSig = response.headers.get('x-hra-internal-response-signature');
+      const sigOk =
+        validDispatch &&
+        verifyInternalResponseSignature({
+          secret: this.internalSecret,
+          statusCode: response.status,
+          correlationId: params.correlationId,
+          nonce,
+          dispatchStatus: rawDispatch,
+          rawBody: respBuf,
+          requestSha256: createHash('sha256').update(rawBody).digest('hex'),
+          receivedSignature: respSig,
+        });
+
+      if (!sigOk) {
+        return {
+          ok: false,
+          authenticated: false,
+          dispatchStatus: 'DISPATCH_UNCERTAIN',
+          statusCode: response.status,
+          errorCode: 'INTERNAL_RESPONSE_UNAUTHENTICATED',
+          message: 'Respuesta interna sin autenticación válida.',
+        };
+      }
+
+      const dispatchStatus = rawDispatch as DispatchStatus;
+      if (response.status === 200 && parsed) {
+        const validated = internalAssistSuccessSchema.safeParse(parsed);
+        if (!validated.success || validated.data.profile !== params.payload.profile) {
+          return {
+            ok: false,
+            authenticated: true,
+            dispatchStatus: 'DISPATCH_UNCERTAIN',
+            statusCode: 502,
+            errorCode: 'INTERNAL_RESPONSE_INVALID',
+            message: 'Respuesta interna incompatible con el perfil autorizado.',
+          };
+        }
+        return {
+          ok: true,
+          authenticated: true,
+          dispatchStatus,
+          statusCode: 200,
+          body: validated.data,
+        };
+      }
+
+      return {
+        ok: false,
+        authenticated: true,
         dispatchStatus: 'DISPATCH_UNCERTAIN',
         statusCode: response.status,
         errorCode:
