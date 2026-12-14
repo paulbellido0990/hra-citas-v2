@@ -27,65 +27,13 @@ import { AuthProvider } from './AuthContext';
 import { RegisterPage } from '../features/auth/RegisterPage';
 import { VerifyContactPage } from '../features/auth/VerifyContactPage';
 import { Layout } from './Layout';
+import { HomePage } from './HomePage';
 import { AvailabilityPage } from '../features/medical-schedules/AvailabilityPage';
 import {
   SchedulingAdminPage,
   SchedulingPolicyPage,
   SchedulingAuditPage,
 } from '../features/medical-schedules/SchedulingAdminPage';
-
-function ShellHomePage() {
-  return (
-    <section aria-labelledby="shell-home-heading" className="space-y-6">
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
-        <h1
-          id="shell-home-heading"
-          className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl"
-        >
-          HRA Citas V2
-        </h1>
-        <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-700">
-          Base web reutilizable para gestión administrativa de citas del Hospital Regional de
-          Ayacucho. Opera exclusivamente con datos sintéticos, sesiones seguras mediante cookies
-          HttpOnly y protección CSRF ligada al contexto de sesión.
-        </p>
-
-        <Link
-          to="/register"
-          className="mt-4 inline-flex min-h-11 items-center text-sky-900 underline"
-        >
-          Crear cuenta
-        </Link>
-        <dl className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-            <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-              Alcance
-            </dt>
-            <dd className="mt-1 text-sm font-medium text-slate-900">
-              Gestión administrativa exclusiva del HRA
-            </dd>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-            <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-              Seguridad HTTP
-            </dt>
-            <dd className="mt-1 text-sm font-medium text-slate-900">
-              Cookies HttpOnly, X-CSRF-Token y X-Correlation-Id
-            </dd>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-            <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-              Accesibilidad
-            </dt>
-            <dd className="mt-1 text-sm font-medium text-slate-900">
-              Estructura semántica y teclado WCAG 2.2 AA
-            </dd>
-          </div>
-        </dl>
-      </div>
-    </section>
-  );
-}
 
 function AccessibilityInfoPage() {
   return (
@@ -135,7 +83,7 @@ function NotFoundPage() {
           Página no encontrada
         </h1>
         <p className="mt-2 text-base text-slate-700">
-          La ruta solicitada no está disponible en el shell actual de HRA Citas V2.
+          No encontramos esta página. Puedes volver al inicio para continuar con tus trámites.
         </p>
         <div className="mt-5">
           <Link
@@ -155,7 +103,7 @@ export function App() {
     <AuthProvider>
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<ShellHomePage />} />
+          <Route index element={<HomePage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/recovery/request" element={<RecoveryRequestPage />} />
           <Route path="/recovery/confirm" element={<RecoveryConfirmPage />} />

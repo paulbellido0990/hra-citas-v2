@@ -3,10 +3,8 @@ import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
 
-export const mfaButton =
-  'min-h-11 rounded bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-70';
-export const mfaInput =
-  'block min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950';
+export const mfaButton = 'hra-button disabled:opacity-70';
+export const mfaInput = 'block hra-field';
 
 export function mfaMessage(error: unknown) {
   if (error instanceof ApiClientError) {

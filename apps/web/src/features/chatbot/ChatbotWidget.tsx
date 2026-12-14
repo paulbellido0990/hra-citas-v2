@@ -251,7 +251,7 @@ export function ChatbotWidget() {
   return (
     <aside
       aria-label="Asistente Virtual Administrativo HRA"
-      className="fixed right-4 bottom-4 z-40"
+      className="hra-chatbot fixed right-4 bottom-4 z-40"
     >
       {open && (
         <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">

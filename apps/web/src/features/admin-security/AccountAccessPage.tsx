@@ -10,8 +10,7 @@ import {
 } from '../reports/report-capabilities';
 
 const uuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
-const fieldClass =
-  'block min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950';
+const fieldClass = 'block hra-field';
 const roles = [
   { code: 'PACIENTE', label: 'Paciente' },
   { code: 'ADMISION_HRA', label: 'Admisión HRA' },
@@ -165,10 +164,7 @@ function AccountAccessForm({ admin, canLink }: { admin: boolean; canLink: boolea
         />
       </label>
       <p id="access-reason-help">Describe el sustento administrativo sin incluir credenciales.</p>
-      <button
-        className="min-h-11 rounded bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-70"
-        disabled={busy}
-      >
+      <button className="hra-button disabled:opacity-70" disabled={busy}>
         {labels[operation]}
       </button>
       <p ref={result} tabIndex={-1} role="status">

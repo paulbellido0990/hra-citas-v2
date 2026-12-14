@@ -1,6 +1,8 @@
 import { AppointmentImpactPanel } from './AppointmentImpactPanel';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { Journey } from '../../shared/ui/Journey';
+import { Icon } from '../../shared/ui/Icon';
 import { get, type Page } from '../medical-schedules/scheduling.api';
 import {
   button,
@@ -54,7 +56,7 @@ function OwnList() {
       {page && !page.items.length && <p role="status">Todavía no tienes citas.</p>}
       <ul className="space-y-3">
         {page?.items.map((a) => (
-          <li key={a.appointmentId} className="border-b border-slate-300 pb-2">
+          <li key={a.appointmentId} className="hra-appointment-card">
             <p>
               {a.specialty} · {a.localDate} · {timeFormat.format(new Date(a.startsAt))}
             </p>
@@ -103,12 +105,13 @@ function TicketView() {
   return (
     <section className={panel}>
       <h1 className="text-2xl font-bold">Ticket de cita</h1>
+      <Journey current={3} />
       <button className={button} onClick={() => void load()}>
         Consultar ticket
       </button>
       <Feedback {...feedback} />
       {ticket && (
-        <div role="status" className="break-words">
+        <div role="status" className="hra-ticket break-words">
           <p>
             <strong>{labels[ticket.validity]}</strong>
           </p>
@@ -123,6 +126,12 @@ function TicketView() {
             {timeFormat.format(new Date(ticket.endsAt))}
           </p>
         </div>
+      )}
+      {ticket && (
+        <button type="button" className="hra-button-secondary" onClick={() => window.print()}>
+          <Icon name="print" />
+          Imprimir ticket
+        </button>
       )}
       <Link className="inline-flex min-h-11 items-center text-sky-900 underline" to="/mis-citas">
         Volver a mis citas
