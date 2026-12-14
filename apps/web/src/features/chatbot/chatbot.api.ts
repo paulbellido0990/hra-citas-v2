@@ -1,4 +1,14 @@
 export type ChatbotLocale = 'es' | 'qu';
+export type AssistantProfile = 'PUBLIC' | 'PATIENT' | 'ADMISSION_ADMIN' | 'SECURITY_ADMIN';
+
+export interface ChatbotAssistResponse {
+  profile: AssistantProfile;
+  operationalMode: 'stub' | 'gemini' | 'faq_fallback';
+  replyText: string;
+  clinicalRefusal: boolean;
+  fallbackActivated: boolean;
+  suggestedLinks: Array<{ label: string; route: string }>;
+}
 
 export interface FaqArticleItem {
   id: string;
@@ -79,6 +89,36 @@ export async function postChatbotTurn(input: {
     throw new Error(err.message ?? `Error HTTP ${res.status}`);
   }
   return (await res.json()) as ChatbotTurnResponse;
+}
+
+export async function postChatbotAssist(input: {
+  message: string;
+  locale: ChatbotLocale;
+  currentRoute: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+}): Promise<ChatbotAssistResponse> {
+  const csrfToken = await fetchCsrfToken();
+  const res = await fetch('/api/v1/chatbot/assist', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify({
+      message: input.message,
+      locale: input.locale,
+      currentRoute: input.currentRoute,
+      history: input.history.slice(-6),
+    }),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({ message: 'Error de solicitud' }))) as {
+      message?: string;
+    };
+    throw new Error(err.message ?? `Error HTTP ${res.status}`);
+  }
+  return (await res.json()) as ChatbotAssistResponse;
 }
 
 export async function createCancellationDraftApi(appointmentOpaqueHandle: string) {

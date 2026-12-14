@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import {
   clearChatbotSessionApi,
   confirmChatbotDraftApi,
   createCancellationDraftApi,
   fetchChatbotFaq,
+  postChatbotAssist,
   postChatbotTurn,
+  type AssistantProfile,
   type ChatbotLocale,
   type FaqListResponse,
 } from './chatbot.api';
@@ -16,11 +18,95 @@ import {
   trimEphemeralWindow,
   type EphemeralChatMessage,
 } from './chatbot-privacy';
+import {
+  createSpeechRecognition,
+  isSpeechRecognitionSupported,
+  isSpeechSynthesisSupported,
+  speakText,
+  stopSpeaking,
+  type BrowserSpeechRecognition,
+} from './voice-support';
+
+const PROFILE_META: Record<
+  AssistantProfile,
+  { badge: string; hint: string; placeholder: string; prompts: string[] }
+> = {
+  PUBLIC: {
+    badge: 'Orientación pública',
+    hint: 'Te ayudo a crear tu cuenta, consultar tu DNI con consentimiento Ley N.° 29733 o verificar tu correo.',
+    placeholder: 'Ej.: ¿Cómo creo mi cuenta y verifico mi correo?',
+    prompts: ['¿Cómo me registro paso a paso?', '¿Cómo funciona la consulta de DNI?'],
+  },
+  PATIENT: {
+    badge: 'Panel Paciente',
+    hint: 'Pregúntame cómo usar el portal, consultar especialidades/cupos o revisar tus citas y referencias.',
+    placeholder: 'Ej.: ¿Qué especialidades tienen cupos disponibles?',
+    prompts: [
+      '¿Cómo saco una cita paso a paso?',
+      '¿Qué especialidades tienen cupos disponibles?',
+      'Resume mis citas y referencias',
+    ],
+  },
+  ADMISSION_ADMIN: {
+    badge: 'Panel Admisión HRA (MFA)',
+    hint: 'Interpreto métricas de demanda, ocupación, referencias y notificaciones, y te guío en la gestión diaria.',
+    placeholder: 'Ej.: Interpreta la demanda por especialidad y referencias pendientes',
+    prompts: [
+      'Interpreta las métricas de citas y demanda',
+      '¿Cómo están las referencias y notificaciones?',
+      '¿Cómo registro una excepción de horario?',
+    ],
+  },
+  SECURITY_ADMIN: {
+    badge: 'Panel Admin Seguridad (MFA)',
+    hint: 'Interpreto latencia, caché Redis, cuotas de IA/DNI y eventos de auditoría anonimizados.',
+    placeholder: 'Ej.: Analiza las métricas técnicas y eventos de seguridad de hoy',
+    prompts: [
+      'Interpreta latencia, caché y cuotas de hoy',
+      'Resume los eventos de seguridad de las últimas 24 h',
+      '¿Cómo restablezco el MFA de una cuenta?',
+    ],
+  },
+};
+
+function resolveUiProfile(
+  state: ReturnType<typeof useAuth>['state'],
+  pathname: string,
+): AssistantProfile {
+  if (state.status !== 'authenticated') return 'PUBLIC';
+  const roles = state.identity.account.roles;
+  const mfaOk = state.identity.authLevel === 'MFA_VERIFIED';
+  const isSecurity = mfaOk && roles.includes('ADMIN_SEGURIDAD');
+  const isAdmission = mfaOk && roles.includes('ADMISION_HRA');
+  const isPatient = roles.includes('PACIENTE');
+
+  if (isSecurity && isAdmission) {
+    if (
+      [
+        '/admin/pacientes',
+        '/admin/citas',
+        '/admin/referencias',
+        '/admin/programacion',
+        '/admin/notificaciones',
+      ].some((prefix) => pathname.startsWith(prefix))
+    ) {
+      return 'ADMISSION_ADMIN';
+    }
+    return 'SECURITY_ADMIN';
+  }
+  if (isSecurity) return 'SECURITY_ADMIN';
+  if (isAdmission) return 'ADMISSION_ADMIN';
+  if (isPatient) return 'PATIENT';
+  return 'PUBLIC';
+}
 
 export function ChatbotWidget() {
   const { state } = useAuth();
+  const location = useLocation();
   const isAuthenticated = state.status === 'authenticated';
   const accountId = isAuthenticated ? state.identity.account.id : null;
+  const uiProfile = resolveUiProfile(state, location.pathname);
+  const profileMeta = PROFILE_META[uiProfile];
 
   const [open, setOpen] = useState(false);
   const [locale, setLocale] = useState<ChatbotLocale>('es');
@@ -31,19 +117,41 @@ export function ChatbotWidget() {
   const [busy, setBusy] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [activeDraft, setActiveDraft] = useState<Record<string, unknown> | null>(null);
+  const [listening, setListening] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+
+  const speechInSupported = isSpeechRecognitionSupported();
+  const speechOutSupported = isSpeechSynthesisSupported();
 
   const requestSeqRef = useRef(0);
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const prevAccountRef = useRef<string | null>(accountId);
   const panelWasOpenRef = useRef(false);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
 
-  // Clear ephemeral memory immediately on logout or account switch (Q2)
+  function stopVoiceActivity() {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+    setListening(false);
+    stopSpeaking();
+    setSpeakingMessageId(null);
+  }
+
+  // Clear ephemeral memory and stop voice immediately on logout or account switch (Q2)
   useEffect(() => {
     if (prevAccountRef.current !== accountId) {
       if (prevAccountRef.current !== null) broadcastChatbotClear();
       prevAccountRef.current = accountId;
       requestSeqRef.current += 1;
+      stopVoiceActivity();
       setMessages([]);
       setActiveDraft(null);
       setBusy(false);
@@ -52,6 +160,18 @@ export function ChatbotWidget() {
       setAnnouncement('Contexto temporal del asistente limpiado por cambio de sesión.');
     }
   }, [accountId]);
+
+  useEffect(() => {
+    if (!open) {
+      stopVoiceActivity();
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      stopVoiceActivity();
+    };
+  }, []);
 
   // Multi-tab cleanup via BroadcastChannel
   useEffect(() => {
@@ -98,6 +218,64 @@ export function ChatbotWidget() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
+  function toggleVoiceInput() {
+    if (!speechInSupported || busy) return;
+    if (listening) {
+      stopVoiceActivity();
+      setAnnouncement('Dictado por voz detenido.');
+      return;
+    }
+    stopSpeaking();
+    setSpeakingMessageId(null);
+    const rec = createSpeechRecognition(locale);
+    if (!rec) return;
+    recognitionRef.current = rec;
+    setListening(true);
+    setAnnouncement('Escuchando tu consulta por micrófono...');
+    rec.onresult = (event) => {
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i += 1) {
+        transcript += event.results[i]?.[0]?.transcript ?? '';
+      }
+      if (transcript.trim()) {
+        setDraftInput(transcript.trim().slice(0, 1000));
+      }
+    };
+    rec.onerror = (event) => {
+      setListening(false);
+      recognitionRef.current = null;
+      if (event.error === 'not-allowed') {
+        setAnnouncement('Permiso de micrófono denegado por el navegador.');
+      } else {
+        setAnnouncement('No se pudo capturar audio. Puedes escribir tu consulta.');
+      }
+    };
+    rec.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+      inputRef.current?.focus();
+    };
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+    }
+  }
+
+  function handleSpeakMessage(msgId: string, text: string) {
+    if (!speechOutSupported) return;
+    if (speakingMessageId === msgId) {
+      stopSpeaking();
+      setSpeakingMessageId(null);
+      return;
+    }
+    speakText(text, {
+      onStart: () => setSpeakingMessageId(msgId),
+      onEnd: () => setSpeakingMessageId((current) => (current === msgId ? null : current)),
+    });
+  }
+
   async function handleSend(customMessage?: string, selectedOpaqueHandles?: string[]) {
     const text = (customMessage ?? draftInput).trim();
     if (!text || busy) return;
@@ -106,40 +284,86 @@ export function ChatbotWidget() {
       return;
     }
 
+    if (listening) {
+      stopVoiceActivity();
+    }
+
     const seq = ++requestSeqRef.current;
+    const recentHistory = messages.slice(-6).map((m) => ({
+      role: m.role,
+      text: m.text.slice(0, 800),
+    }));
     setBusy(true);
     setDraftInput('');
     setMessages((prev) => trimEphemeralWindow([...prev, { id: `u-${seq}`, role: 'user', text }]));
 
+    const shouldUseStructuredTurn =
+      isAuthenticated &&
+      (Boolean(selectedOpaqueHandles?.length) ||
+        (uiProfile === 'PATIENT' && /\b(reservar|borrador|cancelar\s+mi\s+cita)\b/i.test(text)));
+
     try {
-      const resp = await postChatbotTurn({
-        message: text,
-        locale,
-        externalProviderOptIn: optIn,
-        selectedOpaqueHandles,
-      });
-      if (seq !== requestSeqRef.current) return; // Discard late response
-      setMessages((prev) =>
-        trimEphemeralWindow([
-          ...prev,
-          {
-            id: `a-${seq}`,
-            role: 'assistant',
-            text: resp.message,
-            operationalMode: resp.operationalMode,
-            clinicalRefusal: resp.clinicalRefusal,
-            fallbackActivated: resp.fallbackActivated,
-            procedureSource: resp.procedureSource,
-            traditionalFormLinks: resp.traditionalFormLinks,
-            authoritativeResult: resp.authoritativeResult,
-            pendingDraft: resp.pendingDraft,
-          },
-        ]),
-      );
-      if (resp.pendingDraft) {
-        setActiveDraft(resp.pendingDraft);
+      if (shouldUseStructuredTurn) {
+        const resp = await postChatbotTurn({
+          message: text,
+          locale,
+          externalProviderOptIn: optIn,
+          selectedOpaqueHandles,
+        });
+        if (seq !== requestSeqRef.current) return;
+        const msgId = `a-${seq}`;
+        setMessages((prev) =>
+          trimEphemeralWindow([
+            ...prev,
+            {
+              id: msgId,
+              role: 'assistant',
+              text: resp.message,
+              operationalMode: resp.operationalMode,
+              clinicalRefusal: resp.clinicalRefusal,
+              fallbackActivated: resp.fallbackActivated,
+              procedureSource: resp.procedureSource,
+              traditionalFormLinks: resp.traditionalFormLinks,
+              authoritativeResult: resp.authoritativeResult,
+              pendingDraft: resp.pendingDraft,
+            },
+          ]),
+        );
+        if (resp.pendingDraft) {
+          setActiveDraft(resp.pendingDraft);
+        }
+        setAnnouncement(`Respuesta del asistente: ${resp.message}`);
+        if (autoSpeak && speechOutSupported) {
+          handleSpeakMessage(msgId, resp.message);
+        }
+      } else {
+        const resp = await postChatbotAssist({
+          message: text,
+          locale,
+          currentRoute: location.pathname || '/',
+          history: recentHistory,
+        });
+        if (seq !== requestSeqRef.current) return;
+        const msgId = `a-${seq}`;
+        setMessages((prev) =>
+          trimEphemeralWindow([
+            ...prev,
+            {
+              id: msgId,
+              role: 'assistant',
+              text: resp.replyText,
+              operationalMode: resp.operationalMode,
+              clinicalRefusal: resp.clinicalRefusal,
+              fallbackActivated: resp.fallbackActivated,
+              traditionalFormLinks: resp.suggestedLinks,
+            },
+          ]),
+        );
+        setAnnouncement(`Respuesta del asistente: ${resp.replyText}`);
+        if (autoSpeak && speechOutSupported) {
+          handleSpeakMessage(msgId, resp.replyText);
+        }
       }
-      setAnnouncement(`Respuesta del asistente: ${resp.message}`);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       const errMsg = err instanceof Error ? err.message : 'Error comunicando con el asistente.';
@@ -231,6 +455,7 @@ export function ChatbotWidget() {
 
   async function handleClear() {
     const seq = ++requestSeqRef.current;
+    stopVoiceActivity();
     setBusy(false);
     setDraftInput('');
     setMessages([]);
@@ -251,7 +476,7 @@ export function ChatbotWidget() {
   return (
     <aside
       aria-label="Asistente Virtual Administrativo HRA"
-      className="fixed right-4 bottom-4 z-40"
+      className="hra-chatbot fixed right-4 bottom-4 z-40"
     >
       {open && (
         <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
@@ -290,7 +515,7 @@ export function ChatbotWidget() {
             <div>
               <h2 className="text-sm font-bold">Asistente Administrativo HRA</h2>
               <p className="text-xs text-sky-100">
-                Solo orientación administrativa · Sin diagnóstico
+                {profileMeta.badge} · Aislado por rol · Sin diagnóstico
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -321,6 +546,24 @@ export function ChatbotWidget() {
           </header>
 
           <div className="flex-1 space-y-3 overflow-y-auto p-3 text-sm">
+            <div className="rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs text-slate-900">
+              <p className="font-semibold text-sky-950">{profileMeta.badge}</p>
+              <p className="mt-0.5 text-slate-800">{profileMeta.hint}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {profileMeta.prompts.map((promptText) => (
+                  <button
+                    key={promptText}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSend(promptText)}
+                    className="min-h-9 rounded-md border border-sky-800 bg-white px-2.5 py-1 text-left text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50"
+                  >
+                    {promptText}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {faq && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-800">
                 <p className="font-semibold text-slate-900">Guía FAQ curada del prototipo</p>
@@ -445,6 +688,18 @@ export function ChatbotWidget() {
                     ))}
                   </div>
                 )}
+
+                {msg.role === 'assistant' && speechOutSupported && (
+                  <div className="mt-2 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => handleSpeakMessage(msg.id, msg.text)}
+                      className="min-h-9 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-900 hover:bg-slate-200"
+                    >
+                      {speakingMessageId === msg.id ? 'Detener audio' : 'Escuchar respuesta'}
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
 
@@ -496,66 +751,104 @@ export function ChatbotWidget() {
           </div>
 
           <footer className="border-t border-slate-200 bg-slate-50 p-3">
-            {!isAuthenticated ? (
-              <p className="text-xs text-slate-700">
-                Inicie sesión en el portal HRA para consultar especialidades, cupos o gestionar sus
-                citas.{' '}
+            {!isAuthenticated && (
+              <p className="mb-2 text-xs text-slate-700">
+                Orientación disponible sin sesión. Para citas o paneles privados:{' '}
                 <Link to="/login" className="font-semibold text-sky-900 underline">
                   Ir a Iniciar sesión
                 </Link>
               </p>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSend();
-                }}
-                className="space-y-2"
-              >
-                <label className="flex items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={optIn}
-                    onChange={(e) => setOptIn(e.target.checked)}
-                    className="h-4 w-4"
-                  />
-                  <span>
-                    Acepto el aviso de privacidad administrativa (sin datos clínicos ni DNI).
-                  </span>
-                </label>
-                <div className="flex gap-2">
-                  <label htmlFor="chatbot-message-input" className="sr-only">
-                    Consulta administrativa
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSend();
+              }}
+              className="space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {isAuthenticated && (
+                  <label className="flex items-center gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={optIn}
+                      onChange={(e) => setOptIn(e.target.checked)}
+                      className="h-4 w-4"
+                    />
+                    <span>Privacidad administrativa (sin datos clínicos ni DNI).</span>
                   </label>
-                  <input
-                    id="chatbot-message-input"
-                    ref={inputRef}
-                    type="text"
-                    maxLength={1000}
-                    value={draftInput}
-                    onChange={(e) => setDraftInput(e.target.value)}
-                    placeholder="Ej.: Ver especialidades disponibles"
-                    className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy || !draftInput.trim()}
-                    className="min-h-11 rounded-md bg-sky-900 px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                  >
-                    Enviar
-                  </button>
-                </div>
-                <div className="flex justify-end">
+                )}
+                {speechOutSupported && (
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={autoSpeak}
+                      onChange={(e) => {
+                        setAutoSpeak(e.target.checked);
+                        if (!e.target.checked) {
+                          stopSpeaking();
+                          setSpeakingMessageId(null);
+                        }
+                      }}
+                      className="h-4 w-4"
+                    />
+                    <span>Leer respuestas en voz alta</span>
+                  </label>
+                )}
+              </div>
+              {listening && (
+                <p className="text-xs font-semibold text-rose-800" role="status">
+                  Escuchando por micrófono... habla con claridad y detén o envía cuando termines.
+                </p>
+              )}
+              <div className="flex gap-1.5">
+                <label htmlFor="chatbot-message-input" className="sr-only">
+                  Consulta administrativa
+                </label>
+                <input
+                  id="chatbot-message-input"
+                  ref={inputRef}
+                  type="text"
+                  maxLength={1000}
+                  value={draftInput}
+                  onChange={(e) => setDraftInput(e.target.value)}
+                  placeholder={profileMeta.placeholder}
+                  className="min-h-11 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+                {speechInSupported && (
                   <button
                     type="button"
-                    onClick={() => void handleClear()}
-                    className="min-h-9 text-xs font-semibold text-slate-700 underline"
+                    disabled={busy}
+                    onClick={toggleVoiceInput}
+                    aria-pressed={listening}
+                    aria-label={listening ? 'Detener dictado por voz' : 'Voz: hablar por micrófono'}
+                    className={`min-h-11 rounded-md border px-3 py-2 text-xs font-semibold ${
+                      listening
+                        ? 'border-rose-800 bg-rose-800 text-white'
+                        : 'border-sky-900 bg-white text-sky-950 hover:bg-sky-50'
+                    } disabled:opacity-50`}
                   >
-                    Limpiar conversación
+                    {listening ? 'Detener' : 'Voz'}
                   </button>
-                </div>
-              </form>
-            )}
+                )}
+                <button
+                  type="submit"
+                  disabled={busy || !draftInput.trim()}
+                  className="min-h-11 rounded-md bg-sky-900 px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  Enviar
+                </button>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void handleClear()}
+                  className="min-h-9 text-xs font-semibold text-slate-700 underline"
+                >
+                  Limpiar conversación
+                </button>
+              </div>
+            </form>
           </footer>
         </section>
       )}
