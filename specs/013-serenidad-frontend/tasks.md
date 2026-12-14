@@ -44,6 +44,10 @@ Incrementos: especificación; sistema visual y acceso; paciente/operación; vali
 
 ## Evidence
 
+### Incremento visual solicitado: fondo de landing saturado
+
+- [x] T011 Aplicar fondo esmeralda/turquesa con malla de gradientes, compatible con arte 3D y tarjetas marfil, limitado a inicio; comprobar contraste, reflujo y compilación. Referencia de diseño consultada: https://meshsvg.com/gradients/teal/ (Deep Sea / Tidal Glass). CSS local adaptado a la identidad HRA; no se incorporan imágenes remotas. Verificación: 2/2 pruebas de landing aprobadas (smoke y Serenidad public access), axe/reflujo a 320/390/768/1440 px, build de frontend, ESLint y Prettier aprobados; captura real revisada.
+
 - Checklist de especificación: 8/8 satisfechos antes de implementar.
 - Tipado de frontend y pruebas nuevas con configuración aislada: aprobado. Tipado global: aprobado en la repetición final, tras estabilizarse cambios concurrentes ajenos del asistente.
 - ESLint y Prettier globales: aprobados en la repetición final.

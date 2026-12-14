@@ -522,6 +522,115 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+/* Saturated mesh direction adapted from meshsvg.com/gradients/teal/.
+   Local CSS keeps the background independent of third-party image requests. */
+.hra-main:has(> .hra-landing) {
+  max-width: none;
+  background: #043d38;
+  background-image:
+    radial-gradient(ellipse at 91% 7%, #00bb9b99 0, transparent 43%),
+    radial-gradient(ellipse at 3% 63%, #007d7480 0, transparent 44%),
+    radial-gradient(ellipse at 78% 100%, #12bc814d 0, transparent 47%),
+    linear-gradient(135deg, #042f2e 0%, #075b50 49%, #034b45 100%);
+}
+.hra-landing {
+  position: relative;
+  isolation: isolate;
+  max-width: 1416px;
+  margin: 0 auto;
+  color: #f4fcf7;
+}
+.hra-landing::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(#a3ffdc08 1px, transparent 1px),
+    linear-gradient(90deg, #a3ffdc08 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: linear-gradient(transparent, #0008 35%, transparent 80%);
+}
+.hra-landing > .hra-hero > div:first-child {
+  position: relative;
+  padding: 26px;
+  border-radius: 28px;
+  background: #033f3bea;
+  border: 1px solid #8cffe526;
+  box-shadow: 0 20px 55px #001e1b18;
+}
+.hra-landing .hra-eyebrow {
+  color: #afffe0;
+}
+.hra-landing .hra-hero h1 {
+  color: #fffef4;
+}
+.hra-landing .hra-hero h1 em {
+  color: #9affd4;
+}
+.hra-landing .hra-hero-description,
+.hra-landing .hra-hero-proof {
+  color: #dcf6e9;
+}
+.hra-landing .hra-hero-actions .hra-button {
+  background: #b1ffcf;
+  color: #073d33;
+  border-color: #c2ffe0;
+  box-shadow: 0 5px 25px #50f5b522;
+}
+.hra-landing .hra-hero-actions .hra-button:hover {
+  background: #d1ffe4;
+}
+.hra-landing .hra-hero-actions .hra-button-secondary {
+  border-color: #b6d7c9;
+  background: #f7fcf8;
+  color: #075b56;
+}
+.hra-landing .hra-hero-art {
+  padding: 20px;
+  border-radius: 46px;
+  border: 1px solid #baffdf55;
+  background: linear-gradient(145deg, #d3ffe52b, #5affb710 58%, #002f2a18);
+  box-shadow:
+    inset 0 1px 0 #e5fff033,
+    0 30px 90px #001f2840;
+}
+.hra-landing .hra-hero-art::before {
+  inset: 9%;
+  background: radial-gradient(ellipse, #a8ffd799, #13bc8d33 48%, transparent 70%);
+}
+.hra-landing .hra-hero-art img {
+  border-radius: 30px;
+  box-shadow: 0 24px 65px -22px #001f2b70;
+}
+.hra-landing .hra-service-card {
+  color: #173c38;
+  background: #fffef8;
+  border-color: #dcf7e5;
+  box-shadow: 0 16px 40px #002c251f;
+}
+.hra-landing .hra-service-card > .hra-icon {
+  color: #fff;
+  background: linear-gradient(145deg, #087f78, #075b56);
+  box-shadow: 0 5px 14px #087f7826;
+}
+.hra-landing .hra-home-guide {
+  padding: 28px;
+  border: 1px solid #8cffe526;
+  border-radius: 24px;
+  background: #033f3bea;
+}
+.hra-landing .hra-home-guide h2,
+.hra-landing .hra-home-guide strong {
+  color: #fffef4;
+}
+.hra-landing .hra-home-guide li {
+  color: #dcf6e9;
+}
+.hra-landing .hra-home-guide li::before {
+  color: #9affd4;
+}
 .hra-hero {
   display: grid;
   grid-template-columns: 1.02fr 1fr;

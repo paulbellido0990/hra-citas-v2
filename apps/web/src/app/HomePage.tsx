@@ -15,7 +15,7 @@ export function HomePage() {
         ? '/admin/account-access'
         : '/login';
   return (
-    <section aria-labelledby="shell-home-heading">
+    <section aria-labelledby="shell-home-heading" className="hra-landing">
       <div className="hra-hero">
         <div>
           <span className="hra-eyebrow">TU ATENCIÓN, MÁS CERCA</span>
