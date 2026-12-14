@@ -8,27 +8,27 @@
 
 ## Phase 2: Foundational
 
-- [ ] T002 Incorporar arte de Stitch y fuentes locales en `apps/web/public/art/` y `apps/web/public/fonts/`.
-- [ ] T003 Implementar tokens y componentes reutilizables en `apps/web/src/index.css` y `apps/web/src/shared/ui/`.
+- [x] T002 Incorporar arte de Stitch y fuentes locales en `apps/web/public/art/` y `apps/web/public/fonts/`.
+- [x] T003 Implementar tokens y componentes reutilizables en `apps/web/src/index.css` y `apps/web/src/shared/ui/`.
 
 ## Phase 3: US1 Acceso
 
-- [ ] T004 [US1] Implementar bienvenida, composición de acceso y formularios actuales en `apps/web/src/app/` y `apps/web/src/features/auth/`, manteniendo DNI/Turnstile y tokens.
+- [x] T004 [US1] Implementar bienvenida, composición de acceso y formularios actuales en `apps/web/src/app/` y `apps/web/src/features/auth/`, manteniendo DNI/Turnstile y tokens.
 
 ## Phase 4: US2 Paciente
 
-- [ ] T005 [US2] Adaptar portal, disponibilidad, reserva, ticket, perfil y referencias en `apps/web/src/features/`, preservando contratos y confirmaciones.
+- [x] T005 [US2] Adaptar portal, disponibilidad, reserva, ticket, perfil y referencias en `apps/web/src/features/`, preservando contratos y confirmaciones.
 
 ## Phase 5: US3 Operación
 
-- [ ] T006 [US3] Implementar navegación por rol/capacidad en `apps/web/src/app/Layout.tsx`; representar `NavigationItem` y `RoutePresentation` de `data-model.md`.
-- [ ] T007 [US3] Unificar controles, tablas y superficies de todos los módulos operativos en `apps/web/src/features/` sin cambiar lógica.
+- [x] T006 [US3] Implementar navegación por rol/capacidad en `apps/web/src/app/Layout.tsx`; representar `NavigationItem` y `RoutePresentation` de `data-model.md`.
+- [x] T007 [US3] Unificar controles, tablas y superficies de todos los módulos operativos en `apps/web/src/features/` sin cambiar lógica.
 
 ## Phase 6: US4 Validación y cierre
 
-- [ ] T008 [US4] Añadir pruebas de vistas, teclado, registro opcional y permisos en `apps/web/tests/e2e/serenidad.spec.ts`.
-- [ ] T009 [US4] Verificar tipado, build, lint, pruebas de presentación y regresión disponible; corregir hallazgos y registrar evidencia aquí.
-- [ ] T010 Publicar commits de la rama y entregar resumen verificable sin desplegar a producción.
+- [x] T008 [US4] Añadir pruebas de vistas, teclado, registro opcional y permisos en `apps/web/tests/e2e/serenidad.spec.ts`.
+- [x] T009 [US4] Verificar tipado, build, lint, pruebas de presentación y regresión disponible; corregir hallazgos y registrar evidencia aquí.
+- [x] T010 Publicar commits de la rama y entregar resumen verificable sin desplegar a producción.
 
 ## Dependencies
 
@@ -44,4 +44,13 @@ Incrementos: especificación; sistema visual y acceso; paciente/operación; vali
 
 ## Evidence
 
-Pendiente de ejecución.
+- Checklist de especificación: 8/8 satisfechos antes de implementar.
+- Tipado de frontend y pruebas nuevas con configuración aislada: aprobado. Tipado global: aprobado en la repetición final, tras estabilizarse cambios concurrentes ajenos del asistente.
+- ESLint y Prettier globales: aprobados en la repetición final.
+- Compilación global (API y Vite del frontend): aprobada en la repetición final; aviso de bundle inicial superior a 500 kB, sin error de compilación.
+- Playwright: **24/24 aprobadas** en una ejecución conjunta (2.7 minutos), incluyendo `serenidad`, `smoke`, `shell-and-httpclient`, `role-navigation`, programación, citas, referencias, portal, notificaciones, reportes y asistente. Se usaron respuestas controladas y bases de laboratorio sintéticas, sin consultas externas reales.
+- Reflujo y axe en vistas representativas a 320/390/768/1440 px; foco al navegar, menú móvil, movimiento reducido, campos, confirmación e idempotencia de reserva y ticket verificados. No se afirma certificación completa WCAG.
+- Capturas revisadas de bienvenida y acceso; imágenes 3D y fuentes locales cargadas.
+- Se actualizaron selectores obsoletos de pruebas para la bienvenida y los accesos actuales del portal; no se retiraron escenarios ni controles de seguridad.
+- Rama publicada y seguimiento confirmado: `origin/013-serenidad-frontend`. No se integró en main ni se desplegó a producción.
+- Los cambios concurrentes de backend, voz y lógica de asistente se conservaron fuera de estos commits. Del widget se registra únicamente la clase de presentación del contenedor.
