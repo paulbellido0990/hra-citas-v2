@@ -48,16 +48,21 @@ export type EligibilitySnapshotInput = {
     | undefined;
   mechanism:
     { enabled: boolean; code_contract_version: string; activated_from: Date | null } | undefined;
+  allowRealEmails?: boolean;
 };
+
+const SYNTHETIC_RECIPIENT_RE = /^[^\s@<>]+@synthetic\.hra\.local$/;
+const REAL_RECIPIENT_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 /** Single source of truth for current account, contact, link, consent epoch and mechanism validity. */
 export function evaluateCurrentEligibility(input: EligibilitySnapshotInput): NotificationReason {
   if (!input.account || input.account.status !== 'ACTIVE' || !input.hasPatientRole)
     return 'ACCOUNT_INELIGIBLE';
+  const emailPattern = input.allowRealEmails ? REAL_RECIPIENT_RE : SYNTHETIC_RECIPIENT_RE;
   if (
     !input.account.verified_at ||
     input.account.email !== input.recipientEmail ||
-    !/^[^\s@<>]+@synthetic\.hra\.local$/.test(input.account.email)
+    !emailPattern.test(input.account.email)
   )
     return 'CONTACT_CHANGED';
   if (!input.linkSynthetic) return 'LINK_CHANGED';
@@ -84,6 +89,7 @@ export async function lockAndCheckNotification(
   r: NotificationResourceSession,
   notificationId: string,
   secret: string,
+  allowRealEmails = false,
 ): Promise<CheckedEligibility> {
   const c = r.client;
   const candidate = await c.query<LockedNotification>(
@@ -179,6 +185,7 @@ export async function lockAndCheckNotification(
     expectedConsentEventId: n.consent_event_id,
     consent: consent.rows[0],
     mechanism: mechanism.rows[0],
+    allowRealEmails,
   });
   const digests =
     reason === 'NONE'

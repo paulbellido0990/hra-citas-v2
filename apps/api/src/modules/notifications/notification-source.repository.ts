@@ -51,6 +51,7 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
       referralId: string,
       appointmentId: string,
     ) => Promise<boolean>,
+    private readonly allowRealEmails = false,
   ) {}
   async capture(context: SourceCaptureContext, sourceEventId: string): Promise<void> {
     try {
@@ -113,12 +114,14 @@ export class NotificationSourceRepository implements NotificationSourceCapturePo
     }
     const kind = kinds[row.kind];
     if (!kind) return;
+    const emailRe = this.allowRealEmails
+      ? /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/
+      : /^[^\s@<>]+@synthetic\.hra\.local$/;
     let reason: NotificationReason = 'NONE';
     if (kind === 'IMPACT' && row.impactResolved) reason = 'EVENT_OBSOLETE';
     else if (!row.linkId || !row.accountId) reason = 'LINK_CHANGED';
     else if (!row.active || !row.patientRole || !row.synthetic) reason = 'ACCOUNT_INELIGIBLE';
-    else if (!row.verified || !row.email || !/^[^\s@<>]+@synthetic\.hra\.local$/.test(row.email))
-      reason = 'CONTACT_CHANGED';
+    else if (!row.verified || !row.email || !emailRe.test(row.email)) reason = 'CONTACT_CHANGED';
     else if (
       !row.granted ||
       !row.eventGranted ||

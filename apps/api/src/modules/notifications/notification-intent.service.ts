@@ -14,6 +14,7 @@ export class NotificationIntentService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly evidence?: NotificationEvidenceRepository,
+    private readonly allowRealEmails = false,
   ) {}
 
   async materializeSource(sourceId: string) {
@@ -153,6 +154,7 @@ export class NotificationIntentService {
         expectedConsentEventId: notice.consent_event_id,
         consent,
         mechanism,
+        allowRealEmails: this.allowRealEmails,
       });
       if (reason === 'NONE') return { suppressed: false, reason: 'NONE' };
       await tx.$executeRaw`
