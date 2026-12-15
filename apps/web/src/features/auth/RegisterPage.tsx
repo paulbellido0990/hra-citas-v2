@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
+import { HraAuthMascot, type MascotMode } from '../../shared/ui/HraAuthMascot';
 
 export function registrationError(error: unknown): string {
   if (error instanceof ApiClientError) {
@@ -63,7 +64,9 @@ export function RegisterPage() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [emailInput, setEmailInput] = useState('');
+  const [emailFocused, setEmailFocused] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
+  const [passwordFocused, setPasswordFocused] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState('');
   const [dniInput, setDniInput] = useState('');
@@ -300,16 +303,28 @@ export function RegisterPage() {
     }
   }
 
+  const mascotMode: MascotMode = passwordFocused
+    ? showPassword
+      ? 'peek'
+      : 'password'
+    : emailFocused
+      ? 'email'
+      : 'idle';
+  const lookProgress = Math.min(1, emailInput.length / 28);
+
   return (
-    <section aria-labelledby="register-title" className="mx-auto max-w-lg space-y-4">
-      <h1 id="register-title" className="text-2xl font-bold">
-        Crear cuenta
-      </h1>
-      <p>
-        {config.allowRealEmails
-          ? 'Usa tu correo electrónico personal para recibir el enlace de verificación. El registro digital no vincula historias ni registros hospitalarios.'
-          : 'Usa un correo sintético autorizado. El registro no vincula historias ni registros hospitalarios.'}
-      </p>
+    <section aria-labelledby="register-title" className="mx-auto max-w-lg space-y-5">
+      <HraAuthMascot mode={mascotMode} lookProgress={lookProgress} />
+      <div className="text-center">
+        <h1 id="register-title" className="text-2xl font-bold text-[#073b35]">
+          Crear cuenta
+        </h1>
+        <p className="mt-1 text-sm text-[#40594e]">
+          {config.allowRealEmails
+            ? 'Usa tu correo electrónico personal para recibir el enlace de verificación. El registro digital no vincula historias ni registros hospitalarios.'
+            : 'Usa un correo sintético autorizado. El registro no vincula historias ni registros hospitalarios.'}
+        </p>
+      </div>
 
       {config.dniAutofillEnabled && config.turnstileSiteKey && (
         <fieldset className="space-y-3 rounded border border-slate-400 bg-slate-50 p-4">
@@ -378,6 +393,8 @@ export function RegisterPage() {
             maxLength={254}
             value={emailInput}
             onChange={(event) => setEmailInput(event.target.value)}
+            onFocus={() => setEmailFocused(true)}
+            onBlur={() => setEmailFocused(false)}
             required
           />
         </label>
@@ -396,11 +413,14 @@ export function RegisterPage() {
               maxLength={128}
               value={passwordInput}
               onChange={(event) => setPasswordInput(event.target.value)}
+              onFocus={() => setPasswordFocused(true)}
+              onBlur={() => setPasswordFocused(false)}
               aria-describedby="password-help"
               required
             />
             <button
               type="button"
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
               className="absolute top-1/2 right-2 inline-flex min-h-9 -translate-y-1/2 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#075b56] transition hover:bg-[#edf3eb] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#075b56]"
@@ -458,7 +478,7 @@ export function RegisterPage() {
           </div>
         )}
 
-        <button className={buttonClass} disabled={busy}>
+        <button className={`${buttonClass} hra-button-pill`} disabled={busy}>
           Solicitar registro
         </button>
       </form>

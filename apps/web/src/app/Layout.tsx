@@ -327,13 +327,23 @@ export function Layout() {
           {accessPage ? (
             <div className="hra-auth-layout">
               <aside className="hra-auth-story" aria-label="Orientación para el acceso">
-                <span className="hra-eyebrow">{access.eyebrow}</span>
+                <div className="hra-auth-story-top">
+                  <span className="hra-auth-story-badge">
+                    <Icon name="shield" />
+                    Acceso seguro
+                  </span>
+                  <span className="hra-eyebrow">{access.eyebrow}</span>
+                </div>
                 <h2>{access.title}</h2>
                 <p>{access.description}</p>
-                <img src="/art/calendar-3d.png" width="320" height="320" alt="" />
+                <div className="hra-auth-art-wrap" aria-hidden="true">
+                  <img src="/art/calendar-3d.png" width="320" height="320" alt="" />
+                </div>
                 <ol>
                   {access.steps.map((step) => (
-                    <li key={step}>{step}</li>
+                    <li key={step}>
+                      <span>{step}</span>
+                    </li>
                   ))}
                 </ol>
               </aside>
