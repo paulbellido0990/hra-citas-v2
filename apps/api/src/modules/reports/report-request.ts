@@ -56,7 +56,9 @@ function reportAction(req: Request): Action | undefined {
     return 'REPORT_EXPORTED';
   if (
     (req.method === 'GET' || req.method === 'HEAD') &&
-    /^\/admin\/reports\/(?:(appointments|referrals)|[^/]+\/filters\/[^/]+)\/?$/i.test(req.path)
+    /^\/admin\/reports\/(?:(appointments|referrals|analytics)|[^/]+\/filters\/[^/]+)\/?$/i.test(
+      req.path,
+    )
   )
     return 'REPORT_QUERIED';
 }
