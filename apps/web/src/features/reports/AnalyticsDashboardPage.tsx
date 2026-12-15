@@ -146,9 +146,10 @@ const MODALITY_META: Record<'SIS' | 'PARTICULAR' | 'REFERRED', { label: string; 
 };
 
 const CHANNEL_LABELS: Record<string, string> = {
+  OWN: 'Portal paciente',
+  ASSISTED: 'Admisión HRA',
   SELF_SERVICE: 'Portal paciente',
   ADMISSION_ASSISTED: 'Admisión HRA',
-  REFERRAL_PROGRAMMING: 'Referencia asistida',
 };
 
 function formatShortDate(isoDate: string): string {
