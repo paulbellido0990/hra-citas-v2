@@ -1,4 +1,10 @@
 export function routePresentation(path: string) {
+  if (path.includes('/reportes/estadisticas'))
+    return {
+      section: 'Estadísticas y predicciones',
+      description:
+        'Indicadores en tiempo real, personas con citas reservadas, ocupación y proyección de demanda.',
+    };
   if (path.includes('/reportes/'))
     return {
       section: 'Reportes y seguimiento',
