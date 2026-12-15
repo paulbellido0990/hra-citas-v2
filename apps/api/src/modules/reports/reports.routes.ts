@@ -234,7 +234,7 @@ export function createReportsRouter(
               reportVariant: 'REPORT',
               reportFamily: 'appointments',
               reportCount: analytics.kpis.totalBookings,
-              reportFilterFields: Object.keys(filters),
+              reportFilterFields: filters.specialty ? ['specialty'] : [],
             },
           };
         },
