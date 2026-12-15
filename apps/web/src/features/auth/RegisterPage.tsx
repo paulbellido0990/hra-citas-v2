@@ -422,7 +422,8 @@ export function RegisterPage() {
               type="button"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              aria-label={showPassword ? 'Ocultar clave' : 'Mostrar clave'}
+              aria-pressed={showPassword}
               className="absolute top-1/2 right-2 inline-flex min-h-9 -translate-y-1/2 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#075b56] transition hover:bg-[#edf3eb] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#075b56]"
             >
               {showPassword ? 'Ocultar' : 'Mostrar'}
@@ -493,7 +494,7 @@ export function RegisterPage() {
           Verificar mi contacto
         </Link>
         <Link to="/login" className="inline-flex min-h-11 items-center text-sky-900 underline">
-          Ya tengo cuenta · Iniciar sesión
+          Ya tengo cuenta · Acceder
         </Link>
       </div>
     </section>
