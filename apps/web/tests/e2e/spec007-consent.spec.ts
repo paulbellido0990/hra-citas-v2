@@ -50,6 +50,7 @@ test.describe('SPEC-007 Consentimiento opt-in con capacidad DEMO (T033)', () => 
       await expect(activeSection.getByText(/Revisión 2/i)).toBeVisible();
 
       // Verify profile/session remain intact and assistance section remains separate
+      await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
       await expect(page.getByText(f.recordA.hraHistoryCode)).toBeVisible();
       await expect(activeSection.getByText(/recuperación de cuenta/i)).toBeVisible();
       await expect(activeSection.getByText(/conformidades puntuales/i)).toBeVisible();

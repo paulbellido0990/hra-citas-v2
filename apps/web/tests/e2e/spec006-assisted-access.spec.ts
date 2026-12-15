@@ -35,9 +35,10 @@ test.describe('SPEC-006 Acceso asistido acotado y conformidades diferenciadas (E
       await signInPortalBrowser(page, f.pacienteA.cookie);
       await page.goto('/mi-portal');
 
-      const assistanceSection = page.getByRole('region', {
-        name: /Conformidades puntuales de atención asistida/i,
-      });
+      await page.getByText('Conformidades puntuales de atención asistida', { exact: true }).click();
+      const assistanceSection = page
+        .locator('details')
+        .filter({ hasText: 'Conformidades puntuales de atención asistida' });
       await expect(assistanceSection).toBeVisible();
       await expect(
         assistanceSection.getByText(/independientes de tus preferencias de notificaciones/i),

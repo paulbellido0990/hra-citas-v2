@@ -102,7 +102,7 @@ export function VerifyContactPage() {
       </p>
       <div className="flex flex-wrap gap-x-5">
         <Link to="/login" className="inline-flex min-h-11 items-center text-sky-900 underline">
-          Ir a iniciar sesión
+          Acceder a mi cuenta
         </Link>
         <Link to="/register" className="inline-flex min-h-11 items-center text-sky-900 underline">
           Crear cuenta

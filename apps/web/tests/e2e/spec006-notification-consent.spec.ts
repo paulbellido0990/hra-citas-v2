@@ -56,6 +56,7 @@ test.describe('SPEC-006 Consentimiento opt-in de notificaciones (E2E-006-02, T03
 
       // Reload confirms revoked state and session/profile still intact
       await page.reload();
+      await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
       await expect(page.getByText(f.recordA.hraHistoryCode)).toBeVisible();
       await expect(
         page
