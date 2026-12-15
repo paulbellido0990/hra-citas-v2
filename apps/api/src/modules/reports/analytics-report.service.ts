@@ -273,195 +273,89 @@ export async function analyticsReport(
   const fromDate = addDaysIso(todayLima, -lookbackDays);
   const toDate = addDaysIso(todayLima, lookaheadDays);
 
-  const [
-    catalogRes,
-    infraRes,
-    kpiRes,
-    dailyRes,
-    specialtyRes,
-    modalityRes,
-    channelRes,
-    physicianRes,
-    bookingsRes,
-  ] = await Promise.all([
-    sql.query<{ code: string; name: string }>(
-      `SELECT code, name
-       FROM specialties
-       WHERE establishment_id=$1::uuid AND is_synthetic AND is_active
-       ORDER BY name ASC`,
-      [establishmentId],
-    ),
-    sql.query<{ specialties: number; physicians: number; rooms: number }>(
-      `SELECT
-         (SELECT count(*)::int FROM specialties WHERE establishment_id=$1::uuid AND is_synthetic AND is_active) AS specialties,
-         (SELECT count(*)::int FROM physicians WHERE establishment_id=$1::uuid AND is_active) AS physicians,
-         (SELECT count(*)::int FROM consultation_rooms WHERE establishment_id=$1::uuid AND is_synthetic AND is_active) AS rooms`,
-      [establishmentId],
-    ),
-    sql.query<{
-      totalBookings: number;
-      confirmedBookings: number;
-      attendedBookings: number;
-      cancelledBookings: number;
-      noShowBookings: number;
-      uniquePatients: number;
-      totalSlots: number;
-      bookedSlots: number;
-      openUpcomingSlots: number;
-    }>(
-      `WITH latest_appts AS (
-         SELECT a.id, a.patient_id, a.state, x.slot_id, x.local_date, sp.code AS specialty_code
-         FROM appointments a
-         JOIN hospital_records p ON p.id=a.patient_id
-         JOIN LATERAL (
-           SELECT x.slot_id, x.local_date, x.specialty_id
-           FROM appointment_assignments x
-           WHERE x.appointment_id=a.id
-           ORDER BY x.ordinal DESC
-           LIMIT 1
-         ) x ON true
-         JOIN availability_slots slot ON slot.id=x.slot_id
-         JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
-         JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
-         WHERE x.local_date BETWEEN $2::date AND $3::date
-           AND ($4::text IS NULL OR sp.code=$4)
-       ),
-       window_slots AS (
-         SELECT v.id, v.starts_at,
-           EXISTS (
-             SELECT 1 FROM appointment_occupancies o
-             JOIN appointments a ON a.id=o.appointment_id AND a.state IN ('CONFIRMED','ATTENDED')
-             WHERE o.slot_id=v.id
-           ) AS is_booked,
-           EXISTS (
-             SELECT 1 FROM slot_suppressions sup WHERE sup.slot_id=v.id
-           ) AS is_suppressed
-         FROM availability_slots v
-         JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
-         JOIN specialties sp ON sp.id=v.specialty_id AND sp.establishment_id=$1::uuid
-         WHERE (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
-           AND ($4::text IS NULL OR sp.code=$4)
-       )
-       SELECT
-         (SELECT count(*)::int FROM latest_appts) AS "totalBookings",
-         (SELECT count(*)::int FROM latest_appts WHERE state='CONFIRMED') AS "confirmedBookings",
-         (SELECT count(*)::int FROM latest_appts WHERE state='ATTENDED') AS "attendedBookings",
-         (SELECT count(*)::int FROM latest_appts WHERE state='CANCELLED') AS "cancelledBookings",
-         (SELECT count(*)::int FROM latest_appts WHERE state='NO_SHOW') AS "noShowBookings",
-         (SELECT count(DISTINCT patient_id)::int FROM latest_appts) AS "uniquePatients",
-         (SELECT count(*)::int FROM window_slots WHERE NOT is_suppressed) AS "totalSlots",
-         (SELECT count(*)::int FROM window_slots WHERE is_booked) AS "bookedSlots",
-         (SELECT count(*)::int FROM window_slots WHERE NOT is_suppressed AND NOT is_booked AND starts_at > $5::timestamptz) AS "openUpcomingSlots"`,
-      [establishmentId, fromDate, toDate, specialtyCode, sql.cut],
-    ),
-    sql.query<{
-      date: string;
-      total: number;
-      confirmed: number;
-      attended: number;
-      cancelled: number;
-      openSlots: number;
-    }>(
-      `WITH cal AS (
-         SELECT generate_series($2::date, $3::date, interval '1 day')::date AS d
-       ),
-       appts AS (
-         SELECT x.local_date AS d, a.state
-         FROM appointments a
-         JOIN LATERAL (
-           SELECT x.slot_id, x.local_date, x.specialty_id
-           FROM appointment_assignments x
-           WHERE x.appointment_id=a.id
-           ORDER BY x.ordinal DESC
-           LIMIT 1
-         ) x ON true
-         JOIN availability_slots slot ON slot.id=x.slot_id
-         JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
-         JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
-         WHERE x.local_date BETWEEN $2::date AND $3::date
-           AND ($4::text IS NULL OR sp.code=$4)
-       ),
-       open_by_day AS (
-         SELECT (v.starts_at AT TIME ZONE 'America/Lima')::date AS d, count(*)::int AS open_slots
-         FROM availability_slots v
-         JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
-         JOIN specialties sp ON sp.id=v.specialty_id AND sp.establishment_id=$1::uuid
-         LEFT JOIN slot_suppressions sup ON sup.slot_id=v.id
-         LEFT JOIN appointment_occupancies o ON o.slot_id=v.id
-         WHERE sup.slot_id IS NULL AND o.slot_id IS NULL
-           AND (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
-           AND ($4::text IS NULL OR sp.code=$4)
-         GROUP BY 1
-       )
-       SELECT
-         cal.d::text AS date,
-         count(appts.d)::int AS total,
-         count(*) FILTER (WHERE appts.state='CONFIRMED')::int AS confirmed,
-         count(*) FILTER (WHERE appts.state='ATTENDED')::int AS attended,
-         count(*) FILTER (WHERE appts.state='CANCELLED')::int AS cancelled,
-         coalesce(max(open_by_day.open_slots), 0)::int AS "openSlots"
-       FROM cal
-       LEFT JOIN appts ON appts.d = cal.d
-       LEFT JOIN open_by_day ON open_by_day.d = cal.d
-       GROUP BY cal.d
-       ORDER BY cal.d ASC`,
-      [establishmentId, fromDate, toDate, specialtyCode],
-    ),
-    sql.query<{
-      code: string;
-      name: string;
-      totalBookings: number;
-      confirmed: number;
-      attended: number;
-      cancelled: number;
-      totalSlots: number;
-      openUpcomingSlots: number;
-    }>(
-      `WITH sp_appts AS (
-         SELECT x.specialty_id, a.state
-         FROM appointments a
-         JOIN LATERAL (
-           SELECT x.slot_id, x.local_date, x.specialty_id
-           FROM appointment_assignments x
-           WHERE x.appointment_id=a.id
-           ORDER BY x.ordinal DESC
-           LIMIT 1
-         ) x ON true
-         JOIN availability_slots slot ON slot.id=x.slot_id
-         JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
-         WHERE x.local_date BETWEEN $2::date AND $3::date
-       ),
-       sp_slots AS (
-         SELECT v.specialty_id,
-           count(*) FILTER (WHERE sup.slot_id IS NULL)::int AS total_slots,
-           count(*) FILTER (WHERE sup.slot_id IS NULL AND o.slot_id IS NULL AND v.starts_at > $4::timestamptz)::int AS open_upcoming
-         FROM availability_slots v
-         JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
-         LEFT JOIN slot_suppressions sup ON sup.slot_id=v.id
-         LEFT JOIN appointment_occupancies o ON o.slot_id=v.id
-         WHERE (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
-         GROUP BY v.specialty_id
-       )
-       SELECT
-         sp.code,
-         sp.name,
-         count(a.specialty_id)::int AS "totalBookings",
-         count(*) FILTER (WHERE a.state='CONFIRMED')::int AS confirmed,
-         count(*) FILTER (WHERE a.state='ATTENDED')::int AS attended,
-         count(*) FILTER (WHERE a.state='CANCELLED')::int AS cancelled,
-         coalesce(max(sl.total_slots), 0)::int AS "totalSlots",
-         coalesce(max(sl.open_upcoming), 0)::int AS "openUpcomingSlots"
-       FROM specialties sp
-       LEFT JOIN sp_appts a ON a.specialty_id = sp.id
-       LEFT JOIN sp_slots sl ON sl.specialty_id = sp.id
-       WHERE sp.establishment_id=$1::uuid AND sp.is_synthetic AND sp.is_active
-         AND ($5::text IS NULL OR sp.code=$5)
-       GROUP BY sp.id, sp.code, sp.name
-       ORDER BY "totalBookings" DESC, sp.name ASC`,
-      [establishmentId, fromDate, toDate, sql.cut, specialtyCode],
-    ),
-    sql.query<{ modality: 'SIS' | 'PARTICULAR' | 'REFERRED'; count: number }>(
-      `SELECT a.modality::text AS modality, count(*)::int AS count
+  const catalogRes = await sql.query<{ code: string; name: string }>(
+    `SELECT code, name
+     FROM specialties
+     WHERE establishment_id=$1::uuid AND is_synthetic AND is_active
+     ORDER BY name ASC`,
+    [establishmentId],
+  );
+  const infraRes = await sql.query<{ specialties: number; physicians: number; rooms: number }>(
+    `SELECT
+       (SELECT count(*)::int FROM specialties WHERE establishment_id=$1::uuid AND is_synthetic AND is_active) AS specialties,
+       (SELECT count(*)::int FROM physicians WHERE establishment_id=$1::uuid AND is_active) AS physicians,
+       (SELECT count(*)::int FROM consultation_rooms WHERE establishment_id=$1::uuid AND is_synthetic AND is_active) AS rooms`,
+    [establishmentId],
+  );
+  const kpiRes = await sql.query<{
+    totalBookings: number;
+    confirmedBookings: number;
+    attendedBookings: number;
+    cancelledBookings: number;
+    noShowBookings: number;
+    uniquePatients: number;
+    totalSlots: number;
+    bookedSlots: number;
+    openUpcomingSlots: number;
+  }>(
+    `WITH latest_appts AS (
+       SELECT a.id, a.patient_id, a.state, x.slot_id, x.local_date, sp.code AS specialty_code
+       FROM appointments a
+       JOIN hospital_records p ON p.id=a.patient_id
+       JOIN LATERAL (
+         SELECT x.slot_id, x.local_date, x.specialty_id
+         FROM appointment_assignments x
+         WHERE x.appointment_id=a.id
+         ORDER BY x.ordinal DESC
+         LIMIT 1
+       ) x ON true
+       JOIN availability_slots slot ON slot.id=x.slot_id
+       JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
+       JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
+       WHERE x.local_date BETWEEN $2::date AND $3::date
+         AND ($4::text IS NULL OR sp.code=$4)
+     ),
+     window_slots AS (
+       SELECT v.id, v.starts_at,
+         EXISTS (
+           SELECT 1 FROM appointment_occupancies o
+           JOIN appointments a ON a.id=o.appointment_id AND a.state IN ('CONFIRMED','ATTENDED')
+           WHERE o.slot_id=v.id
+         ) AS is_booked,
+         EXISTS (
+           SELECT 1 FROM slot_suppressions sup WHERE sup.slot_id=v.id
+         ) AS is_suppressed
+       FROM availability_slots v
+       JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
+       JOIN specialties sp ON sp.id=v.specialty_id AND sp.establishment_id=$1::uuid
+       WHERE (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
+         AND ($4::text IS NULL OR sp.code=$4)
+     )
+     SELECT
+       (SELECT count(*)::int FROM latest_appts) AS "totalBookings",
+       (SELECT count(*)::int FROM latest_appts WHERE state='CONFIRMED') AS "confirmedBookings",
+       (SELECT count(*)::int FROM latest_appts WHERE state='ATTENDED') AS "attendedBookings",
+       (SELECT count(*)::int FROM latest_appts WHERE state='CANCELLED') AS "cancelledBookings",
+       (SELECT count(*)::int FROM latest_appts WHERE state='NO_SHOW') AS "noShowBookings",
+       (SELECT count(DISTINCT patient_id)::int FROM latest_appts) AS "uniquePatients",
+       (SELECT count(*)::int FROM window_slots WHERE NOT is_suppressed) AS "totalSlots",
+       (SELECT count(*)::int FROM window_slots WHERE is_booked) AS "bookedSlots",
+       (SELECT count(*)::int FROM window_slots WHERE NOT is_suppressed AND NOT is_booked AND starts_at > $5::timestamptz) AS "openUpcomingSlots"`,
+    [establishmentId, fromDate, toDate, specialtyCode, sql.cut],
+  );
+  const dailyRes = await sql.query<{
+    date: string;
+    total: number;
+    confirmed: number;
+    attended: number;
+    cancelled: number;
+    openSlots: number;
+  }>(
+    `WITH cal AS (
+       SELECT generate_series($2::date, $3::date, interval '1 day')::date AS d
+     ),
+     appts AS (
+       SELECT x.local_date AS d, a.state
        FROM appointments a
        JOIN LATERAL (
          SELECT x.slot_id, x.local_date, x.specialty_id
@@ -475,12 +369,45 @@ export async function analyticsReport(
        JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
        WHERE x.local_date BETWEEN $2::date AND $3::date
          AND ($4::text IS NULL OR sp.code=$4)
-       GROUP BY a.modality
-       ORDER BY count DESC`,
-      [establishmentId, fromDate, toDate, specialtyCode],
-    ),
-    sql.query<{ channel: string; count: number }>(
-      `SELECT a.channel::text AS channel, count(*)::int AS count
+     ),
+     open_by_day AS (
+       SELECT (v.starts_at AT TIME ZONE 'America/Lima')::date AS d, count(*)::int AS open_slots
+       FROM availability_slots v
+       JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
+       JOIN specialties sp ON sp.id=v.specialty_id AND sp.establishment_id=$1::uuid
+       LEFT JOIN slot_suppressions sup ON sup.slot_id=v.id
+       LEFT JOIN appointment_occupancies o ON o.slot_id=v.id
+       WHERE sup.slot_id IS NULL AND o.slot_id IS NULL
+         AND (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
+         AND ($4::text IS NULL OR sp.code=$4)
+       GROUP BY 1
+     )
+     SELECT
+       cal.d::text AS date,
+       count(appts.d)::int AS total,
+       count(*) FILTER (WHERE appts.state='CONFIRMED')::int AS confirmed,
+       count(*) FILTER (WHERE appts.state='ATTENDED')::int AS attended,
+       count(*) FILTER (WHERE appts.state='CANCELLED')::int AS cancelled,
+       coalesce(max(open_by_day.open_slots), 0)::int AS "openSlots"
+     FROM cal
+     LEFT JOIN appts ON appts.d = cal.d
+     LEFT JOIN open_by_day ON open_by_day.d = cal.d
+     GROUP BY cal.d
+     ORDER BY cal.d ASC`,
+    [establishmentId, fromDate, toDate, specialtyCode],
+  );
+  const specialtyRes = await sql.query<{
+    code: string;
+    name: string;
+    totalBookings: number;
+    confirmed: number;
+    attended: number;
+    cancelled: number;
+    totalSlots: number;
+    openUpcomingSlots: number;
+  }>(
+    `WITH sp_appts AS (
+       SELECT x.specialty_id, a.state
        FROM appointments a
        JOIN LATERAL (
          SELECT x.slot_id, x.local_date, x.specialty_id
@@ -491,87 +418,100 @@ export async function analyticsReport(
        ) x ON true
        JOIN availability_slots slot ON slot.id=x.slot_id
        JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
-       JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
        WHERE x.local_date BETWEEN $2::date AND $3::date
-         AND ($4::text IS NULL OR sp.code=$4)
-       GROUP BY a.channel
-       ORDER BY count DESC`,
-      [establishmentId, fromDate, toDate, specialtyCode],
-    ),
-    sql.query<{
-      physicianName: string;
-      specialtyName: string;
-      totalBookings: number;
-      confirmed: number;
-      attended: number;
-      totalSlots: number;
-    }>(
-      `WITH phys_slots AS (
-         SELECT v.physician_id, v.specialty_id,
-           count(*) FILTER (WHERE sup.slot_id IS NULL)::int AS total_slots
-         FROM availability_slots v
-         JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
-         LEFT JOIN slot_suppressions sup ON sup.slot_id=v.id
-         WHERE (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
-         GROUP BY v.physician_id, v.specialty_id
-       ),
-       phys_appts AS (
-         SELECT slot.physician_id, x.specialty_id, a.state
-         FROM appointments a
-         JOIN LATERAL (
-           SELECT x.slot_id, x.local_date, x.specialty_id
-           FROM appointment_assignments x
-           WHERE x.appointment_id=a.id
-           ORDER BY x.ordinal DESC
-           LIMIT 1
-         ) x ON true
-         JOIN availability_slots slot ON slot.id=x.slot_id
-         JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
-         WHERE x.local_date BETWEEN $2::date AND $3::date
-       )
-       SELECT
-         ph.display_name AS "physicianName",
-         sp.name AS "specialtyName",
-         count(pa.physician_id)::int AS "totalBookings",
-         count(*) FILTER (WHERE pa.state='CONFIRMED')::int AS confirmed,
-         count(*) FILTER (WHERE pa.state='ATTENDED')::int AS attended,
-         coalesce(max(psl.total_slots), 0)::int AS "totalSlots"
-       FROM physicians ph
-       JOIN physician_specialties ps ON ps.physician_id=ph.id AND ps.is_active
-       JOIN specialties sp ON sp.id=ps.specialty_id AND sp.establishment_id=$1::uuid AND sp.is_active
-       LEFT JOIN phys_slots psl ON psl.physician_id=ph.id AND psl.specialty_id=sp.id
-       LEFT JOIN phys_appts pa ON pa.physician_id=ph.id AND pa.specialty_id=sp.id
-       WHERE ph.establishment_id=$1::uuid AND ph.is_active
-         AND ($4::text IS NULL OR sp.code=$4)
-       GROUP BY ph.id, ph.display_name, sp.id, sp.name
-       ORDER BY "totalBookings" DESC, ph.display_name ASC
-       LIMIT 20`,
-      [establishmentId, fromDate, toDate, specialtyCode],
-    ),
-    sql.query<AnalyticsBookingRow>(
-      `SELECT
-         a.id::text AS "appointmentId",
-         hr.full_name AS "patientName",
-         hr.hra_history_code AS "hraHistoryCode",
-         acc.email AS "accountEmail",
-         sp.code AS "specialtyCode",
-         sp.name AS "specialtyName",
-         ph.display_name AS "physicianName",
-         rm.code AS "roomCode",
-         rm.name AS "roomName",
-         x.local_date::text AS "localDate",
-         x.starts_at::text AS "startsAt",
-         x.ends_at::text AS "endsAt",
-         a.state::text AS state,
-         a.modality::text AS modality,
-         a.channel::text AS channel,
-         a.created_at::text AS "createdAt"
+     ),
+     sp_slots AS (
+       SELECT v.specialty_id,
+         count(*) FILTER (WHERE sup.slot_id IS NULL)::int AS total_slots,
+         count(*) FILTER (WHERE sup.slot_id IS NULL AND o.slot_id IS NULL AND v.starts_at > $4::timestamptz)::int AS open_upcoming
+       FROM availability_slots v
+       JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
+       LEFT JOIN slot_suppressions sup ON sup.slot_id=v.id
+       LEFT JOIN appointment_occupancies o ON o.slot_id=v.id
+       WHERE (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
+       GROUP BY v.specialty_id
+     )
+     SELECT
+       sp.code,
+       sp.name,
+       count(a.specialty_id)::int AS "totalBookings",
+       count(*) FILTER (WHERE a.state='CONFIRMED')::int AS confirmed,
+       count(*) FILTER (WHERE a.state='ATTENDED')::int AS attended,
+       count(*) FILTER (WHERE a.state='CANCELLED')::int AS cancelled,
+       coalesce(max(sl.total_slots), 0)::int AS "totalSlots",
+       coalesce(max(sl.open_upcoming), 0)::int AS "openUpcomingSlots"
+     FROM specialties sp
+     LEFT JOIN sp_appts a ON a.specialty_id = sp.id
+     LEFT JOIN sp_slots sl ON sl.specialty_id = sp.id
+     WHERE sp.establishment_id=$1::uuid AND sp.is_synthetic AND sp.is_active
+       AND ($5::text IS NULL OR sp.code=$5)
+     GROUP BY sp.id, sp.code, sp.name
+     ORDER BY "totalBookings" DESC, sp.name ASC`,
+    [establishmentId, fromDate, toDate, sql.cut, specialtyCode],
+  );
+  const modalityRes = await sql.query<{
+    modality: 'SIS' | 'PARTICULAR' | 'REFERRED';
+    count: number;
+  }>(
+    `SELECT a.modality::text AS modality, count(*)::int AS count
+     FROM appointments a
+     JOIN LATERAL (
+       SELECT x.slot_id, x.local_date, x.specialty_id
+       FROM appointment_assignments x
+       WHERE x.appointment_id=a.id
+       ORDER BY x.ordinal DESC
+       LIMIT 1
+     ) x ON true
+     JOIN availability_slots slot ON slot.id=x.slot_id
+     JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
+     JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
+     WHERE x.local_date BETWEEN $2::date AND $3::date
+       AND ($4::text IS NULL OR sp.code=$4)
+     GROUP BY a.modality
+     ORDER BY count DESC`,
+    [establishmentId, fromDate, toDate, specialtyCode],
+  );
+  const channelRes = await sql.query<{ channel: string; count: number }>(
+    `SELECT a.channel::text AS channel, count(*)::int AS count
+     FROM appointments a
+     JOIN LATERAL (
+       SELECT x.slot_id, x.local_date, x.specialty_id
+       FROM appointment_assignments x
+       WHERE x.appointment_id=a.id
+       ORDER BY x.ordinal DESC
+       LIMIT 1
+     ) x ON true
+     JOIN availability_slots slot ON slot.id=x.slot_id
+     JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
+     JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
+     WHERE x.local_date BETWEEN $2::date AND $3::date
+       AND ($4::text IS NULL OR sp.code=$4)
+     GROUP BY a.channel
+     ORDER BY count DESC`,
+    [establishmentId, fromDate, toDate, specialtyCode],
+  );
+  const physicianRes = await sql.query<{
+    physicianName: string;
+    specialtyName: string;
+    totalBookings: number;
+    confirmed: number;
+    attended: number;
+    totalSlots: number;
+  }>(
+    `WITH phys_slots AS (
+       SELECT v.physician_id, v.specialty_id,
+         count(*) FILTER (WHERE sup.slot_id IS NULL)::int AS total_slots
+       FROM availability_slots v
+       JOIN schedules s ON s.id=v.schedule_id AND s.establishment_id=$1::uuid AND s.state='PUBLISHED'
+       LEFT JOIN slot_suppressions sup ON sup.slot_id=v.id
+       WHERE (v.starts_at AT TIME ZONE 'America/Lima')::date BETWEEN $2::date AND $3::date
+       GROUP BY v.physician_id, v.specialty_id
+     ),
+     phys_appts AS (
+       SELECT slot.physician_id, x.specialty_id, a.state
        FROM appointments a
-       JOIN hospital_records hr ON hr.id=a.patient_id
-       LEFT JOIN account_hospital_links ahl ON ahl.hospital_record_id=hr.id
-       LEFT JOIN digital_accounts acc ON acc.id=ahl.account_id
        JOIN LATERAL (
-         SELECT x.slot_id, x.local_date, x.specialty_id, x.starts_at, x.ends_at
+         SELECT x.slot_id, x.local_date, x.specialty_id
          FROM appointment_assignments x
          WHERE x.appointment_id=a.id
          ORDER BY x.ordinal DESC
@@ -579,16 +519,67 @@ export async function analyticsReport(
        ) x ON true
        JOIN availability_slots slot ON slot.id=x.slot_id
        JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
-       JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
-       JOIN physicians ph ON ph.id=slot.physician_id
-       JOIN consultation_rooms rm ON rm.id=slot.room_id
        WHERE x.local_date BETWEEN $2::date AND $3::date
-         AND ($4::text IS NULL OR sp.code=$4)
-       ORDER BY a.created_at DESC, x.starts_at DESC
-       LIMIT 200`,
-      [establishmentId, fromDate, toDate, specialtyCode],
-    ),
-  ]);
+     )
+     SELECT
+       ph.display_name AS "physicianName",
+       sp.name AS "specialtyName",
+       count(pa.physician_id)::int AS "totalBookings",
+       count(*) FILTER (WHERE pa.state='CONFIRMED')::int AS confirmed,
+       count(*) FILTER (WHERE pa.state='ATTENDED')::int AS attended,
+       coalesce(max(psl.total_slots), 0)::int AS "totalSlots"
+     FROM physicians ph
+     JOIN physician_specialties ps ON ps.physician_id=ph.id AND ps.is_active
+     JOIN specialties sp ON sp.id=ps.specialty_id AND sp.establishment_id=$1::uuid AND sp.is_active
+     LEFT JOIN phys_slots psl ON psl.physician_id=ph.id AND psl.specialty_id=sp.id
+     LEFT JOIN phys_appts pa ON pa.physician_id=ph.id AND pa.specialty_id=sp.id
+     WHERE ph.establishment_id=$1::uuid AND ph.is_active
+       AND ($4::text IS NULL OR sp.code=$4)
+     GROUP BY ph.id, ph.display_name, sp.id, sp.name
+     ORDER BY "totalBookings" DESC, ph.display_name ASC
+     LIMIT 20`,
+    [establishmentId, fromDate, toDate, specialtyCode],
+  );
+  const bookingsRes = await sql.query<AnalyticsBookingRow>(
+    `SELECT
+       a.id::text AS "appointmentId",
+       hr.full_name AS "patientName",
+       hr.hra_history_code AS "hraHistoryCode",
+       acc.email AS "accountEmail",
+       sp.code AS "specialtyCode",
+       sp.name AS "specialtyName",
+       ph.display_name AS "physicianName",
+       rm.code AS "roomCode",
+       rm.name AS "roomName",
+       x.local_date::text AS "localDate",
+       x.starts_at::text AS "startsAt",
+       x.ends_at::text AS "endsAt",
+       a.state::text AS state,
+       a.modality::text AS modality,
+       a.channel::text AS channel,
+       a.created_at::text AS "createdAt"
+     FROM appointments a
+     JOIN hospital_records hr ON hr.id=a.patient_id
+     LEFT JOIN account_hospital_links ahl ON ahl.hospital_record_id=hr.id
+     LEFT JOIN digital_accounts acc ON acc.id=ahl.account_id
+     JOIN LATERAL (
+       SELECT x.slot_id, x.local_date, x.specialty_id, x.starts_at, x.ends_at
+       FROM appointment_assignments x
+       WHERE x.appointment_id=a.id
+       ORDER BY x.ordinal DESC
+       LIMIT 1
+     ) x ON true
+     JOIN availability_slots slot ON slot.id=x.slot_id
+     JOIN schedules s ON s.id=slot.schedule_id AND s.establishment_id=$1::uuid
+     JOIN specialties sp ON sp.id=x.specialty_id AND sp.establishment_id=$1::uuid
+     JOIN physicians ph ON ph.id=slot.physician_id
+     JOIN consultation_rooms rm ON rm.id=slot.room_id
+     WHERE x.local_date BETWEEN $2::date AND $3::date
+       AND ($4::text IS NULL OR sp.code=$4)
+     ORDER BY a.created_at DESC, x.starts_at DESC
+     LIMIT 200`,
+    [establishmentId, fromDate, toDate, specialtyCode],
+  );
 
   const kpi = kpiRes.rows[0]!;
   const infra = infraRes.rows[0]!;
