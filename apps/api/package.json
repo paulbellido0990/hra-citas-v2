@@ -14,7 +14,8 @@
     "typecheck": "npm run db:generate && tsc --noEmit",
     "build": "npm run db:generate && tsc -p tsconfig.build.json && node --input-type=module -e \"import {copyFileSync} from 'node:fs'; copyFileSync('src/shared/cache/cache-quota.lua','dist/shared/cache/cache-quota.lua'); copyFileSync('src/modules/chatbot/faq-catalog.json','dist/modules/chatbot/faq-catalog.json');\"",
     "start": "node dist/index.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:coverage": "vitest run --project unit --project api --coverage --coverage.provider=v8 --coverage.include=\"src/**/*.ts\" --coverage.exclude=\"src/generated/**\" --coverage.reporter=text-summary --coverage.reporter=json-summary"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",
@@ -42,6 +43,7 @@
     "@types/nodemailer": "^6.4.17",
     "@types/pg": "^8.11.13",
     "@types/supertest": "^6.0.3",
+    "@vitest/coverage-v8": "^5.1.2",
     "ajv": "8.20.0",
     "js-yaml": "4.3.2",
     "prisma": "^7.0.0",
