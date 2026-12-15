@@ -64,6 +64,7 @@ export function RegisterPage() {
   const [busy, setBusy] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState('');
   const [dniInput, setDniInput] = useState('');
   const [lpdpConsent, setLpdpConsent] = useState(false);
@@ -197,6 +198,40 @@ export function RegisterPage() {
       !passwordInput ||
       (emailLocalPart.length < 4 ? true : !passwordInput.toLowerCase().includes(emailLocalPart)),
   };
+
+  const passedCoreCount = [
+    pwChecks.length,
+    pwChecks.upper,
+    pwChecks.lower,
+    pwChecks.digitOrSymbol,
+  ].filter(Boolean).length;
+  const strengthScore = !passwordInput
+    ? 0
+    : pwChecks.noEmail
+      ? passedCoreCount
+      : Math.min(1, passedCoreCount);
+  const strengthMeta =
+    strengthScore === 0
+      ? { label: 'Ingresa una contraseña segura', tone: 'text-[#52675e]', bar: 'bg-[#dde4dc]' }
+      : strengthScore <= 1
+        ? { label: 'Muy débil', tone: 'text-rose-800', bar: 'bg-rose-600' }
+        : strengthScore === 2
+          ? { label: 'En progreso', tone: 'text-amber-800', bar: 'bg-amber-500' }
+          : strengthScore === 3
+            ? { label: 'Casi lista', tone: 'text-teal-800', bar: 'bg-teal-600' }
+            : { label: 'Contraseña segura', tone: 'text-[#075b56]', bar: 'bg-[#075b56]' };
+
+  const pwBadges = [
+    { ok: pwChecks.length, warn: false, label: `12+ caracteres (${passwordInput.length})` },
+    { ok: pwChecks.upper, warn: false, label: 'Mayúscula (A-Z)' },
+    { ok: pwChecks.lower, warn: false, label: 'Minúscula (a-z)' },
+    { ok: pwChecks.digitOrSymbol, warn: false, label: 'Número o símbolo' },
+    {
+      ok: pwChecks.noEmail && passwordInput.length > 0,
+      warn: !pwChecks.noEmail,
+      label: 'Sin incluir tu correo',
+    },
+  ];
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -346,55 +381,74 @@ export function RegisterPage() {
             required
           />
         </label>
-        <label className="block">
-          Contraseña
-          <input
-            className={inputClass}
-            name="password"
-            type="password"
-            autoComplete="new-password"
-            minLength={12}
-            maxLength={128}
-            value={passwordInput}
-            onChange={(event) => setPasswordInput(event.target.value)}
-            aria-describedby="password-help"
-            required
-          />
-        </label>
-        <div id="password-help" className="space-y-1 text-sm text-[#355249]">
-          <p>
-            Usa de 12 a 128 caracteres, con mayúsculas, minúsculas y al menos un número o símbolo.
-            Evita incluir tu correo o DNI.
-          </p>
-          {passwordInput.length > 0 && (
-            <ul className="grid gap-1 rounded-xl border border-[#dde4dc] bg-[#f8faf6] p-3 text-xs sm:grid-cols-2">
-              <li className={pwChecks.length ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'}>
-                {pwChecks.length ? '✓' : '○'} 12 a 128 caracteres ({passwordInput.length})
-              </li>
-              <li className={pwChecks.upper ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'}>
-                {pwChecks.upper ? '✓' : '○'} Al menos una mayúscula (A-Z)
-              </li>
-              <li className={pwChecks.lower ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'}>
-                {pwChecks.lower ? '✓' : '○'} Al menos una minúscula (a-z)
-              </li>
-              <li
-                className={
-                  pwChecks.digitOrSymbol ? 'font-semibold text-[#075b56]' : 'text-[#52675e]'
-                }
-              >
-                {pwChecks.digitOrSymbol ? '✓' : '○'} Al menos un número o símbolo
-              </li>
-              <li
-                className={
-                  pwChecks.noEmail
-                    ? 'font-semibold text-[#075b56] sm:col-span-2'
-                    : 'font-semibold text-rose-800 sm:col-span-2'
-                }
-              >
-                {pwChecks.noEmail ? '✓' : '✕'} No contiene parte de tu correo electrónico
-              </li>
+        <div className="space-y-2.5">
+          <label htmlFor="register-password-input" className="block font-medium text-[#173c38]">
+            Contraseña
+          </label>
+          <div className="relative">
+            <input
+              id="register-password-input"
+              className={`${inputClass} pr-24`}
+              name="password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              minLength={12}
+              maxLength={128}
+              value={passwordInput}
+              onChange={(event) => setPasswordInput(event.target.value)}
+              aria-describedby="password-help"
+              required
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              className="absolute top-1/2 right-2 inline-flex min-h-9 -translate-y-1/2 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#075b56] transition hover:bg-[#edf3eb] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#075b56]"
+            >
+              {showPassword ? 'Ocultar' : 'Mostrar'}
+            </button>
+          </div>
+
+          <div
+            id="password-help"
+            className="space-y-2.5 rounded-2xl border border-[#dde4dc] bg-[#f8faf6] p-3.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#52675e]">Seguridad de la contraseña</span>
+              <span className={`font-semibold ${strengthMeta.tone}`}>{strengthMeta.label}</span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5" aria-hidden="true">
+              {[1, 2, 3, 4].map((segment) => (
+                <span
+                  key={segment}
+                  className={`h-1.5 rounded-full transition-colors duration-200 ${
+                    segment <= strengthScore ? strengthMeta.bar : 'bg-[#dde4dc]'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <ul className="flex flex-wrap gap-1.5 pt-0.5">
+              {pwBadges.map((item) => (
+                <li
+                  key={item.label}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    item.warn
+                      ? 'border-rose-300 bg-rose-50 text-rose-800'
+                      : item.ok
+                        ? 'border-[#075b56]/30 bg-[#edf3eb] text-[#075b56]'
+                        : 'border-[#dde4dc] bg-white text-[#52675e]'
+                  }`}
+                >
+                  <span aria-hidden="true" className="text-[11px] font-bold">
+                    {item.warn ? '✕' : item.ok ? '✓' : '•'}
+                  </span>
+                  <span>{item.label}</span>
+                </li>
+              ))}
             </ul>
-          )}
+          </div>
         </div>
 
         {config.turnstileSiteKey && (
