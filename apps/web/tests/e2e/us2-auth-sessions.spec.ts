@@ -117,6 +117,7 @@ test('registers via Mailpit, logs in, renews CSRF, logs out and handles expirati
     await page.getByRole('button', { name: 'Solicitar registro' }).click();
     await expect(status).toContainText('Si el correo es elegible');
 
+    await page.locator('button[aria-controls="app-navigation"]').click();
     await page.getByRole('link', { name: 'Iniciar sesión' }).click();
     await enterCredentials();
     await expect(status).toContainText('Correo o contraseña no válidos');
@@ -141,6 +142,7 @@ test('registers via Mailpit, logs in, renews CSRF, logs out and handles expirati
     await page.getByRole('button', { name: /^Verificar / }).click();
     await expect(status).toContainText('Contacto verificado');
 
+    await page.locator('button[aria-controls="app-navigation"]').click();
     await page.getByRole('link', { name: 'Iniciar sesión' }).click();
     const renewedAtLogin = page.waitForResponse(
       (response) => response.url().endsWith('/auth/csrf-token') && response.ok(),
