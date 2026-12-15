@@ -214,3 +214,15 @@ Retención restringida7d y agregado sin secretos, sin certificar producción. Ca
      ```
 5. **Consolidación (`T110`, `T118`, `T119`)**: registrar todos los resultados (incluyendo fallidos/inválidos) en `tasks.md`, validar los `12 SC` obligatorios, ejecutar revisión humana compacta (`T118`) y solo entonces cerrar `T119`.
 
+---
+
+## §9. Evidencia Académica Ejecutada y Enmienda Formal (`2026-12-15`, commit `0f92aa4`)
+
+Conforme a la enmienda formal de `SC-005` aprobada el `2026-12-15` (sin declarar cumplida la meta original de `2.000` usuarios concurrentes de laboratorio dual-host dedicado), se ejecutó en laboratorio Docker aislado (`16` CPUs, `7.57 GiB` RAM WSL2, `k6 v2.4.0`, `PostgreSQL 16`, `Redis 8.12.0`, `NGINX least_conn` + `2` réplicas API Node 24 LTS) la campaña reproducible de evidencia académica:
+
+- **Carga sostenida `1.500` VUs (`5 min` sostenidos / `7m30s` totales):** `80.544` solicitudes, `180.83 req/s`, `1` error (`0.0012 %`), `p50=31.20 ms`, `p95=163.66 ms`, `p99=279.78 ms`, reparto `api-1 49.83 %` vs `api-2 50.17 %`, hit rate Redis `97.00 %` (`6/6` umbrales aprobados).
+- **Balanceo `1` vs `2` réplicas (`200` VUs × `90 s`):** `147.49 → 225.87 req/s` (`+53.14 %`), `p50 1.212,41 → 657,35 ms` (`-45.78 %`), `p95 1.550,81 → 948,21 ms` (`-38.86 %`), `0.00 %` errores.
+- **Caché Redis OFF vs ON (`100` VUs × `90 s`):** hit rate `97.32 %` (`20.781` hits / `572` misses), consultas SQL de catálogo/oferta reducidas de `22.641` a `199` (`-99.12 %`).
+- **Telemetría CPU/RAM (`756` muestras `docker stats`) y reportes crudos:** consolidados en [`docs/evidence/2026-12-15/EVIDENCIA-ACADEMICA-10-PUNTOS.md`](../../docs/evidence/2026-12-15/EVIDENCIA-ACADEMICA-10-PUNTOS.md) y [`docs/evidence/2026-12-15/raw/`](../../docs/evidence/2026-12-15/raw/).
+
+
