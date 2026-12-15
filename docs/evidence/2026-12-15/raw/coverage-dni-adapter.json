@@ -1,0 +1,106 @@
+{
+  "exitCode": 0,
+  "total": {
+    "lines": {
+      "total": 335,
+      "covered": 255,
+      "pct": 76.12
+    },
+    "statements": {
+      "total": 335,
+      "covered": 255,
+      "pct": 76.12
+    },
+    "functions": {
+      "total": 26,
+      "covered": 26,
+      "pct": 100.0
+    }
+  },
+  "files": {
+    "app\\__init__.py": {
+      "lines": {
+        "total": 0,
+        "covered": 0,
+        "pct": 100.0
+      },
+      "functions": {
+        "total": 0,
+        "covered": 0,
+        "pct": 100.0
+      }
+    },
+    "app\\apiperu_provider.py": {
+      "lines": {
+        "total": 47,
+        "covered": 41,
+        "pct": 87.23
+      },
+      "functions": {
+        "total": 2,
+        "covered": 2,
+        "pct": 100.0
+      }
+    },
+    "app\\config.py": {
+      "lines": {
+        "total": 39,
+        "covered": 29,
+        "pct": 74.36
+      },
+      "functions": {
+        "total": 2,
+        "covered": 2,
+        "pct": 100.0
+      }
+    },
+    "app\\internal_auth.py": {
+      "lines": {
+        "total": 104,
+        "covered": 96,
+        "pct": 92.31
+      },
+      "functions": {
+        "total": 8,
+        "covered": 8,
+        "pct": 100.0
+      }
+    },
+    "app\\main.py": {
+      "lines": {
+        "total": 55,
+        "covered": 24,
+        "pct": 43.64
+      },
+      "functions": {
+        "total": 7,
+        "covered": 7,
+        "pct": 100.0
+      }
+    },
+    "app\\normalizer.py": {
+      "lines": {
+        "total": 58,
+        "covered": 45,
+        "pct": 77.59
+      },
+      "functions": {
+        "total": 6,
+        "covered": 6,
+        "pct": 100.0
+      }
+    },
+    "app\\stub_provider.py": {
+      "lines": {
+        "total": 32,
+        "covered": 20,
+        "pct": 62.5
+      },
+      "functions": {
+        "total": 1,
+        "covered": 1,
+        "pct": 100.0
+      }
+    }
+  }
+}

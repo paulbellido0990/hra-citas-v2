@@ -1,0 +1,130 @@
+{
+  "exitCode": 0,
+  "total": {
+    "lines": {
+      "total": 620,
+      "covered": 448,
+      "pct": 72.26
+    },
+    "statements": {
+      "total": 620,
+      "covered": 448,
+      "pct": 72.26
+    },
+    "functions": {
+      "total": 43,
+      "covered": 43,
+      "pct": 100.0
+    }
+  },
+  "files": {
+    "app\\__init__.py": {
+      "lines": {
+        "total": 0,
+        "covered": 0,
+        "pct": 100.0
+      },
+      "functions": {
+        "total": 0,
+        "covered": 0,
+        "pct": 100.0
+      }
+    },
+    "app\\assist_adapter.py": {
+      "lines": {
+        "total": 85,
+        "covered": 21,
+        "pct": 24.71
+      },
+      "functions": {
+        "total": 4,
+        "covered": 4,
+        "pct": 100.0
+      }
+    },
+    "app\\config.py": {
+      "lines": {
+        "total": 35,
+        "covered": 20,
+        "pct": 57.14
+      },
+      "functions": {
+        "total": 2,
+        "covered": 2,
+        "pct": 100.0
+      }
+    },
+    "app\\evaluation.py": {
+      "lines": {
+        "total": 56,
+        "covered": 46,
+        "pct": 82.14
+      },
+      "functions": {
+        "total": 6,
+        "covered": 6,
+        "pct": 100.0
+      }
+    },
+    "app\\gemini_adapter.py": {
+      "lines": {
+        "total": 64,
+        "covered": 61,
+        "pct": 95.31
+      },
+      "functions": {
+        "total": 4,
+        "covered": 4,
+        "pct": 100.0
+      }
+    },
+    "app\\internal_auth.py": {
+      "lines": {
+        "total": 151,
+        "covered": 138,
+        "pct": 91.39
+      },
+      "functions": {
+        "total": 11,
+        "covered": 11,
+        "pct": 100.0
+      }
+    },
+    "app\\main.py": {
+      "lines": {
+        "total": 78,
+        "covered": 39,
+        "pct": 50.0
+      },
+      "functions": {
+        "total": 6,
+        "covered": 6,
+        "pct": 100.0
+      }
+    },
+    "app\\model_adapter.py": {
+      "lines": {
+        "total": 116,
+        "covered": 98,
+        "pct": 84.48
+      },
+      "functions": {
+        "total": 9,
+        "covered": 9,
+        "pct": 100.0
+      }
+    },
+    "app\\stub_adapter.py": {
+      "lines": {
+        "total": 35,
+        "covered": 25,
+        "pct": 71.43
+      },
+      "functions": {
+        "total": 1,
+        "covered": 1,
+        "pct": 100.0
+      }
+    }
+  }
+}
