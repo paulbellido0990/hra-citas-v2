@@ -186,6 +186,7 @@ export class HospitalRecordAdminService {
     private readonly clock?: () => Date,
     private readonly dniProvenance?: DniProvenanceService | null,
     private readonly dniAttestations?: DniAttestationRepository | null,
+    private readonly allowRealDni = false,
   ) {}
 
   private async validateProvenanceForTx(
@@ -303,7 +304,9 @@ export class HospitalRecordAdminService {
     const operation = 'createSyntheticHospitalRecord';
     try {
       const idempotencyKey = parseRequiredIdempotencyKey(suppliedKey);
-      const input = validateCreateHospitalRecordInput(rawBody);
+      const input = validateCreateHospitalRecordInput(rawBody, {
+        allowRealDni: this.allowRealDni,
+      });
       const requestHash = computeIdempotencyRequestHash({ operation, body: input });
       const lockKey = deriveAdvisoryLockKey(actor.session.accountId, operation, idempotencyKey);
       const fallbackClock = this.clock ?? (() => new Date());
@@ -537,7 +540,9 @@ export class HospitalRecordAdminService {
         await assertAdmissionRoleAndScope(tx, actor, HOSPITAL_LOOKUP, 'lookup', fallbackClock);
       });
 
-      const input = validateLookupHospitalRecordInput(rawBody);
+      const input = validateLookupHospitalRecordInput(rawBody, {
+        allowRealDni: this.allowRealDni,
+      });
       lookupKind = input.kind;
 
       // Shared out-of-transaction quota (404/429 never roll back quota consumption).

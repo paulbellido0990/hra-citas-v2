@@ -8,7 +8,9 @@ import type {
 import { HttpError } from '../../shared/http/errors.js';
 
 export const SYNTHETIC_DNI_REGEX = /^9[0-9]{7}$/;
+export const PERUVIAN_DNI_REGEX = /^[0-9]{8}$/;
 export const SYNTHETIC_HISTORY_CODE_REGEX = /^HRA-SYN-[0-9]{4,}$/;
+export const LIVE_HISTORY_CODE_REGEX = /^HRA-(?:[A-Z0-9]{2,6}-)?[0-9]{4,}$/;
 
 const CLINICAL_CONTENT_REGEX =
   /\b(diagn[oó]stic\w*|cie-?10|tratamiento|receta|prescripci[oó]n|historia\s+cl[ií]nica|medicaci[oó]n|patolog[ií]a)\b/i;
@@ -68,29 +70,39 @@ export interface ValidatedCreateHospitalRecordInput {
 
 export function validateCreateHospitalRecordInput(
   raw: unknown,
+  options?: { allowRealDni?: boolean },
 ): ValidatedCreateHospitalRecordInput {
+  const allowRealDni = options?.allowRealDni === true;
   const parsed = CreateSchema.safeParse(raw);
   if (!parsed.success) {
     throw new HttpError(
       400,
       'VALIDATION_ERROR',
-      'Los datos de alta manual sintética son inválidos o contienen campos no permitidos.',
+      allowRealDni
+        ? 'Los datos del registro de paciente son inválidos o contienen campos no permitidos.'
+        : 'Los datos de alta manual sintética son inválidos o contienen campos no permitidos.',
     );
   }
   const syntheticDni = parsed.data.syntheticDni.trim();
   const hraHistoryCode = parsed.data.hraHistoryCode.trim().toUpperCase();
-  if (!SYNTHETIC_DNI_REGEX.test(syntheticDni)) {
+  const dniRe = allowRealDni ? PERUVIAN_DNI_REGEX : SYNTHETIC_DNI_REGEX;
+  if (!dniRe.test(syntheticDni)) {
     throw new HttpError(
       400,
       'VALIDATION_ERROR',
-      'El DNI sintético debe iniciar con 9 y tener exactamente 8 dígitos.',
+      allowRealDni
+        ? 'El DNI debe tener exactamente 8 dígitos numéricos.'
+        : 'El DNI sintético debe iniciar con 9 y tener exactamente 8 dígitos.',
     );
   }
-  if (!SYNTHETIC_HISTORY_CODE_REGEX.test(hraHistoryCode) || hraHistoryCode.length > 32) {
+  const historyRe = allowRealDni ? LIVE_HISTORY_CODE_REGEX : SYNTHETIC_HISTORY_CODE_REGEX;
+  if (!historyRe.test(hraHistoryCode) || hraHistoryCode.length > 32) {
     throw new HttpError(
       400,
       'VALIDATION_ERROR',
-      'El código de historia HRA sintético debe seguir el patrón HRA-SYN-NNNN.',
+      allowRealDni
+        ? 'El código de historia HRA debe seguir el patrón HRA-NNNN o HRA-2026-NNNN.'
+        : 'El código de historia HRA sintético debe seguir el patrón HRA-SYN-NNNN.',
     );
   }
   const fullName = assertValidFullName(parsed.data.fullName);
@@ -119,32 +131,42 @@ export interface ValidatedLookupHospitalRecordInput {
 
 export function validateLookupHospitalRecordInput(
   raw: unknown,
+  options?: { allowRealDni?: boolean },
 ): ValidatedLookupHospitalRecordInput {
+  const allowRealDni = options?.allowRealDni === true;
   const parsed = LookupSchema.safeParse(raw);
   if (!parsed.success) {
     throw new HttpError(
       400,
       'VALIDATION_ERROR',
-      'Debe indicar un criterio exacto válido (DNI sintético o código HRA).',
+      allowRealDni
+        ? 'Debe indicar un criterio exacto válido (DNI o código HRA).'
+        : 'Debe indicar un criterio exacto válido (DNI sintético o código HRA).',
     );
   }
   if (parsed.data.kind === 'SYNTHETIC_DNI') {
     const value = parsed.data.value.trim();
-    if (!SYNTHETIC_DNI_REGEX.test(value)) {
+    const dniRe = allowRealDni ? PERUVIAN_DNI_REGEX : SYNTHETIC_DNI_REGEX;
+    if (!dniRe.test(value)) {
       throw new HttpError(
         400,
         'VALIDATION_ERROR',
-        'El DNI sintético para consulta puntual debe ser exacto (8 dígitos iniciando con 9).',
+        allowRealDni
+          ? 'El DNI para consulta puntual debe ser exacto (8 dígitos numéricos).'
+          : 'El DNI sintético para consulta puntual debe ser exacto (8 dígitos iniciando con 9).',
       );
     }
     return { kind: 'SYNTHETIC_DNI', value };
   }
   const value = parsed.data.value.trim().toUpperCase();
-  if (!SYNTHETIC_HISTORY_CODE_REGEX.test(value) || value.length > 32) {
+  const historyRe = allowRealDni ? LIVE_HISTORY_CODE_REGEX : SYNTHETIC_HISTORY_CODE_REGEX;
+  if (!historyRe.test(value) || value.length > 32) {
     throw new HttpError(
       400,
       'VALIDATION_ERROR',
-      'El código de historia HRA para consulta puntual debe seguir el patrón HRA-SYN-NNNN.',
+      allowRealDni
+        ? 'El código de historia HRA debe seguir el patrón HRA-NNNN o HRA-2026-NNNN.'
+        : 'El código de historia HRA para consulta puntual debe seguir el patrón HRA-SYN-NNNN.',
     );
   }
   return { kind: 'HRA_HISTORY_CODE', value };
