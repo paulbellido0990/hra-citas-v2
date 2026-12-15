@@ -11,6 +11,7 @@ import {
   type ReportActor,
 } from '../access-control/transactional-authz.js';
 import { appointmentReport } from './appointment-report.service.js';
+import { analyticsReport } from './analytics-report.service.js';
 import { referralReport } from './referral-report.service.js';
 import { createReportSeal } from './report-seal.js';
 import { withReportRequest } from './report-request.js';
@@ -42,6 +43,11 @@ const referralFilters = z
       .optional(),
   })
   .refine(({ from, to }) => (from === undefined) === (to === undefined));
+
+const analyticsFilters = z.strictObject({
+  days: z.enum(['14', '30', '60']).transform(Number).optional(),
+  specialty: z.string().min(1).max(40).optional(),
+});
 
 const maxCatalogOffset = 10_000;
 const catalogPageSize = 50;
@@ -208,6 +214,30 @@ export function createReportsRouter(
           };
         },
         reportUnavailable,
+      );
+      if (!context.signal.aborted) res.json(data);
+    }),
+  );
+  router.get(
+    '/admin/reports/analytics',
+    withReportRequest(deps, transactions, async (req, res, actor, context) => {
+      const filters = parseFilters(analyticsFilters, req.query);
+      const data = await query(
+        actor,
+        context,
+        'appointments_read',
+        async (sql, { establishmentId }) => {
+          const analytics = await analyticsReport(sql, establishmentId, filters);
+          return {
+            data: analytics,
+            evidence: {
+              reportVariant: 'REPORT',
+              reportFamily: 'appointments',
+              reportCount: analytics.kpis.totalBookings,
+              reportFilterFields: Object.keys(filters),
+            },
+          };
+        },
       );
       if (!context.signal.aborted) res.json(data);
     }),
