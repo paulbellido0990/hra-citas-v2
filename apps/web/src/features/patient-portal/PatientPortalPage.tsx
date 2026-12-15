@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
 import { Icon } from '../../shared/ui/Icon';
 import { useAuth } from '../../app/AuthContext';
+import type { LayoutOutletContext } from '../../app/Layout';
 import { ApiClientError } from '../../shared/api/httpClient';
 import { NotificationConsentPanel } from './NotificationConsentPanel';
 import {
@@ -18,6 +19,8 @@ import {
 } from './portal-status-labels';
 
 export function PatientPortalPage() {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const { state, refresh } = useAuth();
   const [summary, setSummary] = useState<PatientPortalSummaryResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -76,13 +79,15 @@ export function PatientPortalPage() {
             >
               Mi portal del paciente
             </h1>
-            <span className="inline-flex items-center rounded-md border border-sky-900 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950">
-              Entorno sintético HRA · Datos ficticios
+            <span className="hra-portal-pill">
+              {liveMode ? 'Portal en línea · HRA' : 'Entorno sintético HRA · Datos ficticios'}
             </span>
           </div>
           <p className="text-sm leading-relaxed text-slate-700">
-            {summary?.simulationLabel ??
-              'Entorno sintético del Hospital Regional de Ayacucho (HRA) — Solo datos ficticios de prueba.'}
+            {liveMode
+              ? 'Gestiona tus citas médicas, referencias recibidas y preferencias de aviso en el Hospital Regional de Ayacucho.'
+              : (summary?.simulationLabel ??
+                'Entorno sintético del Hospital Regional de Ayacucho (HRA) — Solo datos ficticios de prueba.')}
           </p>
           {isPatient && summary?.account.hasLinkedHospitalRecord && (
             <nav
