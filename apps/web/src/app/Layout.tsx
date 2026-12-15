@@ -114,7 +114,10 @@ export function Layout() {
       : []),
     ...(capabilities?.account === reportAccount &&
     capabilities?.actions.includes('appointments_read')
-      ? [{ to: '/admin/reportes/citas', label: 'Reportes de citas' }]
+      ? [
+          { to: '/admin/reportes/estadisticas', label: 'Estadísticas y predicciones' },
+          { to: '/admin/reportes/citas', label: 'Reportes de citas' },
+        ]
       : []),
     ...(capabilities?.account === reportAccount && capabilities?.actions.includes('referrals_read')
       ? [{ to: '/admin/reportes/referencias', label: 'Reportes de referencias' }]
