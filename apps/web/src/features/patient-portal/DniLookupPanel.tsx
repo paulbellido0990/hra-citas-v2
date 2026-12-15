@@ -30,6 +30,7 @@ export interface CoordinatedInvalidationSignal {
 
 interface DniLookupPanelProps {
   selectedRecord: SelectedRecordForCorrection | null;
+  liveMode?: boolean;
   externalInvalidation?: CoordinatedInvalidationSignal | null;
   onApplyToCreate: (data: AppliedDniLookupData) => void;
   onApplyToCorrect: (data: AppliedDniLookupData & { recordId: string }) => void;
@@ -93,6 +94,7 @@ function mapDniLookupError(cause: unknown): string {
 
 export function DniLookupPanel({
   selectedRecord,
+  liveMode = false,
   externalInvalidation = null,
   onApplyToCreate,
   onApplyToCorrect,
@@ -209,13 +211,20 @@ export function DniLookupPanel({
     setInvalidateWarning('');
 
     const trimmed = dniInput.trim();
-    if (!/^9[0-9]{7}$/.test(trimmed)) {
-      setErrorMessage('Ingrese un único DNI sintético de 8 dígitos iniciando en 9.');
+    const dniRe = liveMode ? /^[0-9]{8}$/ : /^9[0-9]{7}$/;
+    if (!dniRe.test(trimmed)) {
+      setErrorMessage(
+        liveMode
+          ? 'Ingrese un DNI válido de 8 dígitos numéricos.'
+          : 'Ingrese un único DNI sintético de 8 dígitos iniciando en 9.',
+      );
       return;
     }
     if (!consentAttested) {
       setErrorMessage(
-        'Debe confirmar la constancia explícita sintética puntual antes de cada consulta.',
+        liveMode
+          ? 'Debe confirmar la constancia explícita de consentimiento (Ley N.° 29733) antes de cada consulta.'
+          : 'Debe confirmar la constancia explícita sintética puntual antes de cada consulta.',
       );
       return;
     }
@@ -285,22 +294,33 @@ export function DniLookupPanel({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id="dni-adapter-heading" className="text-lg font-semibold text-slate-900">
-            Consulta puntual asistida de DNI sintético (Adaptador FastAPI — modo stub)
+            {liveMode
+              ? 'Consulta puntual de DNI (apiperu.pe)'
+              : 'Consulta puntual asistida de DNI sintético (Adaptador FastAPI — modo stub)'}
           </h2>
           <p className="mt-1 text-xs text-slate-700">
-            Uso administrativo puntual. No equivale a consulta oficial RENIEC, autenticación del
-            titular ni verificación SIS. Los resultados permanecen solo en memoria hasta 5 minutos.
+            {liveMode
+              ? 'Uso administrativo puntual bajo Ley N.° 29733 (LPDP Perú). No sustituye validación presencial de identidad ni verificación SIS. Los resultados permanecen en memoria hasta 5 minutos.'
+              : 'Uso administrativo puntual. No equivale a consulta oficial RENIEC, autenticación del titular ni verificación SIS. Los resultados permanecen solo en memoria hasta 5 minutos.'}
           </p>
         </div>
-        <span className="inline-flex items-center rounded-md border border-amber-700 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-950">
-          Modo stub sintético
+        <span
+          className={
+            liveMode
+              ? 'inline-flex items-center rounded-md border border-[#075b56]/30 bg-[#edf3eb] px-2.5 py-1 text-xs font-semibold text-[#075b56]'
+              : 'inline-flex items-center rounded-md border border-amber-700 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-950'
+          }
+        >
+          {liveMode ? 'Modo en vivo · apiperu.pe' : 'Modo stub sintético'}
         </span>
       </div>
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 md:grid-cols-2" noValidate>
         <div>
           <label htmlFor="dni-adapter-input" className="block text-sm font-medium text-slate-900">
-            DNI sintético puntual (8 dígitos, inicia en 9)
+            {liveMode
+              ? 'Número de DNI (8 dígitos)'
+              : 'DNI sintético puntual (8 dígitos, inicia en 9)'}
           </label>
           <input
             id="dni-adapter-input"
@@ -310,9 +330,9 @@ export function DniLookupPanel({
             autoComplete="off"
             maxLength={8}
             value={dniInput}
-            onChange={(e) => handleDniChange(e.target.value)}
+            onChange={(e) => handleDniChange(e.target.value.replace(/\D/g, '').slice(0, 8))}
             className={inputClass}
-            placeholder="91000001"
+            placeholder={liveMode ? '45678912' : '91000001'}
           />
         </div>
 
@@ -344,19 +364,23 @@ export function DniLookupPanel({
               type="checkbox"
               checked={consentAttested}
               onChange={(e) => setConsentAttested(e.target.checked)}
-              className="mt-1 h-4 w-4 shrink-0 rounded border-slate-400 text-sky-900 focus:ring-2 focus:ring-sky-900"
+              className="mt-1 h-4 w-4 shrink-0 rounded border-slate-400 text-[#075b56] focus:ring-2 focus:ring-[#075b56]"
             />
             <span>
-              Confirmo constancia explícita sintética puntual para esta única consulta
-              administrativa (requiere reconfirmación en cada envío; independiente del opt-in de
-              notificaciones).
+              {liveMode
+                ? 'Confirmo autorización expresa del titular (Ley N.° 29733) para esta única consulta administrativa de DNI.'
+                : 'Confirmo constancia explícita sintética puntual para esta única consulta administrativa (requiere reconfirmación en cada envío; independiente del opt-in de notificaciones).'}
             </span>
           </label>
         </div>
 
         <div className="flex flex-wrap gap-3 md:col-span-2">
           <button type="submit" disabled={viewState.kind === 'LOADING'} className={primaryBtnClass}>
-            {viewState.kind === 'LOADING' ? 'Consultando adaptador...' : 'Consultar DNI sintético'}
+            {viewState.kind === 'LOADING'
+              ? 'Consultando DNI...'
+              : liveMode
+                ? 'Consultar DNI'
+                : 'Consultar DNI sintético'}
           </button>
           <button
             type="button"

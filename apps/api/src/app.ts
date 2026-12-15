@@ -535,6 +535,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     options.clock,
     dniProvenanceService,
     dniAttestationRepository,
+    env.DNI_ADAPTER_MODE === 'live',
   );
   const accounts = new AccountAdminService(auditRepository, sessionService);
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
+import type { LayoutOutletContext } from '../../app/Layout';
 import { ApiClientError } from '../../shared/api/httpClient';
 import {
   DniLookupPanel,
@@ -77,6 +78,8 @@ function mapAdminError(cause: unknown): string {
 }
 
 export function AdminPatientsPage() {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const { state } = useAuth();
   const isAuthorizedAdmin =
     state.status === 'authenticated' &&
@@ -387,27 +390,34 @@ export function AdminPatientsPage() {
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 id="admin-patients-heading" className="text-2xl font-bold text-slate-900">
-            Gestión de pacientes sintéticos del HRA
+            {liveMode ? 'Gestión de pacientes del HRA' : 'Gestión de pacientes sintéticos del HRA'}
           </h1>
-          <span className="inline-flex items-center rounded-md border border-amber-700 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-950">
-            Entorno sintético de prueba — Sin consulta externa oficial
+          <span
+            className={
+              liveMode
+                ? 'inline-flex items-center rounded-md border border-[#075b56]/30 bg-[#edf3eb] px-3 py-1 text-xs font-semibold text-[#075b56]'
+                : 'inline-flex items-center rounded-md border border-amber-700 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-950'
+            }
+          >
+            {liveMode
+              ? 'Admisión en línea · Protección Ley N.° 29733'
+              : 'Entorno sintético de prueba — Sin consulta externa oficial'}
           </span>
         </div>
         <p className="mt-2 text-sm leading-relaxed text-slate-700">
-          Registro manual sintético, consulta puntual protegida contra búsquedas masivas y
-          corrección controlada limitada al nombre completo sintético y la cobertura SIS simulada.
-          Esta etapa no consulta servicios externos oficiales (API Perú / SIS / REFCON) y no crea
-          cuentas digitales automáticamente.
+          {liveMode
+            ? 'Registro administrativo de pacientes, consulta puntual de DNI mediante apiperu.pe con constancia auditable y actualización controlada de nombre completo y cobertura SIS.'
+            : 'Registro manual sintético, consulta puntual protegida contra búsquedas masivas y corrección controlada limitada al nombre completo sintético y la cobertura SIS simulada. Esta etapa no consulta servicios externos oficiales (API Perú / SIS / REFCON) y no crea cuentas digitales automáticamente.'}
         </p>
         <div className="mt-4 flex flex-wrap gap-3 text-sm">
           <Link to="/admin/account-access" className={secondaryBtnClass}>
-            Vinculación cuenta-registro (SPEC-001)
+            Vinculación cuenta-registro
           </Link>
           <Link to="/admin/citas" className={secondaryBtnClass}>
-            Citas asistidas (SPEC-004)
+            Citas asistidas
           </Link>
           <Link to="/admin/referencias/conformidades" className={secondaryBtnClass}>
-            Programación referida asistida (SPEC-005)
+            Programación referida asistida
           </Link>
         </div>
       </div>
@@ -433,6 +443,7 @@ export function AdminPatientsPage() {
       )}
 
       <DniLookupPanel
+        liveMode={liveMode}
         selectedRecord={
           record
             ? {
@@ -456,26 +467,28 @@ export function AdminPatientsPage() {
           aria-labelledby="manual-intake-heading"
         >
           <h2 id="manual-intake-heading" className="text-lg font-semibold text-slate-900">
-            Alta manual de paciente sintético
+            {liveMode ? 'Alta administrativa de paciente' : 'Alta manual de paciente sintético'}
           </h2>
           <p className="text-xs text-slate-700">
-            El DNI sintético y el código de historia HRA quedan inmutables tras el registro.
+            {liveMode
+              ? 'El DNI y el código de historia HRA quedan inmutables tras el registro.'
+              : 'El DNI sintético y el código de historia HRA quedan inmutables tras el registro.'}
           </p>
 
           <div>
             <label htmlFor="create-dni" className="block text-sm font-medium text-slate-900">
-              DNI sintético (8 dígitos, inicia en 9)
+              {liveMode ? 'DNI (8 dígitos)' : 'DNI sintético (8 dígitos, inicia en 9)'}
             </label>
             <input
               id="create-dni"
               name="syntheticDni"
               type="text"
               required
-              pattern="^9[0-9]{7}$"
+              pattern={liveMode ? '^[0-9]{8}$' : '^9[0-9]{7}$'}
               maxLength={8}
               value={dni}
               onChange={(e) => {
-                setDni(e.target.value);
+                setDni(e.target.value.replace(/\D/g, '').slice(0, 8));
                 if (appliedProvenance) {
                   // AUD-011-04-R2: Coordinated invalidation across create form, DniLookupPanel,
                   // and server (clears unedited name, hides MATCHED card, blocks re-apply,
@@ -486,13 +499,13 @@ export function AdminPatientsPage() {
                 }
               }}
               className={inputClass}
-              placeholder="90001234"
+              placeholder={liveMode ? '45678912' : '90001234'}
             />
           </div>
 
           <div>
             <label htmlFor="create-history" className="block text-sm font-medium text-slate-900">
-              Código de historia HRA sintético
+              {liveMode ? 'Código de historia HRA' : 'Código de historia HRA sintético'}
             </label>
             <input
               id="create-history"
@@ -503,13 +516,13 @@ export function AdminPatientsPage() {
               value={historyCode}
               onChange={(e) => setHistoryCode(e.target.value)}
               className={inputClass}
-              placeholder="HRA-SYN-1234"
+              placeholder={liveMode ? 'HRA-2026-0001' : 'HRA-SYN-1234'}
             />
           </div>
 
           <div>
             <label htmlFor="create-name" className="block text-sm font-medium text-slate-900">
-              Nombre completo sintético
+              {liveMode ? 'Nombre completo' : 'Nombre completo sintético'}
             </label>
             <input
               id="create-name"
@@ -524,13 +537,13 @@ export function AdminPatientsPage() {
                 setAppliedProvenance(null);
               }}
               className={inputClass}
-              placeholder="Persona Sintética Ejemplo HRA"
+              placeholder={liveMode ? 'María Elena Quispe Huamán' : 'Persona Sintética Ejemplo HRA'}
             />
           </div>
 
           <div>
             <label htmlFor="create-sis" className="block text-sm font-medium text-slate-900">
-              Cobertura SIS simulada inicial
+              {liveMode ? 'Cobertura SIS inicial' : 'Cobertura SIS simulada inicial'}
             </label>
             <select
               id="create-sis"
@@ -541,14 +554,18 @@ export function AdminPatientsPage() {
             >
               {SIS_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {opt.label}
+                  {liveMode && opt.value === 'SIS_SIMULATED_ELIGIBLE'
+                    ? 'SIS elegible'
+                    : liveMode && opt.value === 'SIS_SIMULATED_INELIGIBLE'
+                      ? 'No elegible SIS'
+                      : opt.label}
                 </option>
               ))}
             </select>
           </div>
 
           <button type="submit" disabled={busy} className={primaryBtnClass}>
-            Registrar paciente sintético
+            {liveMode ? 'Registrar paciente' : 'Registrar paciente sintético'}
           </button>
         </form>
 
@@ -578,7 +595,9 @@ export function AdminPatientsPage() {
               }
               className={inputClass}
             >
-              <option value="SYNTHETIC_DNI">DNI sintético exacto</option>
+              <option value="SYNTHETIC_DNI">
+                {liveMode ? 'DNI exacto' : 'DNI sintético exacto'}
+              </option>
               <option value="HRA_HISTORY_CODE">Código de historia HRA exacto</option>
             </select>
           </div>
@@ -596,7 +615,15 @@ export function AdminPatientsPage() {
               value={lookupValue}
               onChange={(e) => setLookupValue(e.target.value)}
               className={inputClass}
-              placeholder={lookupKind === 'SYNTHETIC_DNI' ? '90000001' : 'HRA-SYN-0001'}
+              placeholder={
+                lookupKind === 'SYNTHETIC_DNI'
+                  ? liveMode
+                    ? '45678912'
+                    : '90000001'
+                  : liveMode
+                    ? 'HRA-2026-0001'
+                    : 'HRA-SYN-0001'
+              }
             />
           </div>
 

@@ -1,6 +1,7 @@
 import { AssistanceConsentForm } from './AssistanceConsentForm';
 import { useRef, useState, type FormEvent } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation, useOutletContext, useSearchParams } from 'react-router';
+import type { LayoutOutletContext } from '../../app/Layout';
 import { Journey } from '../../shared/ui/Journey';
 import { Icon } from '../../shared/ui/Icon';
 import type { Slot } from '../medical-schedules/scheduling.api';
@@ -19,6 +20,8 @@ import {
 type Result = { appointmentId: string; ticketId: string };
 
 function Booking() {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const [query] = useSearchParams();
   const slotId = query.get('cupo') ?? '';
   const location = useLocation();
@@ -83,11 +86,17 @@ function Booking() {
             name="modality"
             title="Modalidad"
             options={[
-              ['SIS', 'SIS sintético'],
-              ['PARTICULAR', 'Particular sintético'],
+              ['SIS', liveMode ? 'Seguro Integral de Salud (SIS)' : 'SIS sintético'],
+              ['PARTICULAR', liveMode ? 'Atención particular' : 'Particular sintético'],
             ]}
           />
-          <Label title="Entiendo que la modalidad particular es una simulación sin pago">
+          <Label
+            title={
+              liveMode
+                ? 'Confirmo los términos de atención particular (el pago se realiza presencialmente en caja del HRA)'
+                : 'Entiendo que la modalidad particular es una simulación sin pago'
+            }
+          >
             <input name="demo" type="checkbox" className="size-6" />
           </Label>
           <Label title="Confirmo la reserva del cupo seleccionado">
