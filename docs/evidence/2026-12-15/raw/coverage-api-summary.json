@@ -1,0 +1,951 @@
+﻿{
+  "total": {
+    "lines": { "total": 9363, "covered": 6665, "skipped": 0, "pct": 71.18 },
+    "statements": { "total": 10149, "covered": 7031, "skipped": 0, "pct": 69.27 },
+    "functions": { "total": 1888, "covered": 1351, "skipped": 0, "pct": 71.55 },
+    "branches": { "total": 6917, "covered": 4268, "skipped": 0, "pct": 61.7 },
+    "branchesTrue": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/app.ts": {
+    "lines": { "total": 192, "covered": 170, "skipped": 0, "pct": 88.54 },
+    "functions": { "total": 42, "covered": 25, "skipped": 0, "pct": 59.52 },
+    "statements": { "total": 198, "covered": 175, "skipped": 0, "pct": 88.38 },
+    "branches": { "total": 60, "covered": 44, "skipped": 0, "pct": 73.33 }
+  },
+  "apps/api/src/index.ts": {
+    "lines": { "total": 9, "covered": 8, "skipped": 0, "pct": 88.88 },
+    "functions": { "total": 2, "covered": 2, "skipped": 0, "pct": 100 },
+    "statements": { "total": 9, "covered": 8, "skipped": 0, "pct": 88.88 },
+    "branches": { "total": 4, "covered": 3, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/server.ts": {
+    "lines": { "total": 42, "covered": 33, "skipped": 0, "pct": 78.57 },
+    "functions": { "total": 13, "covered": 9, "skipped": 0, "pct": 69.23 },
+    "statements": { "total": 45, "covered": 35, "skipped": 0, "pct": 77.77 },
+    "branches": { "total": 20, "covered": 12, "skipped": 0, "pct": 60 }
+  },
+  "apps/api/src/cli/bootstrap-admin.ts": {
+    "lines": { "total": 32, "covered": 0, "skipped": 0, "pct": 0 },
+    "functions": { "total": 2, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 33, "covered": 0, "skipped": 0, "pct": 0 },
+    "branches": { "total": 16, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/cli/reset-admin-mfa.ts": {
+    "lines": { "total": 22, "covered": 0, "skipped": 0, "pct": 0 },
+    "functions": { "total": 2, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 22, "covered": 0, "skipped": 0, "pct": 0 },
+    "branches": { "total": 4, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/config/env.ts": {
+    "lines": { "total": 157, "covered": 116, "skipped": 0, "pct": 73.88 },
+    "functions": { "total": 28, "covered": 25, "skipped": 0, "pct": 89.28 },
+    "statements": { "total": 166, "covered": 123, "skipped": 0, "pct": 74.09 },
+    "branches": { "total": 217, "covered": 153, "skipped": 0, "pct": 70.5 }
+  },
+  "apps/api/src/modules/access-control/account-admin.service.ts": {
+    "lines": { "total": 43, "covered": 41, "skipped": 0, "pct": 95.34 },
+    "functions": { "total": 12, "covered": 12, "skipped": 0, "pct": 100 },
+    "statements": { "total": 52, "covered": 49, "skipped": 0, "pct": 94.23 },
+    "branches": { "total": 46, "covered": 33, "skipped": 0, "pct": 71.73 }
+  },
+  "apps/api/src/modules/access-control/admin-accounts.routes.ts": {
+    "lines": { "total": 83, "covered": 80, "skipped": 0, "pct": 96.38 },
+    "functions": { "total": 26, "covered": 26, "skipped": 0, "pct": 100 },
+    "statements": { "total": 86, "covered": 83, "skipped": 0, "pct": 96.51 },
+    "branches": { "total": 12, "covered": 9, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/access-control/admin-mfa.routes.ts": {
+    "lines": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "functions": { "total": 5, "covered": 5, "skipped": 0, "pct": 100 },
+    "statements": { "total": 19, "covered": 18, "skipped": 0, "pct": 94.73 },
+    "branches": { "total": 8, "covered": 6, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/access-control/authz.middleware.ts": {
+    "lines": { "total": 74, "covered": 61, "skipped": 0, "pct": 82.43 },
+    "functions": { "total": 14, "covered": 12, "skipped": 0, "pct": 85.71 },
+    "statements": { "total": 75, "covered": 61, "skipped": 0, "pct": 81.33 },
+    "branches": { "total": 62, "covered": 52, "skipped": 0, "pct": 83.87 }
+  },
+  "apps/api/src/modules/access-control/rbac-policy.ts": {
+    "lines": { "total": 21, "covered": 21, "skipped": 0, "pct": 100 },
+    "functions": { "total": 5, "covered": 5, "skipped": 0, "pct": 100 },
+    "statements": { "total": 22, "covered": 22, "skipped": 0, "pct": 100 },
+    "branches": { "total": 14, "covered": 14, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/access-control/report-scopes.service.ts": {
+    "lines": { "total": 35, "covered": 34, "skipped": 0, "pct": 97.14 },
+    "functions": { "total": 10, "covered": 10, "skipped": 0, "pct": 100 },
+    "statements": { "total": 38, "covered": 36, "skipped": 0, "pct": 94.73 },
+    "branches": { "total": 26, "covered": 23, "skipped": 0, "pct": 88.46 }
+  },
+  "apps/api/src/modules/access-control/transactional-authz.ts": {
+    "lines": { "total": 50, "covered": 48, "skipped": 0, "pct": 96 },
+    "functions": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "statements": { "total": 54, "covered": 52, "skipped": 0, "pct": 96.29 },
+    "branches": { "total": 65, "covered": 63, "skipped": 0, "pct": 96.92 }
+  },
+  "apps/api/src/modules/appointments/appointment-authz.ts": {
+    "lines": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "functions": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 },
+    "statements": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/appointments/appointment-eligibility.ts": {
+    "lines": { "total": 20, "covered": 20, "skipped": 0, "pct": 100 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 24, "covered": 23, "skipped": 0, "pct": 95.83 },
+    "branches": { "total": 20, "covered": 19, "skipped": 0, "pct": 95 }
+  },
+  "apps/api/src/modules/appointments/appointment-impact-sweep.ts": {
+    "lines": { "total": 30, "covered": 29, "skipped": 0, "pct": 96.66 },
+    "functions": { "total": 5, "covered": 5, "skipped": 0, "pct": 100 },
+    "statements": { "total": 31, "covered": 29, "skipped": 0, "pct": 93.54 },
+    "branches": { "total": 16, "covered": 12, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/appointments/appointment-impact.service.ts": {
+    "lines": { "total": 12, "covered": 12, "skipped": 0, "pct": 100 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 15, "covered": 14, "skipped": 0, "pct": 93.33 },
+    "branches": { "total": 4, "covered": 3, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/appointments/appointment-outcomes.service.ts": {
+    "lines": { "total": 22, "covered": 22, "skipped": 0, "pct": 100 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 24, "covered": 24, "skipped": 0, "pct": 100 },
+    "branches": { "total": 16, "covered": 16, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/appointments/appointment-transaction.ts": {
+    "lines": { "total": 50, "covered": 49, "skipped": 0, "pct": 98 },
+    "functions": { "total": 7, "covered": 6, "skipped": 0, "pct": 85.71 },
+    "statements": { "total": 53, "covered": 51, "skipped": 0, "pct": 96.22 },
+    "branches": { "total": 30, "covered": 27, "skipped": 0, "pct": 90 }
+  },
+  "apps/api/src/modules/appointments/appointment-views.ts": {
+    "lines": { "total": 10, "covered": 10, "skipped": 0, "pct": 100 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 10, "covered": 10, "skipped": 0, "pct": 100 },
+    "branches": { "total": 6, "covered": 4, "skipped": 0, "pct": 66.66 }
+  },
+  "apps/api/src/modules/appointments/appointments.routes.ts": {
+    "lines": { "total": 146, "covered": 141, "skipped": 0, "pct": 96.57 },
+    "functions": { "total": 46, "covered": 43, "skipped": 0, "pct": 93.47 },
+    "statements": { "total": 160, "covered": 150, "skipped": 0, "pct": 93.75 },
+    "branches": { "total": 66, "covered": 56, "skipped": 0, "pct": 84.84 }
+  },
+  "apps/api/src/modules/appointments/assistance.service.ts": {
+    "lines": { "total": 81, "covered": 74, "skipped": 0, "pct": 91.35 },
+    "functions": { "total": 18, "covered": 18, "skipped": 0, "pct": 100 },
+    "statements": { "total": 92, "covered": 78, "skipped": 0, "pct": 84.78 },
+    "branches": { "total": 94, "covered": 75, "skipped": 0, "pct": 79.78 }
+  },
+  "apps/api/src/modules/appointments/booking.service.ts": {
+    "lines": { "total": 36, "covered": 35, "skipped": 0, "pct": 97.22 },
+    "functions": { "total": 8, "covered": 8, "skipped": 0, "pct": 100 },
+    "statements": { "total": 38, "covered": 36, "skipped": 0, "pct": 94.73 },
+    "branches": { "total": 32, "covered": 30, "skipped": 0, "pct": 93.75 }
+  },
+  "apps/api/src/modules/appointments/demo-eligibility.ts": {
+    "lines": { "total": 4, "covered": 3, "skipped": 0, "pct": 75 },
+    "functions": { "total": 2, "covered": 2, "skipped": 0, "pct": 100 },
+    "statements": { "total": 4, "covered": 3, "skipped": 0, "pct": 75 },
+    "branches": { "total": 2, "covered": 1, "skipped": 0, "pct": 50 }
+  },
+  "apps/api/src/modules/appointments/lifecycle.service.ts": {
+    "lines": { "total": 35, "covered": 29, "skipped": 0, "pct": 82.85 },
+    "functions": { "total": 4, "covered": 3, "skipped": 0, "pct": 75 },
+    "statements": { "total": 36, "covered": 30, "skipped": 0, "pct": 83.33 },
+    "branches": { "total": 36, "covered": 29, "skipped": 0, "pct": 80.55 }
+  },
+  "apps/api/src/modules/audit/audit-query.service.ts": {
+    "lines": { "total": 36, "covered": 36, "skipped": 0, "pct": 100 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 40, "covered": 40, "skipped": 0, "pct": 100 },
+    "branches": { "total": 26, "covered": 26, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/audit/audit.repository.ts": {
+    "lines": { "total": 46, "covered": 32, "skipped": 0, "pct": 69.56 },
+    "functions": { "total": 12, "covered": 9, "skipped": 0, "pct": 75 },
+    "statements": { "total": 48, "covered": 33, "skipped": 0, "pct": 68.75 },
+    "branches": { "total": 70, "covered": 43, "skipped": 0, "pct": 61.42 }
+  },
+  "apps/api/src/modules/audit/audit.routes.ts": {
+    "lines": { "total": 34, "covered": 33, "skipped": 0, "pct": 97.05 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 35, "covered": 33, "skipped": 0, "pct": 94.28 },
+    "branches": { "total": 10, "covered": 8, "skipped": 0, "pct": 80 }
+  },
+  "apps/api/src/modules/auth/csrf.routes.ts": {
+    "lines": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "functions": { "total": 2, "covered": 2, "skipped": 0, "pct": 100 },
+    "statements": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/auth/login.service.ts": {
+    "lines": { "total": 66, "covered": 65, "skipped": 0, "pct": 98.48 },
+    "functions": { "total": 17, "covered": 17, "skipped": 0, "pct": 100 },
+    "statements": { "total": 73, "covered": 71, "skipped": 0, "pct": 97.26 },
+    "branches": { "total": 55, "covered": 47, "skipped": 0, "pct": 85.45 }
+  },
+  "apps/api/src/modules/auth/mfa.routes.ts": {
+    "lines": { "total": 24, "covered": 22, "skipped": 0, "pct": 91.66 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 25, "covered": 22, "skipped": 0, "pct": 88 },
+    "branches": { "total": 4, "covered": 2, "skipped": 0, "pct": 50 }
+  },
+  "apps/api/src/modules/auth/mfa.service.ts": {
+    "lines": { "total": 98, "covered": 93, "skipped": 0, "pct": 94.89 },
+    "functions": { "total": 25, "covered": 24, "skipped": 0, "pct": 96 },
+    "statements": { "total": 111, "covered": 100, "skipped": 0, "pct": 90.09 },
+    "branches": { "total": 104, "covered": 78, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/auth/recovery.routes.ts": {
+    "lines": { "total": 31, "covered": 28, "skipped": 0, "pct": 90.32 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 31, "covered": 28, "skipped": 0, "pct": 90.32 },
+    "branches": { "total": 21, "covered": 9, "skipped": 0, "pct": 42.85 }
+  },
+  "apps/api/src/modules/auth/recovery.service.ts": {
+    "lines": { "total": 89, "covered": 84, "skipped": 0, "pct": 94.38 },
+    "functions": { "total": 17, "covered": 17, "skipped": 0, "pct": 100 },
+    "statements": { "total": 97, "covered": 91, "skipped": 0, "pct": 93.81 },
+    "branches": { "total": 41, "covered": 38, "skipped": 0, "pct": 92.68 }
+  },
+  "apps/api/src/modules/auth/registration.routes.ts": {
+    "lines": { "total": 80, "covered": 56, "skipped": 0, "pct": 70 },
+    "functions": { "total": 14, "covered": 12, "skipped": 0, "pct": 85.71 },
+    "statements": { "total": 80, "covered": 56, "skipped": 0, "pct": 70 },
+    "branches": { "total": 62, "covered": 26, "skipped": 0, "pct": 41.93 }
+  },
+  "apps/api/src/modules/auth/registration.service.ts": {
+    "lines": { "total": 95, "covered": 83, "skipped": 0, "pct": 87.36 },
+    "functions": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "statements": { "total": 101, "covered": 88, "skipped": 0, "pct": 87.12 },
+    "branches": { "total": 56, "covered": 43, "skipped": 0, "pct": 76.78 }
+  },
+  "apps/api/src/modules/auth/session.routes.ts": {
+    "lines": { "total": 41, "covered": 35, "skipped": 0, "pct": 85.36 },
+    "functions": { "total": 9, "covered": 9, "skipped": 0, "pct": 100 },
+    "statements": { "total": 42, "covered": 36, "skipped": 0, "pct": 85.71 },
+    "branches": { "total": 15, "covered": 9, "skipped": 0, "pct": 60 }
+  },
+  "apps/api/src/modules/auth/session.service.ts": {
+    "lines": { "total": 158, "covered": 151, "skipped": 0, "pct": 95.56 },
+    "functions": { "total": 31, "covered": 31, "skipped": 0, "pct": 100 },
+    "statements": { "total": 165, "covered": 157, "skipped": 0, "pct": 95.15 },
+    "branches": { "total": 116, "covered": 99, "skipped": 0, "pct": 85.34 }
+  },
+  "apps/api/src/modules/catalogs/catalog-validation.ts": {
+    "lines": { "total": 46, "covered": 46, "skipped": 0, "pct": 100 },
+    "functions": { "total": 23, "covered": 23, "skipped": 0, "pct": 100 },
+    "statements": { "total": 47, "covered": 47, "skipped": 0, "pct": 100 },
+    "branches": { "total": 12, "covered": 12, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/catalogs/catalogs.routes.ts": {
+    "lines": { "total": 115, "covered": 114, "skipped": 0, "pct": 99.13 },
+    "functions": { "total": 30, "covered": 30, "skipped": 0, "pct": 100 },
+    "statements": { "total": 115, "covered": 114, "skipped": 0, "pct": 99.13 },
+    "branches": { "total": 8, "covered": 6, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/catalogs/consultation-room.service.ts": {
+    "lines": { "total": 129, "covered": 104, "skipped": 0, "pct": 80.62 },
+    "functions": { "total": 19, "covered": 16, "skipped": 0, "pct": 84.21 },
+    "statements": { "total": 132, "covered": 106, "skipped": 0, "pct": 80.3 },
+    "branches": { "total": 73, "covered": 57, "skipped": 0, "pct": 78.08 }
+  },
+  "apps/api/src/modules/catalogs/establishment.service.ts": {
+    "lines": { "total": 17, "covered": 15, "skipped": 0, "pct": 88.23 },
+    "functions": { "total": 5, "covered": 5, "skipped": 0, "pct": 100 },
+    "statements": { "total": 17, "covered": 15, "skipped": 0, "pct": 88.23 },
+    "branches": { "total": 4, "covered": 2, "skipped": 0, "pct": 50 }
+  },
+  "apps/api/src/modules/catalogs/specialty.service.ts": {
+    "lines": { "total": 105, "covered": 88, "skipped": 0, "pct": 83.8 },
+    "functions": { "total": 19, "covered": 15, "skipped": 0, "pct": 78.94 },
+    "statements": { "total": 106, "covered": 88, "skipped": 0, "pct": 83.01 },
+    "branches": { "total": 70, "covered": 53, "skipped": 0, "pct": 75.71 }
+  },
+  "apps/api/src/modules/chatbot/ai-adapter.client.ts": {
+    "lines": { "total": 154, "covered": 98, "skipped": 0, "pct": 63.63 },
+    "functions": { "total": 14, "covered": 10, "skipped": 0, "pct": 71.42 },
+    "statements": { "total": 163, "covered": 101, "skipped": 0, "pct": 61.96 },
+    "branches": { "total": 132, "covered": 68, "skipped": 0, "pct": 51.51 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-assist.service.ts": {
+    "lines": { "total": 87, "covered": 9, "skipped": 0, "pct": 10.34 },
+    "functions": { "total": 18, "covered": 1, "skipped": 0, "pct": 5.55 },
+    "statements": { "total": 96, "covered": 9, "skipped": 0, "pct": 9.37 },
+    "branches": { "total": 73, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-confirmation.service.ts": {
+    "lines": { "total": 97, "covered": 1, "skipped": 0, "pct": 1.03 },
+    "functions": { "total": 9, "covered": 1, "skipped": 0, "pct": 11.11 },
+    "statements": { "total": 101, "covered": 1, "skipped": 0, "pct": 0.99 },
+    "branches": { "total": 102, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-draft.repository.ts": {
+    "lines": { "total": 26, "covered": 2, "skipped": 0, "pct": 7.69 },
+    "functions": { "total": 11, "covered": 1, "skipped": 0, "pct": 9.09 },
+    "statements": { "total": 28, "covered": 2, "skipped": 0, "pct": 7.14 },
+    "branches": { "total": 12, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-epoch-handle.repository.ts": {
+    "lines": { "total": 36, "covered": 4, "skipped": 0, "pct": 11.11 },
+    "functions": { "total": 9, "covered": 1, "skipped": 0, "pct": 11.11 },
+    "statements": { "total": 38, "covered": 4, "skipped": 0, "pct": 10.52 },
+    "branches": { "total": 16, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-metrics.service.ts": {
+    "lines": { "total": 4, "covered": 1, "skipped": 0, "pct": 25 },
+    "functions": { "total": 3, "covered": 1, "skipped": 0, "pct": 33.33 },
+    "statements": { "total": 5, "covered": 1, "skipped": 0, "pct": 20 },
+    "branches": { "total": 3, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-privacy-gate.ts": {
+    "lines": { "total": 83, "covered": 66, "skipped": 0, "pct": 79.51 },
+    "functions": { "total": 5, "covered": 4, "skipped": 0, "pct": 80 },
+    "statements": { "total": 91, "covered": 68, "skipped": 0, "pct": 74.72 },
+    "branches": { "total": 73, "covered": 47, "skipped": 0, "pct": 64.38 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-purge.service.ts": {
+    "lines": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-quota.repository.ts": {
+    "lines": { "total": 56, "covered": 2, "skipped": 0, "pct": 3.57 },
+    "functions": { "total": 5, "covered": 1, "skipped": 0, "pct": 20 },
+    "statements": { "total": 57, "covered": 2, "skipped": 0, "pct": 3.5 },
+    "branches": { "total": 53, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-sql-deadline.ts": {
+    "lines": { "total": 43, "covered": 27, "skipped": 0, "pct": 62.79 },
+    "functions": { "total": 11, "covered": 8, "skipped": 0, "pct": 72.72 },
+    "statements": { "total": 47, "covered": 28, "skipped": 0, "pct": 59.57 },
+    "branches": { "total": 34, "covered": 7, "skipped": 0, "pct": 20.58 }
+  },
+  "apps/api/src/modules/chatbot/chatbot-tools.executor.ts": {
+    "lines": { "total": 86, "covered": 4, "skipped": 0, "pct": 4.65 },
+    "functions": { "total": 13, "covered": 1, "skipped": 0, "pct": 7.69 },
+    "statements": { "total": 94, "covered": 4, "skipped": 0, "pct": 4.25 },
+    "branches": { "total": 64, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/chatbot.routes.ts": {
+    "lines": { "total": 147, "covered": 19, "skipped": 0, "pct": 12.92 },
+    "functions": { "total": 12, "covered": 1, "skipped": 0, "pct": 8.33 },
+    "statements": { "total": 149, "covered": 19, "skipped": 0, "pct": 12.75 },
+    "branches": { "total": 72, "covered": 1, "skipped": 0, "pct": 1.38 }
+  },
+  "apps/api/src/modules/chatbot/chatbot.service.ts": {
+    "lines": { "total": 89, "covered": 4, "skipped": 0, "pct": 4.49 },
+    "functions": { "total": 13, "covered": 1, "skipped": 0, "pct": 7.69 },
+    "statements": { "total": 92, "covered": 4, "skipped": 0, "pct": 4.34 },
+    "branches": { "total": 94, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/chatbot/faq-catalog.service.ts": {
+    "lines": { "total": 22, "covered": 16, "skipped": 0, "pct": 72.72 },
+    "functions": { "total": 10, "covered": 7, "skipped": 0, "pct": 70 },
+    "statements": { "total": 24, "covered": 17, "skipped": 0, "pct": 70.83 },
+    "branches": { "total": 22, "covered": 17, "skipped": 0, "pct": 77.27 }
+  },
+  "apps/api/src/modules/chatbot/index.ts": {
+    "lines": { "total": 1, "covered": 0, "skipped": 0, "pct": 0 },
+    "functions": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 },
+    "statements": { "total": 1, "covered": 0, "skipped": 0, "pct": 0 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/hospital-records/dni-adapter.client.ts": {
+    "lines": { "total": 112, "covered": 94, "skipped": 0, "pct": 83.92 },
+    "functions": { "total": 14, "covered": 9, "skipped": 0, "pct": 64.28 },
+    "statements": { "total": 120, "covered": 95, "skipped": 0, "pct": 79.16 },
+    "branches": { "total": 97, "covered": 72, "skipped": 0, "pct": 74.22 }
+  },
+  "apps/api/src/modules/hospital-records/dni-attestation.repository.ts": {
+    "lines": { "total": 48, "covered": 45, "skipped": 0, "pct": 93.75 },
+    "functions": { "total": 18, "covered": 14, "skipped": 0, "pct": 77.77 },
+    "statements": { "total": 50, "covered": 45, "skipped": 0, "pct": 90 },
+    "branches": { "total": 32, "covered": 26, "skipped": 0, "pct": 81.25 }
+  },
+  "apps/api/src/modules/hospital-records/dni-lookup.routes.ts": {
+    "lines": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "functions": { "total": 5, "covered": 4, "skipped": 0, "pct": 80 },
+    "statements": { "total": 19, "covered": 17, "skipped": 0, "pct": 89.47 },
+    "branches": { "total": 4, "covered": 2, "skipped": 0, "pct": 50 }
+  },
+  "apps/api/src/modules/hospital-records/dni-lookup.service.ts": {
+    "lines": { "total": 99, "covered": 88, "skipped": 0, "pct": 88.88 },
+    "functions": { "total": 13, "covered": 10, "skipped": 0, "pct": 76.92 },
+    "statements": { "total": 100, "covered": 89, "skipped": 0, "pct": 89 },
+    "branches": { "total": 95, "covered": 67, "skipped": 0, "pct": 70.52 }
+  },
+  "apps/api/src/modules/hospital-records/dni-provenance.service.ts": {
+    "lines": { "total": 66, "covered": 59, "skipped": 0, "pct": 89.39 },
+    "functions": { "total": 13, "covered": 13, "skipped": 0, "pct": 100 },
+    "statements": { "total": 66, "covered": 59, "skipped": 0, "pct": 89.39 },
+    "branches": { "total": 62, "covered": 54, "skipped": 0, "pct": 87.09 }
+  },
+  "apps/api/src/modules/hospital-records/dni-quota.repository.ts": {
+    "lines": { "total": 30, "covered": 26, "skipped": 0, "pct": 86.66 },
+    "functions": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "statements": { "total": 30, "covered": 26, "skipped": 0, "pct": 86.66 },
+    "branches": { "total": 16, "covered": 12, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/hospital-records/hospital-record-admin.routes.ts": {
+    "lines": { "total": 39, "covered": 38, "skipped": 0, "pct": 97.43 },
+    "functions": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "statements": { "total": 41, "covered": 40, "skipped": 0, "pct": 97.56 },
+    "branches": { "total": 16, "covered": 14, "skipped": 0, "pct": 87.5 }
+  },
+  "apps/api/src/modules/hospital-records/hospital-record-admin.service.ts": {
+    "lines": { "total": 238, "covered": 226, "skipped": 0, "pct": 94.95 },
+    "functions": { "total": 35, "covered": 33, "skipped": 0, "pct": 94.28 },
+    "statements": { "total": 249, "covered": 234, "skipped": 0, "pct": 93.97 },
+    "branches": { "total": 196, "covered": 162, "skipped": 0, "pct": 82.65 }
+  },
+  "apps/api/src/modules/hospital-records/hospital-record-sis.ts": {
+    "lines": { "total": 20, "covered": 20, "skipped": 0, "pct": 100 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 21, "covered": 21, "skipped": 0, "pct": 100 },
+    "branches": { "total": 21, "covered": 21, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/hospital-records/hospital-record-validation.ts": {
+    "lines": { "total": 73, "covered": 69, "skipped": 0, "pct": 94.52 },
+    "functions": { "total": 10, "covered": 10, "skipped": 0, "pct": 100 },
+    "statements": { "total": 73, "covered": 69, "skipped": 0, "pct": 94.52 },
+    "branches": { "total": 72, "covered": 56, "skipped": 0, "pct": 77.77 }
+  },
+  "apps/api/src/modules/hospital-records/hospital-records.routes.ts": {
+    "lines": { "total": 11, "covered": 11, "skipped": 0, "pct": 100 },
+    "functions": { "total": 2, "covered": 2, "skipped": 0, "pct": 100 },
+    "statements": { "total": 12, "covered": 12, "skipped": 0, "pct": 100 },
+    "branches": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/hospital-records/hospital-records.service.ts": {
+    "lines": { "total": 24, "covered": 21, "skipped": 0, "pct": 87.5 },
+    "functions": { "total": 5, "covered": 5, "skipped": 0, "pct": 100 },
+    "statements": { "total": 27, "covered": 24, "skipped": 0, "pct": 88.88 },
+    "branches": { "total": 14, "covered": 10, "skipped": 0, "pct": 71.42 }
+  },
+  "apps/api/src/modules/medical-schedules/availability.service.ts": {
+    "lines": { "total": 31, "covered": 25, "skipped": 0, "pct": 80.64 },
+    "functions": { "total": 6, "covered": 5, "skipped": 0, "pct": 83.33 },
+    "statements": { "total": 36, "covered": 27, "skipped": 0, "pct": 75 },
+    "branches": { "total": 49, "covered": 35, "skipped": 0, "pct": 71.42 }
+  },
+  "apps/api/src/modules/medical-schedules/physicians.service.ts": {
+    "lines": { "total": 33, "covered": 29, "skipped": 0, "pct": 87.87 },
+    "functions": { "total": 10, "covered": 10, "skipped": 0, "pct": 100 },
+    "statements": { "total": 35, "covered": 30, "skipped": 0, "pct": 85.71 },
+    "branches": { "total": 28, "covered": 20, "skipped": 0, "pct": 71.42 }
+  },
+  "apps/api/src/modules/medical-schedules/schedule-exceptions.service.ts": {
+    "lines": { "total": 19, "covered": 17, "skipped": 0, "pct": 89.47 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 21, "covered": 17, "skipped": 0, "pct": 80.95 },
+    "branches": { "total": 35, "covered": 22, "skipped": 0, "pct": 62.85 }
+  },
+  "apps/api/src/modules/medical-schedules/schedule-preparation.service.ts": {
+    "lines": { "total": 84, "covered": 80, "skipped": 0, "pct": 95.23 },
+    "functions": { "total": 20, "covered": 20, "skipped": 0, "pct": 100 },
+    "statements": { "total": 89, "covered": 83, "skipped": 0, "pct": 93.25 },
+    "branches": { "total": 57, "covered": 45, "skipped": 0, "pct": 78.94 }
+  },
+  "apps/api/src/modules/medical-schedules/schedule-publication.service.ts": {
+    "lines": { "total": 26, "covered": 24, "skipped": 0, "pct": 92.3 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 29, "covered": 25, "skipped": 0, "pct": 86.2 },
+    "branches": { "total": 17, "covered": 13, "skipped": 0, "pct": 76.47 }
+  },
+  "apps/api/src/modules/medical-schedules/scheduling-authz.ts": {
+    "lines": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "functions": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 },
+    "statements": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/medical-schedules/scheduling-policy.service.ts": {
+    "lines": { "total": 60, "covered": 57, "skipped": 0, "pct": 95 },
+    "functions": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "statements": { "total": 68, "covered": 62, "skipped": 0, "pct": 91.17 },
+    "branches": { "total": 57, "covered": 51, "skipped": 0, "pct": 89.47 }
+  },
+  "apps/api/src/modules/medical-schedules/scheduling-time.ts": {
+    "lines": { "total": 36, "covered": 35, "skipped": 0, "pct": 97.22 },
+    "functions": { "total": 14, "covered": 14, "skipped": 0, "pct": 100 },
+    "statements": { "total": 47, "covered": 45, "skipped": 0, "pct": 95.74 },
+    "branches": { "total": 12, "covered": 11, "skipped": 0, "pct": 91.66 }
+  },
+  "apps/api/src/modules/medical-schedules/scheduling-transaction.ts": {
+    "lines": { "total": 13, "covered": 11, "skipped": 0, "pct": 84.61 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 14, "covered": 12, "skipped": 0, "pct": 85.71 },
+    "branches": { "total": 6, "covered": 3, "skipped": 0, "pct": 50 }
+  },
+  "apps/api/src/modules/medical-schedules/scheduling-validation.ts": {
+    "lines": { "total": 35, "covered": 34, "skipped": 0, "pct": 97.14 },
+    "functions": { "total": 8, "covered": 7, "skipped": 0, "pct": 87.5 },
+    "statements": { "total": 37, "covered": 36, "skipped": 0, "pct": 97.29 },
+    "branches": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/medical-schedules/scheduling.routes.ts": {
+    "lines": { "total": 108, "covered": 95, "skipped": 0, "pct": 87.96 },
+    "functions": { "total": 42, "covered": 33, "skipped": 0, "pct": 78.57 },
+    "statements": { "total": 113, "covered": 98, "skipped": 0, "pct": 86.72 },
+    "branches": { "total": 51, "covered": 37, "skipped": 0, "pct": 72.54 }
+  },
+  "apps/api/src/modules/notifications/demo-mail-capture.repository.ts": {
+    "lines": { "total": 41, "covered": 39, "skipped": 0, "pct": 95.12 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 46, "covered": 41, "skipped": 0, "pct": 89.13 },
+    "branches": { "total": 46, "covered": 38, "skipped": 0, "pct": 82.6 }
+  },
+  "apps/api/src/modules/notifications/notification-attempt.service.ts": {
+    "lines": { "total": 59, "covered": 56, "skipped": 0, "pct": 94.91 },
+    "functions": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "statements": { "total": 65, "covered": 59, "skipped": 0, "pct": 90.76 },
+    "branches": { "total": 40, "covered": 32, "skipped": 0, "pct": 80 }
+  },
+  "apps/api/src/modules/notifications/notification-dispatch.service.ts": {
+    "lines": { "total": 58, "covered": 50, "skipped": 0, "pct": 86.2 },
+    "functions": { "total": 8, "covered": 8, "skipped": 0, "pct": 100 },
+    "statements": { "total": 65, "covered": 53, "skipped": 0, "pct": 81.53 },
+    "branches": { "total": 56, "covered": 39, "skipped": 0, "pct": 69.64 }
+  },
+  "apps/api/src/modules/notifications/notification-eligibility.ts": {
+    "lines": { "total": 38, "covered": 37, "skipped": 0, "pct": 97.36 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 41, "covered": 38, "skipped": 0, "pct": 92.68 },
+    "branches": { "total": 42, "covered": 38, "skipped": 0, "pct": 90.47 }
+  },
+  "apps/api/src/modules/notifications/notification-evidence.repository.ts": {
+    "lines": { "total": 16, "covered": 15, "skipped": 0, "pct": 93.75 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 16, "covered": 15, "skipped": 0, "pct": 93.75 },
+    "branches": { "total": 16, "covered": 15, "skipped": 0, "pct": 93.75 }
+  },
+  "apps/api/src/modules/notifications/notification-intent.service.ts": {
+    "lines": { "total": 35, "covered": 33, "skipped": 0, "pct": 94.28 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 39, "covered": 35, "skipped": 0, "pct": 89.74 },
+    "branches": { "total": 28, "covered": 23, "skipped": 0, "pct": 82.14 }
+  },
+  "apps/api/src/modules/notifications/notification-mechanism.service.ts": {
+    "lines": { "total": 79, "covered": 70, "skipped": 0, "pct": 88.6 },
+    "functions": { "total": 12, "covered": 10, "skipped": 0, "pct": 83.33 },
+    "statements": { "total": 85, "covered": 73, "skipped": 0, "pct": 85.88 },
+    "branches": { "total": 76, "covered": 65, "skipped": 0, "pct": 85.52 }
+  },
+  "apps/api/src/modules/notifications/notification-message.ts": {
+    "lines": { "total": 24, "covered": 20, "skipped": 0, "pct": 83.33 },
+    "functions": { "total": 1, "covered": 1, "skipped": 0, "pct": 100 },
+    "statements": { "total": 26, "covered": 20, "skipped": 0, "pct": 76.92 },
+    "branches": { "total": 35, "covered": 17, "skipped": 0, "pct": 48.57 }
+  },
+  "apps/api/src/modules/notifications/notification-operations.service.ts": {
+    "lines": { "total": 136, "covered": 124, "skipped": 0, "pct": 91.17 },
+    "functions": { "total": 20, "covered": 20, "skipped": 0, "pct": 100 },
+    "statements": { "total": 149, "covered": 134, "skipped": 0, "pct": 89.93 },
+    "branches": { "total": 105, "covered": 81, "skipped": 0, "pct": 77.14 }
+  },
+  "apps/api/src/modules/notifications/notification-permissions.ts": {
+    "lines": { "total": 2, "covered": 2, "skipped": 0, "pct": 100 },
+    "functions": { "total": 1, "covered": 1, "skipped": 0, "pct": 100 },
+    "statements": { "total": 2, "covered": 2, "skipped": 0, "pct": 100 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/notifications/notification-policy.ts": {
+    "lines": { "total": 13, "covered": 13, "skipped": 0, "pct": 100 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 15, "covered": 14, "skipped": 0, "pct": 93.33 },
+    "branches": { "total": 16, "covered": 15, "skipped": 0, "pct": 93.75 }
+  },
+  "apps/api/src/modules/notifications/notification-recovery.service.ts": {
+    "lines": { "total": 127, "covered": 103, "skipped": 0, "pct": 81.1 },
+    "functions": { "total": 6, "covered": 3, "skipped": 0, "pct": 50 },
+    "statements": { "total": 128, "covered": 103, "skipped": 0, "pct": 80.46 },
+    "branches": { "total": 76, "covered": 57, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/notifications/notification-resource-session.ts": {
+    "lines": { "total": 55, "covered": 48, "skipped": 0, "pct": 87.27 },
+    "functions": { "total": 12, "covered": 9, "skipped": 0, "pct": 75 },
+    "statements": { "total": 60, "covered": 50, "skipped": 0, "pct": 83.33 },
+    "branches": { "total": 24, "covered": 16, "skipped": 0, "pct": 66.66 }
+  },
+  "apps/api/src/modules/notifications/notification-source.repository.ts": {
+    "lines": { "total": 41, "covered": 36, "skipped": 0, "pct": 87.8 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 50, "covered": 39, "skipped": 0, "pct": 78 },
+    "branches": { "total": 71, "covered": 60, "skipped": 0, "pct": 84.5 }
+  },
+  "apps/api/src/modules/notifications/notification-worker.ts": {
+    "lines": { "total": 43, "covered": 40, "skipped": 0, "pct": 93.02 },
+    "functions": { "total": 13, "covered": 10, "skipped": 0, "pct": 76.92 },
+    "statements": { "total": 50, "covered": 44, "skipped": 0, "pct": 88 },
+    "branches": { "total": 26, "covered": 20, "skipped": 0, "pct": 76.92 }
+  },
+  "apps/api/src/modules/notifications/notifications.routes.ts": {
+    "lines": { "total": 24, "covered": 24, "skipped": 0, "pct": 100 },
+    "functions": { "total": 5, "covered": 5, "skipped": 0, "pct": 100 },
+    "statements": { "total": 25, "covered": 25, "skipped": 0, "pct": 100 },
+    "branches": { "total": 8, "covered": 5, "skipped": 0, "pct": 62.5 }
+  },
+  "apps/api/src/modules/patient-portal/notification-consent.service.ts": {
+    "lines": { "total": 92, "covered": 81, "skipped": 0, "pct": 88.04 },
+    "functions": { "total": 15, "covered": 13, "skipped": 0, "pct": 86.66 },
+    "statements": { "total": 94, "covered": 82, "skipped": 0, "pct": 87.23 },
+    "branches": { "total": 78, "covered": 59, "skipped": 0, "pct": 75.64 }
+  },
+  "apps/api/src/modules/patient-portal/patient-portal-summary.service.ts": {
+    "lines": { "total": 83, "covered": 75, "skipped": 0, "pct": 90.36 },
+    "functions": { "total": 10, "covered": 9, "skipped": 0, "pct": 90 },
+    "statements": { "total": 87, "covered": 79, "skipped": 0, "pct": 90.8 },
+    "branches": { "total": 70, "covered": 59, "skipped": 0, "pct": 84.28 }
+  },
+  "apps/api/src/modules/patient-portal/patient-portal.routes.ts": {
+    "lines": { "total": 16, "covered": 16, "skipped": 0, "pct": 100 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 17, "covered": 17, "skipped": 0, "pct": 100 },
+    "branches": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/referrals/referral-authorization.ts": {
+    "lines": { "total": 10, "covered": 10, "skipped": 0, "pct": 100 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 12, "covered": 12, "skipped": 0, "pct": 100 },
+    "branches": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/referrals/referral-consent.service.ts": {
+    "lines": { "total": 48, "covered": 46, "skipped": 0, "pct": 95.83 },
+    "functions": { "total": 15, "covered": 15, "skipped": 0, "pct": 100 },
+    "statements": { "total": 55, "covered": 49, "skipped": 0, "pct": 89.09 },
+    "branches": { "total": 39, "covered": 29, "skipped": 0, "pct": 74.35 }
+  },
+  "apps/api/src/modules/referrals/referral-identity.ts": {
+    "lines": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "functions": { "total": 2, "covered": 2, "skipped": 0, "pct": 100 },
+    "statements": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/referrals/referral-intake.service.ts": {
+    "lines": { "total": 85, "covered": 82, "skipped": 0, "pct": 96.47 },
+    "functions": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "statements": { "total": 96, "covered": 84, "skipped": 0, "pct": 87.5 },
+    "branches": { "total": 84, "covered": 63, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/modules/referrals/referral-own.service.ts": {
+    "lines": { "total": 25, "covered": 24, "skipped": 0, "pct": 96 },
+    "functions": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "statements": { "total": 29, "covered": 26, "skipped": 0, "pct": 89.65 },
+    "branches": { "total": 33, "covered": 26, "skipped": 0, "pct": 78.78 }
+  },
+  "apps/api/src/modules/referrals/referral-permissions.ts": {
+    "lines": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "functions": { "total": 1, "covered": 1, "skipped": 0, "pct": 100 },
+    "statements": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/referrals/referral-return.service.ts": {
+    "lines": { "total": 30, "covered": 27, "skipped": 0, "pct": 90 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 33, "covered": 30, "skipped": 0, "pct": 90.9 },
+    "branches": { "total": 24, "covered": 21, "skipped": 0, "pct": 87.5 }
+  },
+  "apps/api/src/modules/referrals/referral-review.service.ts": {
+    "lines": { "total": 55, "covered": 52, "skipped": 0, "pct": 94.54 },
+    "functions": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "statements": { "total": 60, "covered": 56, "skipped": 0, "pct": 93.33 },
+    "branches": { "total": 48, "covered": 39, "skipped": 0, "pct": 81.25 }
+  },
+  "apps/api/src/modules/referrals/referral-scheduling.service.ts": {
+    "lines": { "total": 163, "covered": 160, "skipped": 0, "pct": 98.15 },
+    "functions": { "total": 42, "covered": 40, "skipped": 0, "pct": 95.23 },
+    "statements": { "total": 199, "covered": 179, "skipped": 0, "pct": 89.94 },
+    "branches": { "total": 111, "covered": 86, "skipped": 0, "pct": 77.47 }
+  },
+  "apps/api/src/modules/referrals/referral-transaction.ts": {
+    "lines": { "total": 58, "covered": 54, "skipped": 0, "pct": 93.1 },
+    "functions": { "total": 8, "covered": 8, "skipped": 0, "pct": 100 },
+    "statements": { "total": 62, "covered": 58, "skipped": 0, "pct": 93.54 },
+    "branches": { "total": 44, "covered": 40, "skipped": 0, "pct": 90.9 }
+  },
+  "apps/api/src/modules/referrals/referrals.routes.ts": {
+    "lines": { "total": 193, "covered": 188, "skipped": 0, "pct": 97.4 },
+    "functions": { "total": 44, "covered": 43, "skipped": 0, "pct": 97.72 },
+    "statements": { "total": 212, "covered": 195, "skipped": 0, "pct": 91.98 },
+    "branches": { "total": 71, "covered": 46, "skipped": 0, "pct": 64.78 }
+  },
+  "apps/api/src/modules/reports/analytics-report.service.ts": {
+    "lines": { "total": 99, "covered": 1, "skipped": 0, "pct": 1.01 },
+    "functions": { "total": 19, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 112, "covered": 1, "skipped": 0, "pct": 0.89 },
+    "branches": { "total": 74, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/reports/appointment-report.service.ts": {
+    "lines": { "total": 29, "covered": 27, "skipped": 0, "pct": 93.1 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 33, "covered": 28, "skipped": 0, "pct": 84.84 },
+    "branches": { "total": 42, "covered": 37, "skipped": 0, "pct": 88.09 }
+  },
+  "apps/api/src/modules/reports/diagnostics.routes.ts": {
+    "lines": { "total": 32, "covered": 32, "skipped": 0, "pct": 100 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 32, "covered": 32, "skipped": 0, "pct": 100 },
+    "branches": { "total": 16, "covered": 16, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/modules/reports/referral-report.service.ts": {
+    "lines": { "total": 31, "covered": 30, "skipped": 0, "pct": 96.77 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 37, "covered": 36, "skipped": 0, "pct": 97.29 },
+    "branches": { "total": 34, "covered": 31, "skipped": 0, "pct": 91.17 }
+  },
+  "apps/api/src/modules/reports/report-admission-guard.repository.ts": {
+    "lines": { "total": 18, "covered": 1, "skipped": 0, "pct": 5.55 },
+    "functions": { "total": 5, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 20, "covered": 1, "skipped": 0, "pct": 5 },
+    "branches": { "total": 21, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/reports/report-admission-guard.service.ts": {
+    "lines": { "total": 138, "covered": 2, "skipped": 0, "pct": 1.44 },
+    "functions": { "total": 32, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 156, "covered": 2, "skipped": 0, "pct": 1.28 },
+    "branches": { "total": 91, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/modules/reports/report-capabilities.routes.ts": {
+    "lines": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "branches": { "total": 2, "covered": 1, "skipped": 0, "pct": 50 }
+  },
+  "apps/api/src/modules/reports/report-csv.ts": {
+    "lines": { "total": 36, "covered": 36, "skipped": 0, "pct": 100 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 37, "covered": 36, "skipped": 0, "pct": 97.29 },
+    "branches": { "total": 11, "covered": 9, "skipped": 0, "pct": 81.81 }
+  },
+  "apps/api/src/modules/reports/report-export.routes.ts": {
+    "lines": { "total": 34, "covered": 33, "skipped": 0, "pct": 97.05 },
+    "functions": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "statements": { "total": 38, "covered": 35, "skipped": 0, "pct": 92.1 },
+    "branches": { "total": 25, "covered": 19, "skipped": 0, "pct": 76 }
+  },
+  "apps/api/src/modules/reports/report-request.ts": {
+    "lines": { "total": 48, "covered": 44, "skipped": 0, "pct": 91.66 },
+    "functions": { "total": 14, "covered": 12, "skipped": 0, "pct": 85.71 },
+    "statements": { "total": 56, "covered": 50, "skipped": 0, "pct": 89.28 },
+    "branches": { "total": 41, "covered": 33, "skipped": 0, "pct": 80.48 }
+  },
+  "apps/api/src/modules/reports/report-seal.ts": {
+    "lines": { "total": 47, "covered": 46, "skipped": 0, "pct": 97.87 },
+    "functions": { "total": 9, "covered": 9, "skipped": 0, "pct": 100 },
+    "statements": { "total": 50, "covered": 48, "skipped": 0, "pct": 96 },
+    "branches": { "total": 30, "covered": 27, "skipped": 0, "pct": 90 }
+  },
+  "apps/api/src/modules/reports/report-transaction.ts": {
+    "lines": { "total": 178, "covered": 153, "skipped": 0, "pct": 85.95 },
+    "functions": { "total": 41, "covered": 37, "skipped": 0, "pct": 90.24 },
+    "statements": { "total": 202, "covered": 164, "skipped": 0, "pct": 81.18 },
+    "branches": { "total": 149, "covered": 114, "skipped": 0, "pct": 76.51 }
+  },
+  "apps/api/src/modules/reports/reports.routes.ts": {
+    "lines": { "total": 66, "covered": 59, "skipped": 0, "pct": 89.39 },
+    "functions": { "total": 17, "covered": 15, "skipped": 0, "pct": 88.23 },
+    "statements": { "total": 73, "covered": 65, "skipped": 0, "pct": 89.04 },
+    "branches": { "total": 53, "covered": 46, "skipped": 0, "pct": 86.79 }
+  },
+  "apps/api/src/shared/cache/cache-aside.ts": {
+    "lines": { "total": 164, "covered": 0, "skipped": 0, "pct": 0 },
+    "functions": { "total": 47, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 189, "covered": 0, "skipped": 0, "pct": 0 },
+    "branches": { "total": 133, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/cache/cache-coalescer.ts": {
+    "lines": { "total": 47, "covered": 0, "skipped": 0, "pct": 0 },
+    "functions": { "total": 15, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 54, "covered": 0, "skipped": 0, "pct": 0 },
+    "branches": { "total": 20, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/cache/cache-envelope.ts": {
+    "lines": { "total": 63, "covered": 59, "skipped": 0, "pct": 93.65 },
+    "functions": { "total": 8, "covered": 8, "skipped": 0, "pct": 100 },
+    "statements": { "total": 70, "covered": 64, "skipped": 0, "pct": 91.42 },
+    "branches": { "total": 72, "covered": 66, "skipped": 0, "pct": 91.66 }
+  },
+  "apps/api/src/shared/cache/cache-generations.ts": {
+    "lines": { "total": 23, "covered": 1, "skipped": 0, "pct": 4.34 },
+    "functions": { "total": 6, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 24, "covered": 1, "skipped": 0, "pct": 4.16 },
+    "branches": { "total": 26, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/cache/cache-health.ts": {
+    "lines": { "total": 42, "covered": 0, "skipped": 0, "pct": 0 },
+    "functions": { "total": 12, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 48, "covered": 0, "skipped": 0, "pct": 0 },
+    "branches": { "total": 25, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/cache/cache-key.ts": {
+    "lines": { "total": 17, "covered": 17, "skipped": 0, "pct": 100 },
+    "functions": { "total": 3, "covered": 3, "skipped": 0, "pct": 100 },
+    "statements": { "total": 18, "covered": 18, "skipped": 0, "pct": 100 },
+    "branches": { "total": 29, "covered": 23, "skipped": 0, "pct": 79.31 }
+  },
+  "apps/api/src/shared/cache/cache-publisher.ts": {
+    "lines": { "total": 105, "covered": 0, "skipped": 0, "pct": 0 },
+    "functions": { "total": 18, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 120, "covered": 0, "skipped": 0, "pct": 0 },
+    "branches": { "total": 82, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/cache/offer-validity.ts": {
+    "lines": { "total": 3, "covered": 2, "skipped": 0, "pct": 66.66 },
+    "functions": { "total": 1, "covered": 1, "skipped": 0, "pct": 100 },
+    "statements": { "total": 3, "covered": 2, "skipped": 0, "pct": 66.66 },
+    "branches": { "total": 6, "covered": 5, "skipped": 0, "pct": 83.33 }
+  },
+  "apps/api/src/shared/cache/redis-runtime.ts": {
+    "lines": { "total": 131, "covered": 2, "skipped": 0, "pct": 1.52 },
+    "functions": { "total": 36, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 159, "covered": 2, "skipped": 0, "pct": 1.25 },
+    "branches": { "total": 102, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/db/independent-channel.ts": {
+    "lines": { "total": 89, "covered": 68, "skipped": 0, "pct": 76.4 },
+    "functions": { "total": 18, "covered": 13, "skipped": 0, "pct": 72.22 },
+    "statements": { "total": 98, "covered": 73, "skipped": 0, "pct": 74.48 },
+    "branches": { "total": 40, "covered": 28, "skipped": 0, "pct": 70 }
+  },
+  "apps/api/src/shared/db/prisma.ts": {
+    "lines": { "total": 160, "covered": 22, "skipped": 0, "pct": 13.75 },
+    "functions": { "total": 38, "covered": 5, "skipped": 0, "pct": 13.15 },
+    "statements": { "total": 173, "covered": 24, "skipped": 0, "pct": 13.87 },
+    "branches": { "total": 96, "covered": 11, "skipped": 0, "pct": 11.45 }
+  },
+  "apps/api/src/shared/db/query-observer.ts": {
+    "lines": { "total": 132, "covered": 5, "skipped": 0, "pct": 3.78 },
+    "functions": { "total": 15, "covered": 1, "skipped": 0, "pct": 6.66 },
+    "statements": { "total": 146, "covered": 5, "skipped": 0, "pct": 3.42 },
+    "branches": { "total": 89, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/db/resource-admission.ts": {
+    "lines": { "total": 249, "covered": 4, "skipped": 0, "pct": 1.6 },
+    "functions": { "total": 77, "covered": 1, "skipped": 0, "pct": 1.29 },
+    "statements": { "total": 274, "covered": 4, "skipped": 0, "pct": 1.45 },
+    "branches": { "total": 169, "covered": 0, "skipped": 0, "pct": 0 }
+  },
+  "apps/api/src/shared/delivery/contact-delivery.ts": {
+    "lines": { "total": 79, "covered": 44, "skipped": 0, "pct": 55.69 },
+    "functions": { "total": 15, "covered": 9, "skipped": 0, "pct": 60 },
+    "statements": { "total": 79, "covered": 44, "skipped": 0, "pct": 55.69 },
+    "branches": { "total": 38, "covered": 25, "skipped": 0, "pct": 65.78 }
+  },
+  "apps/api/src/shared/delivery/deferred-contact-work.ts": {
+    "lines": { "total": 7, "covered": 6, "skipped": 0, "pct": 85.71 },
+    "functions": { "total": 6, "covered": 5, "skipped": 0, "pct": 83.33 },
+    "statements": { "total": 9, "covered": 8, "skipped": 0, "pct": 88.88 },
+    "branches": { "total": 0, "covered": 0, "skipped": 0, "pct": 100 }
+  },
+  "apps/api/src/shared/http/accept-negotiation.ts": {
+    "lines": { "total": 128, "covered": 121, "skipped": 0, "pct": 94.53 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 161, "covered": 142, "skipped": 0, "pct": 88.19 },
+    "branches": { "total": 133, "covered": 113, "skipped": 0, "pct": 84.96 }
+  },
+  "apps/api/src/shared/http/admission-gate.middleware.ts": {
+    "lines": { "total": 47, "covered": 3, "skipped": 0, "pct": 6.38 },
+    "functions": { "total": 8, "covered": 2, "skipped": 0, "pct": 25 },
+    "statements": { "total": 53, "covered": 5, "skipped": 0, "pct": 9.43 },
+    "branches": { "total": 40, "covered": 1, "skipped": 0, "pct": 2.5 }
+  },
+  "apps/api/src/shared/http/errors.ts": {
+    "lines": { "total": 45, "covered": 38, "skipped": 0, "pct": 84.44 },
+    "functions": { "total": 10, "covered": 9, "skipped": 0, "pct": 90 },
+    "statements": { "total": 45, "covered": 38, "skipped": 0, "pct": 84.44 },
+    "branches": { "total": 34, "covered": 25, "skipped": 0, "pct": 73.52 }
+  },
+  "apps/api/src/shared/http/idempotency.middleware.ts": {
+    "lines": { "total": 122, "covered": 113, "skipped": 0, "pct": 92.62 },
+    "functions": { "total": 14, "covered": 14, "skipped": 0, "pct": 100 },
+    "statements": { "total": 125, "covered": 116, "skipped": 0, "pct": 92.8 },
+    "branches": { "total": 91, "covered": 83, "skipped": 0, "pct": 91.2 }
+  },
+  "apps/api/src/shared/notifications/eligibility-barrier.ts": {
+    "lines": { "total": 27, "covered": 27, "skipped": 0, "pct": 100 },
+    "functions": { "total": 7, "covered": 7, "skipped": 0, "pct": 100 },
+    "statements": { "total": 29, "covered": 27, "skipped": 0, "pct": 93.1 },
+    "branches": { "total": 17, "covered": 15, "skipped": 0, "pct": 88.23 }
+  },
+  "apps/api/src/shared/notifications/source-capture.port.ts": {
+    "lines": { "total": 9, "covered": 8, "skipped": 0, "pct": 88.88 },
+    "functions": { "total": 1, "covered": 1, "skipped": 0, "pct": 100 },
+    "statements": { "total": 9, "covered": 8, "skipped": 0, "pct": 88.88 },
+    "branches": { "total": 6, "covered": 4, "skipped": 0, "pct": 66.66 }
+  },
+  "apps/api/src/shared/observability/cache-performance.ts": {
+    "lines": { "total": 125, "covered": 115, "skipped": 0, "pct": 92 },
+    "functions": { "total": 17, "covered": 15, "skipped": 0, "pct": 88.23 },
+    "statements": { "total": 164, "covered": 150, "skipped": 0, "pct": 91.46 },
+    "branches": { "total": 148, "covered": 137, "skipped": 0, "pct": 92.56 }
+  },
+  "apps/api/src/shared/observability/correlation.ts": {
+    "lines": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 18, "covered": 17, "skipped": 0, "pct": 94.44 },
+    "branches": { "total": 10, "covered": 8, "skipped": 0, "pct": 80 }
+  },
+  "apps/api/src/shared/observability/logger.ts": {
+    "lines": { "total": 71, "covered": 64, "skipped": 0, "pct": 90.14 },
+    "functions": { "total": 18, "covered": 18, "skipped": 0, "pct": 100 },
+    "statements": { "total": 74, "covered": 67, "skipped": 0, "pct": 90.54 },
+    "branches": { "total": 65, "covered": 54, "skipped": 0, "pct": 83.07 }
+  },
+  "apps/api/src/shared/observability/metrics.ts": {
+    "lines": { "total": 54, "covered": 54, "skipped": 0, "pct": 100 },
+    "functions": { "total": 12, "covered": 12, "skipped": 0, "pct": 100 },
+    "statements": { "total": 61, "covered": 60, "skipped": 0, "pct": 98.36 },
+    "branches": { "total": 31, "covered": 30, "skipped": 0, "pct": 96.77 }
+  },
+  "apps/api/src/shared/observability/operation-registry.ts": {
+    "lines": { "total": 58, "covered": 51, "skipped": 0, "pct": 87.93 },
+    "functions": { "total": 9, "covered": 7, "skipped": 0, "pct": 77.77 },
+    "statements": { "total": 64, "covered": 55, "skipped": 0, "pct": 85.93 },
+    "branches": { "total": 48, "covered": 36, "skipped": 0, "pct": 75 }
+  },
+  "apps/api/src/shared/observability/readiness.ts": {
+    "lines": { "total": 57, "covered": 54, "skipped": 0, "pct": 94.73 },
+    "functions": { "total": 13, "covered": 12, "skipped": 0, "pct": 92.3 },
+    "statements": { "total": 63, "covered": 58, "skipped": 0, "pct": 92.06 },
+    "branches": { "total": 25, "covered": 20, "skipped": 0, "pct": 80 }
+  },
+  "apps/api/src/shared/security/abuse-protection.ts": {
+    "lines": { "total": 47, "covered": 45, "skipped": 0, "pct": 95.74 },
+    "functions": { "total": 17, "covered": 17, "skipped": 0, "pct": 100 },
+    "statements": { "total": 47, "covered": 45, "skipped": 0, "pct": 95.74 },
+    "branches": { "total": 22, "covered": 18, "skipped": 0, "pct": 81.81 }
+  },
+  "apps/api/src/shared/security/csrf.ts": {
+    "lines": { "total": 84, "covered": 80, "skipped": 0, "pct": 95.23 },
+    "functions": { "total": 16, "covered": 16, "skipped": 0, "pct": 100 },
+    "statements": { "total": 85, "covered": 81, "skipped": 0, "pct": 95.29 },
+    "branches": { "total": 54, "covered": 49, "skipped": 0, "pct": 90.74 }
+  },
+  "apps/api/src/shared/security/password.ts": {
+    "lines": { "total": 45, "covered": 43, "skipped": 0, "pct": 95.55 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 45, "covered": 43, "skipped": 0, "pct": 95.55 },
+    "branches": { "total": 41, "covered": 37, "skipped": 0, "pct": 90.24 }
+  },
+  "apps/api/src/shared/security/tokens.ts": {
+    "lines": { "total": 16, "covered": 15, "skipped": 0, "pct": 93.75 },
+    "functions": { "total": 4, "covered": 4, "skipped": 0, "pct": 100 },
+    "statements": { "total": 16, "covered": 15, "skipped": 0, "pct": 93.75 },
+    "branches": { "total": 10, "covered": 9, "skipped": 0, "pct": 90 }
+  },
+  "apps/api/src/shared/security/totp.ts": {
+    "lines": { "total": 44, "covered": 42, "skipped": 0, "pct": 95.45 },
+    "functions": { "total": 6, "covered": 6, "skipped": 0, "pct": 100 },
+    "statements": { "total": 44, "covered": 42, "skipped": 0, "pct": 95.45 },
+    "branches": { "total": 20, "covered": 17, "skipped": 0, "pct": 85 }
+  },
+  "apps/api/src/shared/security/turnstile.ts": {
+    "lines": { "total": 18, "covered": 1, "skipped": 0, "pct": 5.55 },
+    "functions": { "total": 2, "covered": 0, "skipped": 0, "pct": 0 },
+    "statements": { "total": 18, "covered": 1, "skipped": 0, "pct": 5.55 },
+    "branches": { "total": 12, "covered": 0, "skipped": 0, "pct": 0 }
+  }
+}

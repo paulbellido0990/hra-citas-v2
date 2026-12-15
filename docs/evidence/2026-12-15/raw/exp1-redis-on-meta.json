@@ -1,0 +1,16 @@
+﻿{
+  "phase": "redis_on",
+  "redis": {
+    "hitRatePct": 97.32,
+    "hits": 20781,
+    "misses": 572,
+    "total": 21353
+  },
+  "pg": {
+    "totalSqlExecMs": 22220.2,
+    "totalSqlCalls": 511529,
+    "catalogOfferSqlCalls": 199
+  },
+  "measuredAtUtc": "2026-12-15T13:15:33.0023590Z",
+  "cacheMode": "shared"
+}

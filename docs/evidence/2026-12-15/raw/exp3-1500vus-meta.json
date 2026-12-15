@@ -1,0 +1,66 @@
+﻿{
+  "redis": {
+    "hitRatePct": 97,
+    "hits": 57266,
+    "misses": 1770
+  },
+  "finishedUtc": "2026-12-15T13:28:09.6798220Z",
+  "startedUtc": "2026-12-15T13:20:43.3627355Z",
+  "targetVus": 1500,
+  "sustainedSeconds": 300,
+  "containers": {
+    "hra-ev-api-2": {
+      "ramAvgMiB": 285.21,
+      "samples": 108,
+      "ramMaxMiB": 291.2,
+      "cpuAvgPct": 72.44,
+      "cpuMaxPct": 110.25
+    },
+    "hra-ev-redis": {
+      "ramAvgMiB": 7.29,
+      "samples": 108,
+      "ramMaxMiB": 8.2,
+      "cpuAvgPct": 1.26,
+      "cpuMaxPct": 1.91
+    },
+    "hra-ev-postgres": {
+      "ramAvgMiB": 177.05,
+      "samples": 108,
+      "ramMaxMiB": 218.3,
+      "cpuAvgPct": 154.16,
+      "cpuMaxPct": 238.74
+    },
+    "hra-ev-api-1": {
+      "ramAvgMiB": 362.58,
+      "samples": 108,
+      "ramMaxMiB": 392.9,
+      "cpuAvgPct": 68.29,
+      "cpuMaxPct": 100.19
+    },
+    "hra-ev-nginx": {
+      "ramAvgMiB": 41.15,
+      "samples": 108,
+      "ramMaxMiB": 43.41,
+      "cpuAvgPct": 3.44,
+      "cpuMaxPct": 5.22
+    },
+    "hra-ev-ai": {
+      "ramAvgMiB": 64.22,
+      "samples": 108,
+      "ramMaxMiB": 64.22,
+      "cpuAvgPct": 0.14,
+      "cpuMaxPct": 0.38
+    },
+    "hra-ev-dni": {
+      "ramAvgMiB": 33,
+      "samples": 108,
+      "ramMaxMiB": 33,
+      "cpuAvgPct": 0.14,
+      "cpuMaxPct": 0.21
+    }
+  },
+  "postgres": {
+    "totalSqlCalls": 1968868,
+    "totalSqlExecMs": 227103.42
+  }
+}
