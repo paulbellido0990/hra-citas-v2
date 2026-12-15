@@ -51,6 +51,13 @@ const SENSITIVE_FIELD_NAMES = [
   'provenance_receipt',
   'x-hra-internal-signature',
   'x-hra-internal-nonce',
+  'x-hra-internal-response-signature',
+  'x-hra-deadline-epoch-ms',
+  'geminiApiKey',
+  'GEMINI_API_KEY',
+  'AI_ASSISTANT_INTERNAL_SECRET',
+  'reconstructedQuery',
+  'userMessage',
   'value',
   'body',
   'query',
@@ -58,7 +65,7 @@ const SENSITIVE_FIELD_NAMES = [
 ] as const;
 
 const CONFIDENTIAL_KEY_PATTERN =
-  /^(password|new_?password|current_?password|password_?hash|passwd|token|raw_?token|csrf_?token|token_?hash|code|totp_?code|verification_?code|mfa_?code|recovery_?code|secret|secret_?base32|manual_?key|otpauth_?uri|secret_?ciphertext|secret_?iv|secret_?auth_?tag|ciphertext|auth_?tag|private_?key|cookie|cookies|set-cookie|authorization|x-csrf-token|x-hra-internal-signature|x-hra-internal-nonce|dni|synthetic_?dni|full_?name|previous_?full_?name|new_?full_?name|given_?names|paternal_?surname|maternal_?surname|provenance_?receipt|value|body|query|headers)$/i;
+  /^(password|new_?password|current_?password|password_?hash|passwd|token|raw_?token|csrf_?token|token_?hash|code|totp_?code|verification_?code|mfa_?code|recovery_?code|secret|secret_?base32|manual_?key|otpauth_?uri|secret_?ciphertext|secret_?iv|secret_?auth_?tag|ciphertext|auth_?tag|private_?key|cookie|cookies|set-cookie|authorization|x-csrf-token|x-hra-internal-signature|x-hra-internal-nonce|x-hra-internal-response-signature|x-hra-deadline-epoch-ms|gemini_?api_?key|ai_?assistant_?internal_?secret|reconstructed_?query|user_?message|dni|synthetic_?dni|full_?name|previous_?full_?name|new_?full_?name|given_?names|paternal_?surname|maternal_?surname|provenance_?receipt|value|body|query|headers)$/i;
 
 const SECRET_SUBSTRING_KEY_PATTERN =
   /(password|passwd|secret|token|cookie|authorization|otpauth|manual_?key|ciphertext|private_?key|dni|provenance_?receipt)/i;

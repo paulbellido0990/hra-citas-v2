@@ -15,7 +15,9 @@ test.describe('HRA Citas V2 Accessible Web Shell & HTTP Client (T015)', () => {
     await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
     await expect(page.getByRole('main')).toBeVisible();
     await expect(page.getByRole('contentinfo')).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1, name: 'HRA Citas V2' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 1, name: /Un camino más simple/ }),
+    ).toBeVisible();
 
     // First Tab reveals skip link with visible focus and jumps to #main-content
     await page.keyboard.press('Tab');
@@ -31,7 +33,10 @@ test.describe('HRA Citas V2 Accessible Web Shell & HTTP Client (T015)', () => {
     expect(homeDesktopAxe.violations).toEqual([]);
 
     // Navigate via link to /accesibilidad and verify route focus & live announcement
-    await page.getByRole('link', { name: 'Accesibilidad' }).click();
+    await page
+      .getByRole('navigation', { name: 'Navegación principal' })
+      .getByRole('link', { name: 'Accesibilidad' })
+      .click();
     await expect(page).toHaveURL(/\/accesibilidad$/);
     await expect(
       page.getByRole('heading', { level: 1, name: 'Accesibilidad y navegación por teclado' }),

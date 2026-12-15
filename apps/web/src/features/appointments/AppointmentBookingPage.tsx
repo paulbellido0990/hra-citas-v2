@@ -1,6 +1,10 @@
 import { AssistanceConsentForm } from './AssistanceConsentForm';
 import { useRef, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useOutletContext, useSearchParams } from 'react-router';
+import type { LayoutOutletContext } from '../../app/Layout';
+import { Journey } from '../../shared/ui/Journey';
+import { Icon } from '../../shared/ui/Icon';
+import type { Slot } from '../medical-schedules/scheduling.api';
 import { createIdempotencyKey } from '../catalogs/catalogs.api';
 import { httpClient } from '../../shared/api/httpClient';
 import {
@@ -16,8 +20,13 @@ import {
 type Result = { appointmentId: string; ticketId: string };
 
 function Booking() {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const [query] = useSearchParams();
   const slotId = query.get('cupo') ?? '';
+  const location = useLocation();
+  const selection = (location.state as { selectedSlot?: Slot } | null)?.selectedSlot;
+  const selectedSlot = selection?.id === slotId ? selection : undefined;
   const [result, setResult] = useState<Result>();
   const [assistedModality, setAssistedModality] = useState('SIS');
   const feedback = useFeedback();
@@ -45,18 +54,49 @@ function Booking() {
   }
   return (
     <section className={panel}>
+      <Journey current={result ? 3 : 2} />
       <h1 className="text-2xl font-bold">Confirmar reserva</h1>
+      {!slotId && (
+        <div className="hra-feedback">
+          <Icon name="calendar" />
+          <p>Primero elige un cupo disponible para continuar con tu reserva.</p>
+        </div>
+      )}
+      {selectedSlot && !result && (
+        <div className="hra-booking-summary">
+          <Icon name="calendar" />
+          <div>
+            <strong>{selectedSlot.specialtyName}</strong>
+            <p>{selectedSlot.physicianName}</p>
+            <p>
+              {selectedSlot.date} ·{' '}
+              {new Intl.DateTimeFormat('es-PE', {
+                timeZone: 'America/Lima',
+                hour: '2-digit',
+                minute: '2-digit',
+              }).format(new Date(selectedSlot.startsAt))}
+            </p>
+          </div>
+          <span>La disponibilidad se valida al confirmar.</span>
+        </div>
+      )}
       {slotId && !result && (
         <form onSubmit={(event) => void submit(event)} className="space-y-4">
           <Select
             name="modality"
             title="Modalidad"
             options={[
-              ['SIS', 'SIS sintético'],
-              ['PARTICULAR', 'Particular sintético'],
+              ['SIS', liveMode ? 'Seguro Integral de Salud (SIS)' : 'SIS sintético'],
+              ['PARTICULAR', liveMode ? 'Atención particular' : 'Particular sintético'],
             ]}
           />
-          <Label title="Entiendo que la modalidad particular es una simulación sin pago">
+          <Label
+            title={
+              liveMode
+                ? 'Confirmo los términos de atención particular (el pago se realiza presencialmente en caja del HRA)'
+                : 'Entiendo que la modalidad particular es una simulación sin pago'
+            }
+          >
             <input name="demo" type="checkbox" className="size-6" />
           </Label>
           <Label title="Confirmo la reserva del cupo seleccionado">
@@ -89,6 +129,13 @@ function Booking() {
             />
           )}
         </details>
+      )}
+      {result && (
+        <div className="hra-feedback">
+          <Icon name="check" />
+          <strong>Tu reserva fue confirmada.</strong>
+          <p>Consulta tu ticket para revisar la información vigente de la atención.</p>
+        </div>
       )}
       {result && (
         <Link

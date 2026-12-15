@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 import type { AppEnv } from '../../config/env.js';
 import type { AccountStatus, Prisma, PrismaClient } from '../../generated/prisma/client.js';
 import {
-  assertSyntheticRecipient,
+  assertDeliveryRecipient,
   type ContactDeliveryPort,
 } from '../../shared/delivery/contact-delivery.js';
 import type { DeferredContactWork } from '../../shared/delivery/deferred-contact-work.js';
@@ -101,7 +101,10 @@ export class RecoveryService {
 
   private async deliverRequest(email: string, context: ReturnType<typeof auditContext>) {
     try {
-      assertSyntheticRecipient(email, this.env.SYNTHETIC_EMAIL_DOMAIN);
+      assertDeliveryRecipient(
+        email,
+        this.env.MAIL_DELIVERY_MODE === 'smtp' ? null : this.env.SYNTHETIC_EMAIL_DOMAIN,
+      );
     } catch {
       await this.failure(context, 'CONTACT_NOT_ELIGIBLE', 'DENIED');
       return;

@@ -12,6 +12,13 @@ x-api-env: &api-env
   CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
   MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?MFA_ENCRYPTION_KEY is required}
   REPORT_SEAL_KEY: ${REPORT_SEAL_KEY:?REPORT_SEAL_KEY is required}
+  MAIL_DELIVERY_MODE: ${MAIL_DELIVERY_MODE:-synthetic}
+  SMTP_HOST: ${SMTP_HOST:-127.0.0.1}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASS: ${SMTP_PASS:-}
+  MAIL_FROM: ${MAIL_FROM:-no-reply@hracitas.app}
   SYNTHETIC_EMAIL_DOMAIN: synthetic.hra.local
   DNI_ADAPTER_MODE: ${DNI_ADAPTER_MODE:-stub}
   DNI_ADAPTER_BASE_URL: ${DNI_ADAPTER_BASE_URL:-http://dni-adapter:8000}
@@ -21,6 +28,15 @@ x-api-env: &api-env
   DNI_ADAPTER_ABUSE_THRESHOLD: ${DNI_ADAPTER_ABUSE_THRESHOLD:-11}
   DNI_ADAPTER_MAX_CONCURRENCY: ${DNI_ADAPTER_MAX_CONCURRENCY:-8}
   DNI_ADAPTER_TIMEOUT_MS: ${DNI_ADAPTER_TIMEOUT_MS:-3500}
+  AI_ASSISTANT_MODE: ${AI_ASSISTANT_MODE:-stub}
+  AI_ASSISTANT_BASE_URL: ${AI_ASSISTANT_BASE_URL:-http://ai-assistant:8001}
+  AI_ASSISTANT_INTERNAL_SECRET: ${AI_ASSISTANT_INTERNAL_SECRET:?AI_ASSISTANT_INTERNAL_SECRET is required}
+  AI_ASSISTANT_HTTP_TIMEOUT_MS: ${AI_ASSISTANT_HTTP_TIMEOUT_MS:-10000}
+  AI_ASSISTANT_TURN_TIMEOUT_MS: ${AI_ASSISTANT_TURN_TIMEOUT_MS:-12000}
+  AI_ASSISTANT_DAILY_QUOTA: ${AI_ASSISTANT_DAILY_QUOTA:-20}
+  AI_ASSISTANT_MAX_CONCURRENCY: ${AI_ASSISTANT_MAX_CONCURRENCY:-2}
+  AI_ASSISTANT_RPM_LIMIT: ${AI_ASSISTANT_RPM_LIMIT:-15}
+  AI_ASSISTANT_TPM_LIMIT: ${AI_ASSISTANT_TPM_LIMIT:-250000}
 
 x-api-healthcheck: &api-healthcheck
   test:
@@ -113,6 +129,7 @@ services:
       - edge_net
       - data_net
       - identity_net
+      - ai_net
     healthcheck:
       <<: *api-healthcheck
 
@@ -135,6 +152,7 @@ services:
       - edge_net
       - data_net
       - identity_net
+      - ai_net
     healthcheck:
       <<: *api-healthcheck
 
@@ -154,12 +172,37 @@ services:
           'CMD',
           'python',
           '-c',
-          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/internal/v1/health', timeout=2).status == 200 else 1)",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/internal/v1/ready', timeout=2).status == 200 else 1)",
         ]
       interval: 5s
       timeout: 3s
-      retries: 10
-      start_period: 5s
+      retries: 15
+      start_period: 65s
+
+  ai-assistant:
+    build:
+      context: ..
+      dockerfile: services/ai-assistant/Dockerfile
+    restart: unless-stopped
+    environment:
+      AI_ASSISTANT_MODE: ${AI_ASSISTANT_MODE:-stub}
+      AI_ASSISTANT_INTERNAL_SECRET: ${AI_ASSISTANT_INTERNAL_SECRET:?AI_ASSISTANT_INTERNAL_SECRET is required}
+      AI_ASSISTANT_GEMINI_MODEL: ${AI_ASSISTANT_GEMINI_MODEL:-gemini-3.1-flash-lite-preview}
+      AI_ASSISTANT_SDK_TIMEOUT_MS: ${AI_ASSISTANT_SDK_TIMEOUT_MS:-8000}
+    networks:
+      - ai_net
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/internal/v1/ready', timeout=2).status == 200 else 1)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 65s
 
   nginx:
     build:
@@ -196,6 +239,9 @@ networks:
     driver: bridge
     internal: true
   identity_net:
+    driver: bridge
+    internal: true
+  ai_net:
     driver: bridge
     internal: true
 

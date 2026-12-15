@@ -25,6 +25,7 @@ export class NotificationRecoveryService {
     private readonly evidence: NotificationEvidenceRepository,
     private readonly test?: TestOptions,
     private readonly resources?: ResourceAdmission,
+    private readonly allowRealEmails = false,
   ) {
     if (test) {
       const url = new URL(test.url);
@@ -204,6 +205,7 @@ export class NotificationRecoveryService {
         expectedConsentEventId: notice.consent_event_id,
         consent: consentRows.rows[0],
         mechanism: mechRows.rows[0],
+        allowRealEmails: this.allowRealEmails,
       });
 
       // 2. No active attempt: evaluate window/eligibility only for non-terminal PENDING/RETRY_WAIT.

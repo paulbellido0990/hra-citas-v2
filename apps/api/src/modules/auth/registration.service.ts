@@ -1,3 +1,4 @@
+import { randomInt, randomUUID } from 'node:crypto';
 import { acquireEligibilityBarrier } from '../../shared/notifications/eligibility-barrier.js';
 import { isIP } from 'node:net';
 import type { DeferredContactWork } from '../../shared/delivery/deferred-contact-work.js';
@@ -179,7 +180,10 @@ export class RegistrationService {
           action: 'CONTACT_VERIFICATION_SENT',
           targetResource: 'digital_account',
           targetId: accountId,
-          metadata: { ...context.metadata, channel: 'synthetic_email' },
+          metadata: {
+            ...context.metadata,
+            channel: this.env.MAIL_DELIVERY_MODE === 'smtp' ? 'smtp_email' : 'synthetic_email',
+          },
         }),
       );
     } catch {
@@ -219,11 +223,73 @@ export class RegistrationService {
           where: { code: 'PACIENTE' },
           select: { id: true },
         });
-        await tx.digitalAccount.update({
+        const verifiedAccount = await tx.digitalAccount.update({
           where: { id: token.accountId },
           data: { status: 'ACTIVE', contactVerifiedAt: now },
+          select: { id: true, email: true },
         });
         await tx.accountRole.create({ data: { accountId: token.accountId, roleId: role.id } });
+        if (this.env.MAIL_DELIVERY_MODE === 'smtp') {
+          const existingLink = await tx.accountHospitalLink.findUnique({
+            where: { accountId: token.accountId },
+            select: { id: true },
+          });
+          if (!existingLink) {
+            const localLabel = (verifiedAccount.email.split('@')[0] ?? '')
+              .replace(/[._+-]+/g, ' ')
+              .trim()
+              .slice(0, 120);
+            const displayName =
+              localLabel.length >= 3
+                ? localLabel.replace(/\b\w/g, (ch) => ch.toUpperCase())
+                : 'Paciente HRA';
+            const suffix = String(randomInt(100000, 999999));
+            const record = await tx.hospitalRecord.create({
+              data: {
+                id: randomUUID(),
+                syntheticDni: `80${suffix}`,
+                hraHistoryCode: `HRA-2026-${suffix}`,
+                fullName: displayName,
+                isSynthetic: true,
+                dataSource: 'MANUAL_HRA',
+                dataRecordedAt: now,
+                createdByAccountId: token.accountId,
+              },
+              select: { id: true },
+            });
+            await tx.accountHospitalLink.create({
+              data: {
+                accountId: token.accountId,
+                hospitalRecordId: record.id,
+                linkedByAccountId: token.accountId,
+                reason: 'Vinculación administrativa automática al verificar correo electrónico.',
+                linkedAt: now,
+              },
+            });
+            await tx.demoEligibility.createMany({
+              data: [
+                {
+                  id: randomUUID(),
+                  patientId: record.id,
+                  modality: 'SIS',
+                  decision: 'ELIGIBLE',
+                  validFrom: now,
+                  validUntil: null,
+                  fixtureRef: 'live-self-service-v1',
+                },
+                {
+                  id: randomUUID(),
+                  patientId: record.id,
+                  modality: 'PARTICULAR',
+                  decision: 'ELIGIBLE',
+                  validFrom: now,
+                  validUntil: null,
+                  fixtureRef: 'live-self-service-v1',
+                },
+              ],
+            });
+          }
+        }
         await tx.oneTimeToken.updateMany({
           where: { accountId: token.accountId, purpose, consumedAt: null, invalidatedAt: null },
           data: { invalidatedAt: now },

@@ -45,8 +45,8 @@ const attempts = {
   COMMITTED: 'Consolidado',
   NOT_COMMITTED: 'No consolidado',
 };
-const control = 'min-h-11 w-full rounded border border-slate-500 bg-white p-2';
-const button = 'min-h-11 rounded bg-sky-900 px-4 text-white disabled:opacity-60';
+const control = 'hra-field';
+const button = 'hra-button disabled:opacity-60';
 const root = '/admin/reports/referrals';
 
 async function catalogPage(dimension: Dimension, signal: AbortSignal, offset = 0) {

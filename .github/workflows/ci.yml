@@ -69,7 +69,7 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED_FILES"
 
-          if echo "$CHANGED_FILES" | grep -Eq '^(apps/|services/|docker/|scripts/|specs/011-dni-adapter/contracts/|package\.json|package-lock\.json|tsconfig.*\.json|eslint\.config\.|\.prettierrc|\.github/workflows/ci\.yml)'; then
+          if echo "$CHANGED_FILES" | grep -Eq '^(apps/|services/|docker/|scripts/|specs/011-dni-adapter/contracts/|specs/012-ai-chatbot/contracts/|package\.json|package-lock\.json|tsconfig.*\.json|eslint\.config\.|\.prettierrc|\.github/workflows/ci\.yml)'; then
             echo "code_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "code_changed=false" >> "$GITHUB_OUTPUT"
@@ -163,6 +163,33 @@ jobs:
       - name: Run Python adapter tests (auth, anti-replay, quarantine, stub, apiperu.pe MockTransport)
         run: services/dni-adapter/.venv/bin/pytest services/dni-adapter/tests -q
 
+  ai-assistant-checks:
+    name: Python AI assistant checks (locked deps, ruff, pytest)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.code_changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/ai-assistant/requirements.lock
+
+      - name: Install locked dependencies with SHA-256 hash verification
+        run: |
+          python -m venv services/ai-assistant/.venv
+          services/ai-assistant/.venv/bin/pip install --require-hashes --no-deps -r services/ai-assistant/requirements.lock
+
+      - name: Lint Python AI assistant service (ruff)
+        run: services/ai-assistant/.venv/bin/ruff check services/ai-assistant
+
+      - name: Run Python AI assistant tests (auth, replay, stub, Gemini MockTransport)
+        run: services/ai-assistant/.venv/bin/pytest services/ai-assistant/tests -q
+
   api-regression:
     name: API contract & integration regression (shard ${{ matrix.shard }}/2)
     needs: [detect-changes, fast-checks]
@@ -219,17 +246,21 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Setup Python 3.12 for SPEC-011 Express-FastAPI lab
+      - name: Setup Python 3.12 for SPEC-011/012 Express-FastAPI labs
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: services/dni-adapter/requirements.lock
+          cache-dependency-path: |
+            services/dni-adapter/requirements.lock
+            services/ai-assistant/requirements.lock
 
-      - name: Install Python DNI adapter locked dependencies
+      - name: Install Python DNI adapter & AI assistant locked dependencies
         run: |
           python -m venv services/dni-adapter/.venv
           services/dni-adapter/.venv/bin/pip install --require-hashes --no-deps -r services/dni-adapter/requirements.lock
+          python -m venv services/ai-assistant/.venv
+          services/ai-assistant/.venv/bin/pip install --require-hashes --no-deps -r services/ai-assistant/requirements.lock
 
       - name: Install dependencies reproducibly
         run: npm ci
@@ -492,6 +523,7 @@ jobs:
           sed -i 's/replace_with_64_lowercase_hex_synthetic_report_seal_key/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210/' "$TMP_ENV"
           sed -i 's/replace_with_minimum_32_character_synthetic_dni_internal_secret/9f8e7d6c5b4a39281716151413121110a1b2c3d4e5f60718293a4b5c6d7e8f90/' "$TMP_ENV"
           sed -i 's/replace_with_64_lowercase_hex_synthetic_dni_provenance_seal_key/e1d2c3b4a5968778695a4b3c2d1e0f102132435465768798a9bacbdcedfe0f1a/' "$TMP_ENV"
+          sed -i 's/replace_with_minimum_32_character_synthetic_ai_internal_secret/445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233/' "$TMP_ENV"
           bash scripts/deploy/validate-env.sh --env-file "$TMP_ENV"
           COMPOSE_CLEAN_ENV=(
             env
@@ -500,6 +532,7 @@ jobs:
             -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
             -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
             -u DNI_ADAPTER_MODE -u DNI_ADAPTER_BASE_URL -u DNI_ADAPTER_INTERNAL_SECRET -u DNI_PROVENANCE_SEAL_KEY
+            -u AI_ASSISTANT_MODE -u AI_ASSISTANT_BASE_URL -u AI_ASSISTANT_INTERNAL_SECRET -u GEMINI_API_KEY
           )
           "${COMPOSE_CLEAN_ENV[@]}" docker compose -f docker/docker-compose.deploy.yml --env-file "$TMP_ENV" config -q
           "${COMPOSE_CLEAN_ENV[@]}" TLS_CERT_PATH=/tmp/c.crt TLS_KEY_PATH=/tmp/c.key docker compose -f docker/docker-compose.deploy.yml -f docker/docker-compose.tls.yml --env-file "$TMP_ENV" config -q
@@ -559,6 +592,9 @@ jobs:
           DNI_ADAPTER_BASE_URL=http://dni-adapter:8000
           DNI_ADAPTER_INTERNAL_SECRET=ci_spec010_edge_synthetic_dni_internal_secret_32_chars
           DNI_PROVENANCE_SEAL_KEY=11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff
+          AI_ASSISTANT_MODE=stub
+          AI_ASSISTANT_BASE_URL=http://ai-assistant:8001
+          AI_ASSISTANT_INTERNAL_SECRET=445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233
           EOF
           COMPOSE_CLEAN_ENV=(
             env
@@ -567,6 +603,7 @@ jobs:
             -u DEPLOY_PROFILE -u NGINX_HTTP_PORT -u NGINX_HTTPS_PORT -u NGINX_EDGE_IP -u EDGE_SUBNET
             -u TLS_CERT_PATH -u TLS_KEY_PATH -u SYNTHETIC_DATA_ONLY
             -u DNI_ADAPTER_MODE -u DNI_ADAPTER_BASE_URL -u DNI_ADAPTER_INTERNAL_SECRET -u DNI_PROVENANCE_SEAL_KEY
+            -u AI_ASSISTANT_MODE -u AI_ASSISTANT_BASE_URL -u AI_ASSISTANT_INTERNAL_SECRET -u GEMINI_API_KEY
           )
           trap '"${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" down -v --remove-orphans || true; rm -f "$EDGE_ENV"' EXIT
           "${COMPOSE_CLEAN_ENV[@]}" docker compose -p hra-spec010-edge-wcag -f docker/docker-compose.deploy.yml --env-file "$EDGE_ENV" up -d --wait
@@ -602,16 +639,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Guaranteed Stop/Clean of SPEC-010 Docker resources
+      - name: Guaranteed Stop/Clean of SPEC-010/011/012 Docker resources
         if: always()
         shell: bash
         run: |
-          LEFTOVERS=$(docker ps -aq --filter "name=hra-spec010" || true)
-          if [ -n "$LEFTOVERS" ]; then docker rm -f $LEFTOVERS || true; fi
-          NETS=$(docker network ls -q --filter "name=hra-spec010" || true)
-          if [ -n "$NETS" ]; then docker network rm $NETS || true; fi
-          VOLS=$(docker volume ls -q --filter "name=hra-spec010" || true)
-          if [ -n "$VOLS" ]; then docker volume rm $VOLS || true; fi
+          for prefix in hra-spec010 hra-spec011 hra-spec012; do
+            LEFTOVERS=$(docker ps -aq --filter "name=$prefix" || true)
+            if [ -n "$LEFTOVERS" ]; then docker rm -f $LEFTOVERS || true; fi
+            NETS=$(docker network ls -q --filter "name=$prefix" || true)
+            if [ -n "$NETS" ]; then docker network rm $NETS || true; fi
+            VOLS=$(docker volume ls -q --filter "name=$prefix" || true)
+            if [ -n "$VOLS" ]; then docker volume rm $VOLS || true; fi
+          done
 
   ci-summary:
     name: CI summary gate (fail-closed)
@@ -621,6 +660,7 @@ jobs:
         docs-checks,
         fast-checks,
         dni-adapter-checks,
+        ai-assistant-checks,
         api-regression,
         spec009-isolated,
         web-e2e-wcag,
@@ -638,6 +678,7 @@ jobs:
           DOCS_RESULT: ${{ needs.docs-checks.result }}
           FAST_RESULT: ${{ needs.fast-checks.result }}
           DNI_ADAPTER_RESULT: ${{ needs.dni-adapter-checks.result }}
+          AI_ASSISTANT_RESULT: ${{ needs.ai-assistant-checks.result }}
           API_RESULT: ${{ needs.api-regression.result }}
           ISOLATED_RESULT: ${{ needs.spec009-isolated.result }}
           E2E_RESULT: ${{ needs.web-e2e-wcag.result }}
@@ -645,7 +686,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "detect=$DETECT_RESULT docs_changed=$DOCS_CHANGED code_changed=$CODE_CHANGED"
-          echo "docs=$DOCS_RESULT fast=$FAST_RESULT dni_adapter=$DNI_ADAPTER_RESULT api=$API_RESULT isolated=$ISOLATED_RESULT e2e=$E2E_RESULT spec010=$SPEC010_RESULT"
+          echo "docs=$DOCS_RESULT fast=$FAST_RESULT dni_adapter=$DNI_ADAPTER_RESULT ai_assistant=$AI_ASSISTANT_RESULT api=$API_RESULT isolated=$ISOLATED_RESULT e2e=$E2E_RESULT spec010=$SPEC010_RESULT"
 
           if [ "$DETECT_RESULT" != "success" ]; then
             echo "CI_SUMMARY_FAIL: detect-changes did not succeed ($DETECT_RESULT)"
@@ -658,7 +699,7 @@ jobs:
           fi
 
           if [ "$CODE_CHANGED" = "true" ]; then
-            for pair in "fast-checks:$FAST_RESULT" "dni-adapter-checks:$DNI_ADAPTER_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
+            for pair in "fast-checks:$FAST_RESULT" "dni-adapter-checks:$DNI_ADAPTER_RESULT" "ai-assistant-checks:$AI_ASSISTANT_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
               name="${pair%%:*}"
               result="${pair##*:}"
               if [ "$result" != "success" ]; then
@@ -667,7 +708,7 @@ jobs:
               fi
             done
           else
-            for pair in "fast-checks:$FAST_RESULT" "dni-adapter-checks:$DNI_ADAPTER_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
+            for pair in "fast-checks:$FAST_RESULT" "dni-adapter-checks:$DNI_ADAPTER_RESULT" "ai-assistant-checks:$AI_ASSISTANT_RESULT" "api-regression:$API_RESULT" "spec009-isolated:$ISOLATED_RESULT" "web-e2e-wcag:$E2E_RESULT" "spec010-topology:$SPEC010_RESULT"; do
               name="${pair%%:*}"
               result="${pair##*:}"
               if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then

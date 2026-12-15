@@ -1,30 +1,65 @@
+import { isIP } from 'node:net';
 import { Router, type ErrorRequestHandler, type RequestHandler } from 'express';
 import { z } from 'zod';
-import { assertSyntheticRecipient } from '../../shared/delivery/contact-delivery.js';
+import {
+  assertDeliveryRecipient,
+  assertSyntheticRecipient,
+} from '../../shared/delivery/contact-delivery.js';
+import { resolveCorrelationId } from '../../shared/observability/correlation.js';
+import type { AbuseProtectionStore } from '../../shared/security/abuse-protection.js';
 import { validatePasswordPolicy } from '../../shared/security/password.js';
+import { verifyTurnstileToken } from '../../shared/security/turnstile.js';
 import { HttpError } from '../../shared/http/errors.js';
+import type { DniAdapterClient } from '../hospital-records/dni-adapter.client.js';
+import type { DniQuotaRepository } from '../hospital-records/dni-quota.repository.js';
 import type { RegistrationService } from './registration.service.js';
 
-export function registrationSchemas(domain: string) {
+export function registrationSchemas(domain: string, options?: { allowRealEmails?: boolean }) {
+  const allowRealEmails = options?.allowRealEmails === true;
   const email = z
     .email()
     .max(254)
     .transform((value, ctx) => {
       try {
-        return assertSyntheticRecipient(value, domain);
+        return allowRealEmails
+          ? assertDeliveryRecipient(value, null)
+          : assertSyntheticRecipient(value, domain);
       } catch {
-        ctx.addIssue({ code: 'custom', message: 'Usa un correo sintético autorizado.' });
+        ctx.addIssue({
+          code: 'custom',
+          message: allowRealEmails
+            ? 'Ingresa un correo electrónico válido.'
+            : 'Usa un correo sintético autorizado.',
+        });
         return z.NEVER;
       }
     });
   return {
     register: z
-      .strictObject({ email, password: z.string().min(12).max(128) })
+      .strictObject({
+        email,
+        password: z
+          .string()
+          .min(12, 'La contraseña debe tener al menos 12 caracteres.')
+          .max(128, 'La contraseña no puede superar 128 caracteres.'),
+        turnstileToken: z.string().min(1).max(4096).optional(),
+      })
       .superRefine(({ email, password }, ctx) => {
         for (const message of validatePasswordPolicy(password, { email }).violations) {
           ctx.addIssue({ code: 'custom', path: ['password'], message });
         }
       }),
+    dniAutofill: z.strictObject({
+      dni: z.string().regex(/^[0-9]{8}$/, 'Ingresa un DNI válido de 8 dígitos numéricos.'),
+      lpdpConsent: z.literal(true, {
+        message:
+          'Debes autorizar expresamente la consulta informativa de tu DNI conforme a la Ley N.° 29733.',
+      }),
+      turnstileToken: z
+        .string()
+        .min(1, 'Completa la verificación anti-bot de Cloudflare Turnstile.')
+        .max(4096),
+    }),
     resend: z.strictObject({ email }),
     verify: z.strictObject({ token: z.string().min(32).max(128) }),
   };
@@ -61,9 +96,39 @@ export function auditMalformedRegistrationJson(service: RegistrationService): Er
   };
 }
 
-export function createRegistrationRouter(service: RegistrationService, domain: string) {
+export interface RegistrationRouterOptions {
+  allowRealEmails?: boolean;
+  turnstileSiteKey?: string;
+  turnstileSecretKey?: string;
+  dniAutofill?: {
+    enabled: boolean;
+    adapterClient: DniAdapterClient;
+    quotaRepository: DniQuotaRepository;
+    dailyQuota: number;
+    abuseProtection: AbuseProtectionStore;
+  };
+}
+
+export function createRegistrationRouter(
+  service: RegistrationService,
+  domain: string,
+  options?: RegistrationRouterOptions,
+) {
   const router = Router();
-  const schemas = registrationSchemas(domain);
+  const allowRealEmails = options?.allowRealEmails === true;
+  const turnstileSecretKey = options?.turnstileSecretKey;
+  const turnstileSiteKey = options?.turnstileSiteKey ?? null;
+  const dniAutofill =
+    options?.dniAutofill?.enabled && turnstileSecretKey && turnstileSiteKey
+      ? options.dniAutofill
+      : null;
+  const schemas = registrationSchemas(domain, { allowRealEmails });
+  const acceptedResponse = allowRealEmails
+    ? {
+        message:
+          'Si el correo es elegible, recibirás un enlace y código de verificación en tu bandeja de entrada.',
+      }
+    : accepted;
   async function parse<T>(
     schema: z.ZodType<T>,
     body: unknown,
@@ -73,6 +138,10 @@ export function createRegistrationRouter(service: RegistrationService, domain: s
     const result = schema.safeParse(body);
     if (!result.success) {
       await service.recordInvalidInput(policy, ip);
+      const firstIssue = result.error.issues[0]?.message;
+      if (firstIssue) {
+        throw new HttpError(400, 'VALIDATION_ERROR', firstIssue);
+      }
       throw result.error;
     }
     return result.data;
@@ -91,13 +160,99 @@ export function createRegistrationRouter(service: RegistrationService, domain: s
     };
   }
 
+  router.get('/auth/registration-config', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      allowRealEmails,
+      dniAutofillEnabled: Boolean(dniAutofill),
+      turnstileSiteKey: turnstileSecretKey ? turnstileSiteKey : null,
+    });
+  });
+
+  router.post(
+    '/auth/register/dni-lookup',
+    safeRoute(async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      if (!dniAutofill || !turnstileSecretKey) {
+        throw new HttpError(
+          404,
+          'FEATURE_DISABLED',
+          'El autocompletado por DNI no está habilitado; continúa con el registro manual.',
+        );
+      }
+      const ip = req.ip ?? 'unknown';
+      const input = await parse(schemas.dniAutofill, req.body, 'register', ip);
+      const abuse = await dniAutofill.abuseProtection.consumeAttempt({
+        policy: 'register',
+        subjectKey: `reg-dni:${ip}`,
+        ipAddress: isIP(ip) ? ip : null,
+      });
+      if (!abuse.allowed) {
+        throw new HttpError(
+          429,
+          'ABUSE_LIMIT_TRIGGERED',
+          'Demasiadas consultas de DNI desde esta conexión. Intenta nuevamente más tarde.',
+          abuse.retryAfterSeconds,
+        );
+      }
+
+      const challenge = await verifyTurnstileToken({
+        secretKey: turnstileSecretKey,
+        token: input.turnstileToken,
+        remoteIp: ip,
+      });
+      if (!challenge.ok) {
+        throw new HttpError(
+          403,
+          'TURNSTILE_VERIFICATION_FAILED',
+          'No se pudo validar la verificación anti-bot. Recarga el desafío e intenta nuevamente.',
+        );
+      }
+
+      await dniAutofill.quotaRepository.reserveInvocation(dniAutofill.dailyQuota);
+      const result = await dniAutofill.adapterClient.lookup(input.dni, resolveCorrelationId());
+
+      if (result.status === 'NOT_FOUND') {
+        res.status(200).json({
+          status: 'NOT_FOUND',
+          manualFallbackAllowed: true,
+          lpdpNotice:
+            'No se hallaron datos para el DNI ingresado. Puedes continuar tu registro manualmente (Ley N.° 29733).',
+        });
+        return;
+      }
+
+      res.status(200).json({
+        status: 'MATCHED',
+        manualFallbackAllowed: true,
+        normalizedIdentity: result.normalizedIdentity,
+        lpdpNotice:
+          'Datos consultados únicamente para facilitar el llenado de tu registro con tu consentimiento expreso (Ley N.° 29733 — LPDP Perú). El registro digital no vincula historias clínicas.',
+      });
+    }),
+  );
+
   router.post(
     '/auth/register',
     safeRoute(async (req, res) => {
       const ip = req.ip ?? 'unknown';
       const input = await parse(schemas.register, req.body, 'register', ip);
+      if (turnstileSecretKey) {
+        const challenge = await verifyTurnstileToken({
+          secretKey: turnstileSecretKey,
+          token: input.turnstileToken ?? '',
+          remoteIp: ip,
+        });
+        if (!challenge.ok) {
+          throw new HttpError(
+            403,
+            'TURNSTILE_VERIFICATION_FAILED',
+            'Completa la verificación anti-bot de Cloudflare Turnstile antes de registrarte.',
+          );
+        }
+      }
       await service.request(input.email, ip, input.password);
-      res.status(202).json(accepted);
+      res.status(202).json(acceptedResponse);
     }),
   );
   router.post(
@@ -106,7 +261,7 @@ export function createRegistrationRouter(service: RegistrationService, domain: s
       const ip = req.ip ?? 'unknown';
       const { email } = await parse(schemas.resend, req.body, 'verify_contact', ip);
       await service.request(email, ip);
-      res.status(202).json(accepted);
+      res.status(202).json(acceptedResponse);
     }),
   );
   router.post(

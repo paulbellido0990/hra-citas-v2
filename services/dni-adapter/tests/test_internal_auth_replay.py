@@ -143,6 +143,32 @@ async def test_health_succeeds_during_startup_quarantine_without_secrets() -> No
 
 
 @pytest.mark.asyncio
+async def test_readiness_blocks_startup_and_rearms_after_wall_jump() -> None:
+    clock = FakeClock()
+    app = create_app(
+        settings=make_settings(),
+        wall_clock=clock.wall_time,
+        monotonic_clock=clock.monotonic_time,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://dni.internal"
+    ) as client:
+        assert (await client.get("/internal/v1/health")).status_code == 200
+        assert (await client.get("/internal/v1/ready")).status_code == 503
+        clock.advance(66)
+        assert (await client.get("/internal/v1/ready")).status_code == 200
+        clock.wall -= 20
+        response = await client.get("/internal/v1/ready")
+        assert response.status_code == 503
+        assert response.json()["code"] == "INTERNAL_CLOCK_ANOMALY"
+        clock.advance(64)
+        assert (await client.get("/internal/v1/ready")).status_code == 503
+        clock.advance(2)
+        assert (await client.get("/internal/v1/ready")).status_code == 200
+        assert VALID_SECRET not in response.text
+
+
+@pytest.mark.asyncio
 async def test_startup_quarantine_blocks_for_65s_then_allows_and_guards_clock_anomaly() -> None:
     clock = FakeClock()
     guard = InternalAuthGuard(
@@ -581,9 +607,7 @@ async def test_evicted_nonce_cannot_be_replayed_after_deep_wall_rollback_and_qua
         correlation_id="corr-r2-evict-02",
         raw_body=body,
     )
-    assert (
-        await guard.verify("POST", "/internal/v1/dni/lookup", trigger_headers, body)
-    ).ok is True
+    assert (await guard.verify("POST", "/internal/v1/dni/lookup", trigger_headers, body)).ok is True
 
     # 3. Deep wall rollback (165s back) so that after 65s quarantine wall returns to old_ts!
     clock.mono += 5.0

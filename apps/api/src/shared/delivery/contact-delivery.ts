@@ -17,13 +17,39 @@ export interface ContactDeliveryMessage {
 }
 
 export interface ContactDeliveryResult {
-  channel: 'mailpit_smtp' | 'synthetic_outbox';
+  channel: 'mailpit_smtp' | 'synthetic_outbox' | 'smtp_tls';
   correlationId: string;
   messageId: string;
 }
 
+export interface NotificationEmailMessage {
+  recipientEmail: string;
+  subject: string;
+  text: string;
+  correlationId: string;
+}
+
 export interface ContactDeliveryPort {
   send(message: ContactDeliveryMessage): Promise<ContactDeliveryResult>;
+  sendNotification?(message: NotificationEmailMessage): Promise<{ messageId: string }>;
+}
+
+export function assertDeliveryRecipient(
+  recipientEmail: string,
+  allowedSyntheticDomain: string | null,
+): string {
+  const normalized = recipientEmail.trim().toLowerCase();
+  if (
+    !BASIC_EMAIL_PATTERN.test(normalized) ||
+    normalized.length > 254 ||
+    /[\r\n<>]/.test(normalized)
+  ) {
+    throw new Error('Correo electrónico destinatario inválido.');
+  }
+  if (allowedSyntheticDomain !== null) {
+    return assertSyntheticRecipient(normalized, allowedSyntheticDomain);
+  }
+  return normalized;
 }
 
 export function assertSyntheticRecipient(recipientEmail: string, allowedDomain: string): string {
@@ -208,6 +234,152 @@ export class SyntheticOutboxContactDeliveryAdapter implements ContactDeliveryPor
   }
 }
 
+export interface SmtpDeliveryOptions {
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  fromAddress: string;
+  webBaseUrl: string;
+  logger?: Logger;
+}
+
+export class SmtpContactDeliveryAdapter implements ContactDeliveryPort {
+  private readonly transporter: Transporter;
+  private readonly fromAddress: string;
+  private readonly webBaseUrl: string;
+  private readonly logger?: Logger;
+
+  constructor(options: SmtpDeliveryOptions) {
+    this.fromAddress = assertDeliveryRecipient(options.fromAddress, null);
+    this.webBaseUrl = options.webBaseUrl.replace(/\/+$/, '');
+    this.logger = options.logger;
+
+    this.transporter = nodemailer.createTransport({
+      host: options.smtpHost.trim(),
+      port: options.smtpPort,
+      secure: options.smtpSecure,
+      requireTLS: !options.smtpSecure,
+      auth: {
+        user: options.smtpUser,
+        pass: options.smtpPass,
+      },
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 10_000,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+  }
+
+  async send(message: ContactDeliveryMessage): Promise<ContactDeliveryResult> {
+    const recipient = assertDeliveryRecipient(message.recipientEmail, null);
+    const subject = assertSafeSubject(message.subject);
+    const correlationId = resolveRequiredDeliveryCorrelationId(message.correlationId);
+    const encodedToken = encodeURIComponent(message.verificationToken);
+    const actionUrl =
+      message.purpose === 'PASSWORD_RECOVERY'
+        ? `${this.webBaseUrl}/recovery/confirm?token=${encodedToken}`
+        : `${this.webBaseUrl}/verify-contact?token=${encodedToken}`;
+    const actionLabel =
+      message.purpose === 'PASSWORD_RECOVERY'
+        ? 'Restablecer contraseña'
+        : 'Verificar correo electrónico';
+
+    const textBody = [
+      'Hospital Regional de Ayacucho — HRA Citas V2',
+      '',
+      `${actionLabel}:`,
+      actionUrl,
+      '',
+      `Código de un solo uso: ${message.verificationToken}`,
+      `Vigente hasta (UTC): ${message.expiresAt.toISOString()}`,
+      '',
+      'Si no solicitaste esta operación, puedes ignorar este correo de forma segura.',
+      'Aviso de privacidad (Ley N.° 29733 — LPDP Perú): este mensaje es estrictamente administrativo y no incluye información clínica.',
+      'Soporte administrativo: soporte@hracitas.app',
+    ].join('\n');
+
+    const htmlBody = [
+      '<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#f8faf6;border:1px solid #dde4dc;border-radius:16px;color:#173c38;">',
+      '<p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:0.08em;color:#075b56;text-transform:uppercase;">Hospital Regional de Ayacucho · HRA Citas V2</p>',
+      `<h1 style="margin:0 0 12px;font-size:20px;color:#173c38;">${actionLabel}</h1>`,
+      '<p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#355249;">Usa el siguiente botón para completar tu solicitud de forma segura:</p>',
+      `<p style="margin:0 0 20px;"><a href="${actionUrl}" style="display:inline-block;background:#075b56;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:10px;">${actionLabel}</a></p>`,
+      '<p style="margin:0 0 8px;font-size:13px;color:#52675e;">Si el botón no abre, copia y pega este enlace en tu navegador:</p>',
+      `<p style="margin:0 0 16px;font-size:12px;word-break:break-all;color:#075b56;">${actionUrl}</p>`,
+      `<p style="margin:0 0 6px;font-size:12px;color:#52675e;"><strong>Código de un solo uso:</strong> <code>${message.verificationToken}</code></p>`,
+      `<p style="margin:0 0 16px;font-size:12px;color:#52675e;"><strong>Vigente hasta (UTC):</strong> ${message.expiresAt.toISOString()}</p>`,
+      '<hr style="border:none;border-top:1px solid #dde4dc;margin:16px 0;" />',
+      '<p style="margin:0 0 6px;font-size:11px;color:#52675e;">Si no solicitaste esta operación, puedes ignorar este correo de forma segura.</p>',
+      '<p style="margin:0;font-size:11px;color:#52675e;">Aviso de privacidad (Ley N.° 29733 — LPDP Perú): este mensaje es estrictamente administrativo y no incluye información clínica. Soporte: soporte@hracitas.app</p>',
+      '</div>',
+    ].join('');
+
+    const info = await this.transporter.sendMail({
+      from: `HRA Citas <${this.fromAddress}>`,
+      replyTo: 'soporte@hracitas.app',
+      to: recipient,
+      subject,
+      text: textBody,
+      html: htmlBody,
+      headers: {
+        'X-Correlation-Id': correlationId,
+      },
+    });
+
+    this.logger?.info(
+      {
+        channel: 'smtp_email',
+        adapter: 'smtp_tls',
+        purpose: message.purpose,
+        correlationId,
+        messageId: info.messageId,
+      },
+      'Mensaje transaccional entregado vía SMTP TLS',
+    );
+
+    return {
+      channel: 'smtp_tls',
+      correlationId,
+      messageId: info.messageId,
+    };
+  }
+
+  async sendNotification(message: NotificationEmailMessage): Promise<{ messageId: string }> {
+    const recipient = assertDeliveryRecipient(message.recipientEmail, null);
+    const subject = assertSafeSubject(message.subject);
+    const correlationId = resolveRequiredDeliveryCorrelationId(message.correlationId);
+    const info = await this.transporter.sendMail({
+      from: `HRA Citas <${this.fromAddress}>`,
+      replyTo: 'soporte@hracitas.app',
+      to: recipient,
+      subject,
+      text: message.text,
+      headers: {
+        'X-Correlation-Id': correlationId,
+      },
+    });
+
+    this.logger?.info(
+      {
+        channel: 'smtp_notification',
+        adapter: 'smtp_tls',
+        correlationId,
+        messageId: info.messageId,
+      },
+      'Notificación administrativa entregada vía SMTP TLS',
+    );
+
+    return { messageId: info.messageId };
+  }
+
+  close(): void {
+    this.transporter.close();
+  }
+}
+
 export function createContactDeliveryPort(
   env: AppEnv,
   prisma: PrismaClient,
@@ -217,6 +389,19 @@ export function createContactDeliveryPort(
     return new SyntheticOutboxContactDeliveryAdapter({
       prisma,
       allowedSyntheticDomain: env.SYNTHETIC_EMAIL_DOMAIN,
+      logger,
+    });
+  }
+
+  if (env.MAIL_DELIVERY_MODE === 'smtp' && env.SMTP_USER && env.SMTP_PASS) {
+    return new SmtpContactDeliveryAdapter({
+      smtpHost: env.SMTP_HOST,
+      smtpPort: env.SMTP_PORT,
+      smtpSecure: env.SMTP_SECURE,
+      smtpUser: env.SMTP_USER,
+      smtpPass: env.SMTP_PASS,
+      fromAddress: env.MAIL_FROM,
+      webBaseUrl: env.WEB_BASE_URL,
       logger,
     });
   }

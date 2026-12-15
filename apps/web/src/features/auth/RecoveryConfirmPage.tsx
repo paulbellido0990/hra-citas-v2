@@ -1,13 +1,14 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { registrationError } from './RegisterPage';
 
-const fieldClass =
-  'block min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950';
+const fieldClass = 'block hra-field';
 
 export function RecoveryConfirmPage() {
+  const [searchParams] = useSearchParams();
+  const initialToken = searchParams.get('token') ?? '';
   const { refresh } = useAuth();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,6 +57,7 @@ export function RecoveryConfirmPage() {
           <input
             name="token"
             type="password"
+            defaultValue={initialToken}
             autoComplete="one-time-code"
             minLength={32}
             maxLength={128}
@@ -81,10 +83,7 @@ export function RecoveryConfirmPage() {
           Usa de 12 a 128 caracteres, con mayúsculas, minúsculas y al menos un número o símbolo.
           Evita incluir tu correo o DNI.
         </p>
-        <button
-          disabled={busy}
-          className="min-h-11 rounded bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-70"
-        >
+        <button disabled={busy} className="hra-button disabled:opacity-70">
           Actualizar contraseña
         </button>
       </form>

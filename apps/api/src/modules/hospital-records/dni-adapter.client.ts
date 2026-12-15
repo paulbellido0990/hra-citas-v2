@@ -22,7 +22,7 @@ export interface InternalNormalizedIdentity {
 
 export interface InternalDniLookupResponse {
   status: 'MATCHED' | 'NOT_FOUND';
-  operationalMode: 'stub';
+  operationalMode: 'stub' | 'live';
   observedAt: string;
   normalizedIdentity?: InternalNormalizedIdentity;
 }
@@ -63,6 +63,7 @@ export interface DniAdapterClientOptions {
   internalSecret: string;
   timeoutMs: number;
   maxConcurrency: number;
+  expectedMode?: 'stub' | 'live';
 }
 
 async function readBoundedText(
@@ -127,12 +128,14 @@ export class DniAdapterClient {
   private readonly internalSecret: string;
   private readonly timeoutMs: number;
   readonly concurrencyGate: DniAdapterConcurrencyGate;
+  private readonly expectedMode: 'stub' | 'live';
 
   constructor(options: DniAdapterClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.internalSecret = options.internalSecret;
     this.timeoutMs = options.timeoutMs;
     this.concurrencyGate = new DniAdapterConcurrencyGate(options.maxConcurrency);
+    this.expectedMode = options.expectedMode ?? 'stub';
   }
 
   private sign(params: {
@@ -278,7 +281,7 @@ export class DniAdapterClient {
 
       if (
         (data.status !== 'MATCHED' && data.status !== 'NOT_FOUND') ||
-        data.operationalMode !== 'stub' ||
+        data.operationalMode !== this.expectedMode ||
         typeof data.observedAt !== 'string' ||
         !ISO_UTC_DATE_RE.test(data.observedAt) ||
         !Number.isFinite(Date.parse(data.observedAt))
@@ -300,7 +303,7 @@ export class DniAdapterClient {
         }
         return {
           status: 'NOT_FOUND',
-          operationalMode: 'stub',
+          operationalMode: this.expectedMode,
           observedAt: data.observedAt,
         };
       }
@@ -359,7 +362,7 @@ export class DniAdapterClient {
 
       return {
         status: 'MATCHED',
-        operationalMode: 'stub',
+        operationalMode: this.expectedMode,
         observedAt: data.observedAt,
         normalizedIdentity: {
           fullName,

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 SYNTHETIC_DNI_RE = re.compile(r"^9[0-9]{7}$")
+PERUVIAN_DNI_RE = re.compile(r"^[0-9]{8}$")
 WHITESPACE_RE = re.compile(r"\s+")
 
 
@@ -45,6 +46,17 @@ def validate_synthetic_dni(raw_dni: Any) -> str:
     trimmed = raw_dni.strip()
     if not SYNTHETIC_DNI_RE.match(trimmed):
         raise DniValidationError()
+    return trimmed
+
+
+def validate_dni(raw_dni: Any, *, allow_real_dni: bool = False) -> str:
+    if not allow_real_dni:
+        return validate_synthetic_dni(raw_dni)
+    if not isinstance(raw_dni, str):
+        raise DniValidationError("El DNI debe contener exactamente 8 dígitos numéricos.")
+    trimmed = raw_dni.strip()
+    if not PERUVIAN_DNI_RE.match(trimmed):
+        raise DniValidationError("El DNI debe contener exactamente 8 dígitos numéricos.")
     return trimmed
 
 

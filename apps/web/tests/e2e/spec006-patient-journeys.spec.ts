@@ -162,7 +162,8 @@ test.describe('SPEC-006 Trámites propios integrados y D4 E2E-01–03 (T034)', (
       ).toBeVisible();
 
       await page
-        .getByRole('link', { name: /Ver catálogos activos/i })
+        .getByRole('navigation', { name: 'Navegación principal' })
+        .getByRole('link', { name: 'Catálogos HRA', exact: true })
         .first()
         .click();
       await expect(page).toHaveURL(/\/catalogos/);
@@ -171,7 +172,7 @@ test.describe('SPEC-006 Trámites propios integrados y D4 E2E-01–03 (T034)', (
       // --- E2E-02 (D4): Paciente SIS sintético reserva un cupo habilitado desde /mi-portal -> /disponibilidad -> /reservar ---
       await page.goto('/mi-portal');
       await page
-        .getByRole('link', { name: /Ver disponibilidad/i })
+        .getByRole('link', { name: /^Reservar cita$/i })
         .first()
         .click();
       await expect(page).toHaveURL(/\/disponibilidad/);
@@ -207,7 +208,7 @@ test.describe('SPEC-006 Trámites propios integrados y D4 E2E-01–03 (T034)', (
       await expect(page.getByText(/Aún no tienes referencias registradas/i)).toBeVisible();
 
       await page
-        .getByRole('link', { name: /Ver disponibilidad/i })
+        .getByRole('link', { name: /^Reservar cita$/i })
         .first()
         .click();
       await page.locator('input[name="date"]').fill('2026-12-01');

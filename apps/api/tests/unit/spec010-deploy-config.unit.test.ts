@@ -435,6 +435,9 @@ describe('T023–T027 SPEC-010 reproducible TLS compose, fail-closed env validat
       'DNI_ADAPTER_BASE_URL=http://dni-adapter:8000',
       `DNI_ADAPTER_INTERNAL_SECRET=${dniInternalSecretMarker}`,
       `DNI_PROVENANCE_SEAL_KEY=${dniSealKeyMarker}`,
+      'AI_ASSISTANT_MODE=stub',
+      'AI_ASSISTANT_BASE_URL=http://ai-assistant:8001',
+      'AI_ASSISTANT_INTERNAL_SECRET=445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233',
       'SYNTHETIC_DATA_ONLY=true',
     ].join('\n');
 

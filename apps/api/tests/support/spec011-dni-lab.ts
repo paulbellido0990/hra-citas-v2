@@ -189,7 +189,9 @@ export class Spec011DniLab {
   }
 
   static async start(options: Spec011LabOptions = {}): Promise<Spec011DniLab> {
-    dotenv.config({ path: path.join(REPO_ROOT, '.env') });
+    if (!process.env.DATABASE_URL) {
+      dotenv.config({ path: path.join(REPO_ROOT, '.env') });
+    }
     const maintUrl = testMaintenanceUrl(process.env.DATABASE_URL);
     const dbName = `hra_test_spec011_${(options.label ?? 'lab').replace(/[^a-z0-9_]/gi, '').toLowerCase()}_${randomBytes(6).toString('hex')}`;
     const targetUrl = new URL(maintUrl.href);

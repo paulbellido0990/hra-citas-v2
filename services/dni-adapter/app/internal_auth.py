@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import math
 import re
 import time
@@ -135,6 +136,104 @@ class InternalAuthGuard:
             if self._evicted_max_ts is None or ts_int > self._evicted_max_ts:
                 self._evicted_max_ts = ts_int
 
+    def _check_temporal_state(
+        self, now_mono: float, now_wall: float, correlation_id: str | None
+    ) -> InternalAuthResult | None:
+        # 1. Monotonic clock anomaly check
+        if (
+            not math.isfinite(now_mono)
+            or not math.isfinite(now_wall)
+            or now_mono < self._last_mono
+            or now_mono < self._started_mono
+        ):
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_CLOCK_ANOMALY",
+                message="Anomalía temporal monotónica detectada en el adaptador interno.",
+                retry_after=max(1, math.ceil(self._quarantine_seconds)),
+                correlation_id=correlation_id,
+            )
+
+        # 2. Wall-clock rollback / drift vs monotonic check (AUD-011-07)
+        expected_wall = self._anchor_wall + (now_mono - self._anchor_mono)
+        wall_drift = abs(now_wall - expected_wall)
+        wall_rollback = now_wall < (self._last_wall - 1.0)
+        if wall_rollback or wall_drift > self._max_wall_drift_seconds:
+            logging.getLogger(__name__).warning(
+                "Internal clock drift: delta_ms=%d wall=%.6f monotonic=%.6f",
+                int(wall_drift * 1000),
+                now_wall,
+                now_mono,
+            )
+            # Re-anchor and re-arm full 65s monotonic quarantine, while preserving any stored
+            # nonces whose timestamps could still fall inside ±30s under the new wall clock.
+            self._anchor_mono = now_mono
+            self._anchor_wall = now_wall
+            self._last_mono = now_mono
+            self._last_wall = now_wall
+            self._nonces = {
+                nonce: (
+                    max(
+                        old_exp_mono,
+                        self._compute_nonce_exp_mono(now_mono=now_mono, ts_int=ts_int),
+                    ),
+                    ts_int,
+                )
+                for nonce, (old_exp_mono, ts_int) in self._nonces.items()
+            }
+            self._evict_expired_nonces(now_mono=now_mono, now_wall=now_wall)
+            self._quarantine_until_mono = now_mono + self._quarantine_seconds
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_CLOCK_ANOMALY",
+                message="Salto o retroceso del reloj detectado; cuarentena reactivada.",
+                retry_after=max(1, math.ceil(self._quarantine_seconds)),
+                correlation_id=correlation_id,
+            )
+
+        self._last_mono = now_mono
+        self._last_wall = now_wall
+
+        # 3. Monotonic quarantine check (startup or post-anomaly recovery)
+        if now_mono < self._quarantine_until_mono:
+            remaining = max(1, math.ceil(self._quarantine_until_mono - now_mono))
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_STARTUP_QUARANTINE",
+                message="Adaptador en cuarentena monotónica para prevenir replay.",
+                retry_after=remaining,
+                correlation_id=correlation_id,
+            )
+
+        # 3b. Non-regressive watermark check (AUD-011-07-R2): fail closed if wall clock
+        # has regressed into a range that could re-admit previously evicted timestamps.
+        if (
+            self._evicted_max_ts is not None
+            and now_wall <= self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS
+        ):
+            safe_wall = self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS + 1
+            return InternalAuthResult(
+                ok=False,
+                status_code=503,
+                code="INTERNAL_CLOCK_ANOMALY",
+                message=(
+                    "Reloj por debajo de la marca de agua no regresiva; "
+                    "fallo cerrado hasta recuperar referencia temporal segura."
+                ),
+                retry_after=max(1, math.ceil(safe_wall - now_wall)),
+                correlation_id=correlation_id,
+            )
+        return None
+
+    async def readiness(self) -> InternalAuthResult:
+        """Use the same temporal gate as dispatch; liveness alone is not readiness."""
+        async with self._lock:
+            error = self._check_temporal_state(self._monotonic_clock(), self._wall_clock(), None)
+            return error or InternalAuthResult(ok=True)
+
     async def verify(
         self,
         method: str,
@@ -154,87 +253,9 @@ class InternalAuthGuard:
         now_mono = self._monotonic_clock()
         now_wall = self._wall_clock()
         async with self._lock:
-            # 1. Monotonic clock anomaly check
-            if (
-                not math.isfinite(now_mono)
-                or not math.isfinite(now_wall)
-                or now_mono < self._last_mono
-                or now_mono < self._started_mono
-            ):
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_CLOCK_ANOMALY",
-                    message="Anomalía temporal monotónica detectada en el adaptador interno.",
-                    retry_after=max(1, math.ceil(self._quarantine_seconds)),
-                    correlation_id=correlation_id,
-                )
-
-            # 2. Wall-clock rollback / drift vs monotonic check (AUD-011-07)
-            expected_wall = self._anchor_wall + (now_mono - self._anchor_mono)
-            wall_drift = abs(now_wall - expected_wall)
-            wall_rollback = now_wall < (self._last_wall - 1.0)
-            if wall_rollback or wall_drift > self._max_wall_drift_seconds:
-                # Re-anchor and re-arm full 65s monotonic quarantine, while preserving any stored
-                # nonces whose timestamps could still fall inside ±30s under the new wall clock.
-                self._anchor_mono = now_mono
-                self._anchor_wall = now_wall
-                self._last_mono = now_mono
-                self._last_wall = now_wall
-                self._nonces = {
-                    nonce: (
-                        max(
-                            old_exp_mono,
-                            self._compute_nonce_exp_mono(now_mono=now_mono, ts_int=ts_int),
-                        ),
-                        ts_int,
-                    )
-                    for nonce, (old_exp_mono, ts_int) in self._nonces.items()
-                }
-                self._evict_expired_nonces(now_mono=now_mono, now_wall=now_wall)
-                self._quarantine_until_mono = now_mono + self._quarantine_seconds
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_CLOCK_ANOMALY",
-                    message="Salto o retroceso del reloj detectado; cuarentena reactivada.",
-                    retry_after=max(1, math.ceil(self._quarantine_seconds)),
-                    correlation_id=correlation_id,
-                )
-
-            self._last_mono = now_mono
-            self._last_wall = now_wall
-
-            # 3. Monotonic quarantine check (startup or post-anomaly recovery)
-            if now_mono < self._quarantine_until_mono:
-                remaining = max(1, math.ceil(self._quarantine_until_mono - now_mono))
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_STARTUP_QUARANTINE",
-                    message="Adaptador en cuarentena monotónica para prevenir replay.",
-                    retry_after=remaining,
-                    correlation_id=correlation_id,
-                )
-
-            # 3b. Non-regressive watermark check (AUD-011-07-R2): fail closed if wall clock
-            # has regressed into a range that could re-admit previously evicted timestamps.
-            if (
-                self._evicted_max_ts is not None
-                and now_wall <= self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS
-            ):
-                safe_wall = self._evicted_max_ts + TIMESTAMP_TOLERANCE_SECONDS + 1
-                return InternalAuthResult(
-                    ok=False,
-                    status_code=503,
-                    code="INTERNAL_CLOCK_ANOMALY",
-                    message=(
-                        "Reloj por debajo de la marca de agua no regresiva; "
-                        "fallo cerrado hasta recuperar referencia temporal segura."
-                    ),
-                    retry_after=max(1, math.ceil(safe_wall - now_wall)),
-                    correlation_id=correlation_id,
-                )
+            temporal_error = self._check_temporal_state(now_mono, now_wall, correlation_id)
+            if temporal_error:
+                return temporal_error
 
             raw_ts = (_get_header_ci(headers, "X-Hra-Internal-Ts") or "").strip()
             raw_nonce = (_get_header_ci(headers, "X-Hra-Internal-Nonce") or "").strip()

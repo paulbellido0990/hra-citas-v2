@@ -60,6 +60,7 @@ test.describe('SPEC-006 Accesibilidad WCAG 2.2 AA, reflujo 320px y medición té
       // 2. /mi-portal linked state (pacienteA)
       await signInPortalBrowser(page, f.pacienteA.cookie);
       await page.goto('/mi-portal');
+      await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
       await expect(page.getByText(f.recordA.hraHistoryCode)).toBeVisible();
       await expect(
         page.getByText(/Entorno sintético del Hospital Regional de Ayacucho/i).first(),
@@ -78,6 +79,7 @@ test.describe('SPEC-006 Accesibilidad WCAG 2.2 AA, reflujo 320px y medición té
       // 4. /mi-portal empty state (pacienteB with 0 appointments / 0 referrals)
       await signInPortalBrowser(page, f.pacienteB.cookie);
       await page.goto('/mi-portal');
+      await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
       await expect(page.getByText(/Aún no tienes citas próximas confirmadas/i)).toBeVisible();
       await assertWcagAndReflow(page, '/mi-portal (empty)');
 
@@ -136,6 +138,7 @@ test.describe('SPEC-006 Accesibilidad WCAG 2.2 AA, reflujo 320px y medición té
 
       // Warm up Vite asset cache once before measuring N = 20 sequential runs
       await page.goto('/mi-portal');
+      await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
       await expect(page.getByText(f.recordA.hraHistoryCode)).toBeVisible();
 
       const httpSamplesMs: number[] = [];
@@ -144,6 +147,7 @@ test.describe('SPEC-006 Accesibilidad WCAG 2.2 AA, reflujo 320px y medición té
       for (let i = 0; i < 20; i++) {
         const navStart = performance.now();
         await page.goto('/mi-portal');
+        await page.getByText('Tu identificación y registro hospitalario', { exact: true }).click();
         await expect(page.getByText(f.recordA.hraHistoryCode)).toBeVisible();
         const readyDuration = performance.now() - navStart;
 

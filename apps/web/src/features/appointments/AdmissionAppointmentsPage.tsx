@@ -69,7 +69,7 @@ function WorkList() {
       )}
       <ul className="space-y-3">
         {entries?.items.map((a) => (
-          <li key={a.appointmentId} className="space-y-2 border-b border-slate-300 pb-2">
+          <li key={a.appointmentId} className="hra-appointment-card space-y-3">
             <p>
               {a.specialty} · {dayInLima.format(new Date(a.startsAt))} ·{' '}
               <time dateTime={a.startsAt}>{timeFormat.format(new Date(a.startsAt))}</time>

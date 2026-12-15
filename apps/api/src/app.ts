@@ -47,6 +47,17 @@ import { createDniLookupRouter } from './modules/hospital-records/dni-lookup.rou
 import { DniLookupService } from './modules/hospital-records/dni-lookup.service.js';
 import { DniProvenanceService } from './modules/hospital-records/dni-provenance.service.js';
 import { DniQuotaRepository } from './modules/hospital-records/dni-quota.repository.js';
+import { AiAdapterClient } from './modules/chatbot/ai-adapter.client.js';
+import { ChatbotConfirmationService } from './modules/chatbot/chatbot-confirmation.service.js';
+import { ChatbotDraftRepository } from './modules/chatbot/chatbot-draft.repository.js';
+import { ChatbotEpochHandleRepository } from './modules/chatbot/chatbot-epoch-handle.repository.js';
+import { ChatbotMetricsService } from './modules/chatbot/chatbot-metrics.service.js';
+import { ChatbotQuotaRepository } from './modules/chatbot/chatbot-quota.repository.js';
+import { ChatbotToolsExecutor } from './modules/chatbot/chatbot-tools.executor.js';
+import { ChatbotAssistService } from './modules/chatbot/chatbot-assist.service.js';
+import { ChatbotService } from './modules/chatbot/chatbot.service.js';
+import { createChatbotRouter } from './modules/chatbot/chatbot.routes.js';
+import { FaqCatalogService } from './modules/chatbot/faq-catalog.service.js';
 import { NotificationConsentService } from './modules/patient-portal/notification-consent.service.js';
 import { PatientPortalSummaryService } from './modules/patient-portal/patient-portal-summary.service.js';
 import { createPatientPortalRouter } from './modules/patient-portal/patient-portal.routes.js';
@@ -141,6 +152,7 @@ export interface CreateAppOptions {
   db: DatabaseContext;
   logger?: Logger;
   clock?: () => Date;
+  chatbotQuotaClock?: () => Date | undefined;
   mountApiRoutes?: (apiRouter: Router, services: AppServices) => void;
 }
 
@@ -160,6 +172,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   requireReportSealConfiguration(env);
   const logger = options.logger ?? createLogger();
   const auditRepository = new AuditRepository(db.prisma);
+  const allowRealEmails = env.MAIL_DELIVERY_MODE === 'smtp';
   const notificationSource = new NotificationSourceRepository(
     async (tx, referralId, appointmentId) => {
       const history = await inspectReferralScheduling(tx, referralId);
@@ -168,6 +181,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
         [...history.projections.values()].some((value) => value.appointmentId === appointmentId)
       );
     },
+    allowRealEmails,
   );
   const notificationPertinence: NotificationPertinenceSql = (input) =>
     notificationPertinenceSql({
@@ -176,7 +190,11 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     });
   const notificationEvidence = new NotificationEvidenceRepository(auditRepository);
   const notificationMechanism = new NotificationMechanismService(db.prisma);
-  const notificationIntents = new NotificationIntentService(db.prisma, notificationEvidence);
+  const notificationIntents = new NotificationIntentService(
+    db.prisma,
+    notificationEvidence,
+    allowRealEmails,
+  );
   const notificationAttempts = new NotificationAttemptService(
     env.DATABASE_URL,
     notificationEvidence,
@@ -187,13 +205,19 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     env.CSRF_SECRET,
     notificationEvidence,
     notificationPertinence,
+    undefined,
+    allowRealEmails,
   );
   const notificationRecovery = new NotificationRecoveryService(
     env.DATABASE_URL,
     notificationEvidence,
     undefined,
     db.resources,
+    allowRealEmails,
   );
+  const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
+  const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
+  const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
   const notificationDispatch = new NotificationDispatchService(
     db.prisma,
     notificationAttempts,
@@ -202,6 +226,9 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     env.WEB_BASE_URL,
     undefined,
     notificationEvidence,
+    env.MAIL_DELIVERY_MODE === 'smtp'
+      ? { mode: 'smtp', fromAddress: env.MAIL_FROM, port: contactDelivery }
+      : undefined,
   );
   const notificationWorker = new NotificationWorker(
     db.prisma,
@@ -214,9 +241,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       logger.error('No fue posible procesar el ciclo de notificaciones administrativas.');
     },
   );
-  const sessionService = createSessionService(env, db.prisma, auditRepository, options.clock);
-  const abuseProtection = createPostgresAbuseProtectionStore(env, db.pool, auditRepository);
-  const contactDelivery = createContactDeliveryPort(env, db.prisma, logger);
 
   const allowedOrigin = normalizeOrigin(env.WEB_BASE_URL);
 
@@ -453,21 +477,6 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     referralsRouter(authzDeps, abuseProtection, env.CSRF_SECRET, options.clock, notificationSource),
   );
 
-  apiRouter.use(createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN));
-
-  apiRouter.use(createSessionRouter(login, authzDeps, csrf.cookieNames, env));
-  apiRouter.use(createRecoveryRouter(recovery));
-  const mfa = new MfaService(
-    db.prisma,
-    sessionService,
-    auditRepository,
-    env,
-    abuseProtection,
-    options.clock,
-  );
-  apiRouter.use(createMfaRouter(mfa, authzDeps, csrf.cookieNames, env.COOKIE_SECURE));
-  apiRouter.use(createAdminMfaRouter(mfa, authzDeps));
-
   const dniQuotaRepository = new DniQuotaRepository(db.prisma);
   const dniAttestationRepository = new DniAttestationRepository(db.prisma);
   const dniProvenanceService = env.DNI_PROVENANCE_SEAL_KEY
@@ -479,8 +488,44 @@ export function createApp(options: CreateAppOptions): CreatedApp {
         internalSecret: env.DNI_ADAPTER_INTERNAL_SECRET,
         timeoutMs: env.DNI_ADAPTER_TIMEOUT_MS,
         maxConcurrency: env.DNI_ADAPTER_MAX_CONCURRENCY,
+        expectedMode: env.DNI_ADAPTER_MODE,
       })
     : null;
+
+  apiRouter.use(
+    createRegistrationRouter(registration, env.SYNTHETIC_EMAIL_DOMAIN, {
+      allowRealEmails: env.MAIL_DELIVERY_MODE === 'smtp',
+      turnstileSiteKey: env.TURNSTILE_SITE_KEY,
+      turnstileSecretKey: env.TURNSTILE_SECRET_KEY,
+      dniAutofill:
+        env.DNI_ADAPTER_MODE === 'live' &&
+        env.DNI_ADAPTER_LIVE_AUTHORIZED &&
+        dniAdapterClient !== null
+          ? {
+              enabled: true,
+              adapterClient: dniAdapterClient,
+              quotaRepository: dniQuotaRepository,
+              dailyQuota: env.DNI_ADAPTER_DAILY_QUOTA,
+              abuseProtection,
+            }
+          : undefined,
+    }),
+  );
+
+  apiRouter.use(createSessionRouter(login, authzDeps, csrf.cookieNames, env));
+  apiRouter.use(
+    createRecoveryRouter(recovery, { allowRealEmails: env.MAIL_DELIVERY_MODE === 'smtp' }),
+  );
+  const mfa = new MfaService(
+    db.prisma,
+    sessionService,
+    auditRepository,
+    env,
+    abuseProtection,
+    options.clock,
+  );
+  apiRouter.use(createMfaRouter(mfa, authzDeps, csrf.cookieNames, env.COOKIE_SECURE));
+  apiRouter.use(createAdminMfaRouter(mfa, authzDeps));
   const hospitalRecords = new HospitalRecordsService(db.prisma, auditRepository, clock);
   const hospitalRecordAdmin = new HospitalRecordAdminService(
     db.prisma,
@@ -490,6 +535,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     options.clock,
     dniProvenanceService,
     dniAttestationRepository,
+    env.DNI_ADAPTER_MODE === 'live',
   );
   const accounts = new AccountAdminService(auditRepository, sessionService);
   apiRouter.use(createHospitalRecordsRouter(hospitalRecords, authzDeps));
@@ -558,16 +604,112 @@ export function createApp(options: CreateAppOptions): CreatedApp {
       notificationSource,
     }),
   );
-  if (options.mountApiRoutes) {
-    options.mountApiRoutes(apiRouter, services);
-  }
-
+  const chatbotEpochHandleRepo = new ChatbotEpochHandleRepository(db.prisma);
+  const chatbotDraftRepo = new ChatbotDraftRepository(db.prisma, chatbotEpochHandleRepo);
+  const chatbotConfirmationService = new ChatbotConfirmationService({
+    prisma: db.prisma,
+    auditRepository,
+    epochHandleRepo: chatbotEpochHandleRepo,
+    draftRepo: chatbotDraftRepo,
+    notificationSource,
+    clock: options.clock,
+  });
+  const chatbotFaqService = new FaqCatalogService();
+  const chatbotQuotaRepo = new ChatbotQuotaRepository(db.prisma, options.chatbotQuotaClock);
+  const chatbotToolsExecutor = new ChatbotToolsExecutor(
+    db.prisma,
+    chatbotFaqService,
+    chatbotEpochHandleRepo,
+    specialtyService,
+  );
+  const chatbotAiClient = AiAdapterClient.fromEnv(env);
+  const chatbotService = new ChatbotService({
+    env,
+    prisma: db.prisma,
+    auditRepository,
+    abuseProtection,
+    sessionService,
+    faqService: chatbotFaqService,
+    epochHandleRepo: chatbotEpochHandleRepo,
+    quotaRepo: chatbotQuotaRepo,
+    toolsExecutor: chatbotToolsExecutor,
+    aiClient: chatbotAiClient,
+    sessionCookieName: csrf.cookieNames.sessionCookieName,
+    createBookingDraft: (input) => chatbotConfirmationService.createBookingDraft(input),
+  });
+  const chatbotAssistService = new ChatbotAssistService({
+    env,
+    prisma: db.prisma,
+    abuseProtection,
+    quotaRepo: chatbotQuotaRepo,
+    aiClient: chatbotAiClient,
+    getMetricsSnapshot: () => metrics.snapshot(),
+    getPerformanceSnapshot: () => performanceTracker.snapshot(),
+  });
+  const chatbotMetricsService = new ChatbotMetricsService(db.prisma);
+  apiRouter.use(
+    createChatbotRouter({
+      authzDeps,
+      epochHandleRepo: chatbotEpochHandleRepo,
+      handlers: {
+        listFaq: (input) => chatbotService.listFaq(input),
+        assist: ({ req, session, body, correlationId }) =>
+          chatbotAssistService.assist({
+            session,
+            ipAddress: req.ip,
+            body,
+            correlationId,
+          }),
+        processTurn: ({ req, body, correlationId }) => {
+          const work = () =>
+            chatbotService.processTurn({
+              session: req.authSession!,
+              rawSessionCookie:
+                typeof req.cookies?.[csrf.cookieNames.sessionCookieName] === 'string'
+                  ? (req.cookies[csrf.cookieNames.sessionCookieName] as string)
+                  : undefined,
+              ipAddress: req.ip,
+              body,
+              correlationId,
+            });
+          return db.resources
+            ? db.resources.scope('foreground', work, {
+                deadline: performance.now() + env.AI_ASSISTANT_TURN_TIMEOUT_MS,
+              })
+            : work();
+        },
+        createCancellationDraft: ({ req, appointmentOpaqueHandle, correlationId }) =>
+          chatbotConfirmationService.createCancellationDraft({
+            session: req.authSession!,
+            appointmentOpaqueHandle,
+            correlationId,
+          }),
+        confirmDraft: ({ req, draftId, idempotencyKey, body, correlationId }) =>
+          chatbotConfirmationService.confirmDraft({
+            session: req.authSession!,
+            draftId,
+            idempotencyKey,
+            body,
+            ipAddress: req.ip,
+            correlationId,
+          }),
+        queryMetrics: (input, tx) => chatbotMetricsService.queryMetrics(input, tx),
+      },
+    }),
+  );
   const prefix = '/api/v1';
   app.use(prefix, apiRouter);
   const registry = createOperationRegistry([
     { router: app.router, prefix: '' },
     { router: apiRouter, prefix },
   ]);
+  // Synthetic guard probes share PRE_ROUTING and cannot add production metric series.
+  // Freeze the real operation registry before the test-only injection hook.
+  if (options.mountApiRoutes) {
+    if (env.NODE_ENV !== 'test')
+      throw new Error('Synthetic route injection requires NODE_ENV=test');
+    options.mountApiRoutes(apiRouter, services);
+  }
   const metrics = createMetrics(registry);
   const performanceTracker = createCachePerformanceTracker({
     instance: metrics.snapshot().instance,

@@ -31,7 +31,7 @@ function requireLinkedPatient(row: { id: string; isSynthetic: boolean } | undefi
     throw new HttpError(
       403,
       'PATIENT_LINK_REQUIRED',
-      'Se requiere un registro sintético vinculado.',
+      'Tu cuenta aún no tiene un registro hospitalario vinculado.',
     );
   }
   return row.id;

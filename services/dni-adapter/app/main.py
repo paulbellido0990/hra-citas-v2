@@ -7,13 +7,14 @@ from typing import Any, Protocol
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.apiperu_provider import ApiPeruDniClient
 from app.config import DniAdapterSettings, load_settings
 from app.internal_auth import InternalAuthGuard
 from app.normalizer import (
     DniValidationError,
     ProviderLookupResult,
     ProviderResponseError,
-    validate_synthetic_dni,
+    validate_dni,
 )
 from app.stub_provider import StubDniProvider
 
@@ -73,7 +74,18 @@ def create_app(
         quarantine_seconds=resolved_settings.startup_quarantine_seconds,
         max_entries=resolved_settings.replay_max_entries,
     )
-    active_provider: DniProviderProtocol = provider or StubDniProvider()
+    active_provider: DniProviderProtocol
+    if provider is not None:
+        active_provider = provider
+    elif resolved_settings.mode == "live":
+        active_provider = ApiPeruDniClient(
+            base_url=resolved_settings.apiperu_base_url,
+            dni_path=resolved_settings.apiperu_dni_path,
+            token=resolved_settings.apiperu_token or "",
+            operational_mode="live",
+        )
+    else:
+        active_provider = StubDniProvider()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -82,6 +94,15 @@ def create_app(
         return JSONResponse(
             status_code=200,
             content={"status": "ok"},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/internal/v1/ready")
+    async def ready() -> JSONResponse:
+        state = await guard.readiness()
+        return JSONResponse(
+            status_code=200 if state.ok else 503,
+            content={"status": "ready" if state.ok else "not_ready", "code": state.code},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -129,7 +150,9 @@ def create_app(
             )
 
         try:
-            dni = validate_synthetic_dni(payload.get("dni"))
+            dni = validate_dni(
+                payload.get("dni"), allow_real_dni=resolved_settings.mode == "live"
+            )
             result = await active_provider.lookup(dni)
         except DniValidationError as exc:
             return _error_response(

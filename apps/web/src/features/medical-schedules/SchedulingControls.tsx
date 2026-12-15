@@ -3,10 +3,9 @@ import { Link } from 'react-router';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
 
-export const field = 'min-h-11 w-full rounded-md border border-slate-500 bg-white px-3 py-2';
-export const button =
-  'min-h-11 rounded-md bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-60';
-export const panel = 'min-w-0 space-y-4 rounded-lg border border-slate-300 bg-white p-4';
+export const field = 'hra-field';
+export const button = 'hra-button disabled:opacity-60';
+export const panel = 'hra-surface space-y-5';
 export const grid = 'grid gap-4 sm:grid-cols-2';
 export const timeFormat = new Intl.DateTimeFormat('es-PE', {
   timeZone: 'America/Lima',
@@ -144,7 +143,7 @@ export function Feedback({
 }: Pick<ReturnType<typeof useFeedback>, 'status' | 'error' | 'busy'>) {
   return (
     <>
-      <p role="status" aria-live="polite">
+      <p role="status" aria-live="polite" className={busy || status ? 'hra-feedback' : undefined}>
         {busy ? 'Procesando…' : status}
       </p>
       {error && (

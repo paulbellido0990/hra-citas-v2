@@ -24,6 +24,7 @@ export class DemoMailCaptureRepository {
     private readonly evidence: NotificationEvidenceRepository,
     private readonly pertinence: NotificationPertinenceSql,
     private readonly test?: TestOptions,
+    private readonly allowRealEmails = false,
   ) {
     if (test) {
       const url = new URL(test.url);
@@ -55,7 +56,12 @@ export class DemoMailCaptureRepository {
       [notificationId],
     );
     if (prior.rows[0]) return { kind: 'MATERIALIZED', captureId: prior.rows[0].id };
-    const checked = await lockAndCheckNotification(r, notificationId, this.secret),
+    const checked = await lockAndCheckNotification(
+        r,
+        notificationId,
+        this.secret,
+        this.allowRealEmails,
+      ),
       { notice: n, digests } = checked;
     if (checked.reason !== 'NONE')
       return this.finishWithoutStart(r, checked, 'SUPPRESSED', checked.reason);

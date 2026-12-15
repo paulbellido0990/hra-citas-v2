@@ -62,6 +62,14 @@ export async function authorizeReportSessionInTransaction(
   return (await lockAndCheckActor(tx, actor, null, clock, { requireMfa: true })).roles;
 }
 
+export async function authorizeSessionInTransaction(
+  tx: Prisma.TransactionClient,
+  actor: AccessActor,
+  clock: () => Date,
+) {
+  return (await lockAndCheckActor(tx, actor, null, clock, { requireMfa: false })).roles;
+}
+
 type ReadRows = <T extends object>(statement: Prisma.Sql) => Promise<T[]>;
 
 async function lockActor(

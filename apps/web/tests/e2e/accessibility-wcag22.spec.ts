@@ -167,6 +167,9 @@ test('SC-009 real registration, contact verification and login by keyboard', asy
     const registerMs = Math.round(performance.now() - started);
     expect(registerMs).toBeLessThan(180_000);
 
+    // The primary navigation is now disclosed explicitly on mobile.
+    await tabTo(page, page.locator('button[aria-controls="app-navigation"]'));
+    await page.keyboard.press('Enter');
     await tabTo(page, page.getByRole('link', { name: 'Iniciar sesión' }));
     await page.keyboard.press('Enter');
     await expect(page.getByLabel('Correo verificado')).toBeVisible();

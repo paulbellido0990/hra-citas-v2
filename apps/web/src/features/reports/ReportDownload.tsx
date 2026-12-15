@@ -68,7 +68,7 @@ export function ReportDownload({
     <div className="space-y-2">
       <button
         type="button"
-        className="min-h-11 rounded bg-sky-900 px-4 text-white disabled:opacity-60"
+        className="hra-button disabled:opacity-60"
         disabled={!seal || busy || reportSignal.aborted}
         onClick={() => void download()}
       >

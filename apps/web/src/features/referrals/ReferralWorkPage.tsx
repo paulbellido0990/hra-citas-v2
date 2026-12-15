@@ -17,6 +17,8 @@ import {
   useFeedback,
 } from '../medical-schedules/SchedulingControls';
 import {
+  listReferralOrigins,
+  type ReferralOrigin,
   referralRoot,
   referralStates,
   type Page,
@@ -35,6 +37,21 @@ const dateFormat = new Intl.DateTimeFormat('es-PE', {
 function ReferralWorklist() {
   const [rows, setRows] = useState<Page<WorkItem>>();
   const [filters, setFilters] = useState({ state: '', originId: '' });
+  const [origins, setOrigins] = useState<Page<ReferralOrigin>>({ items: [], nextCursor: null });
+  const [originError, setOriginError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void listReferralOrigins()
+      .then((page) => {
+        if (active) setOrigins(page);
+      })
+      .catch(() => {
+        if (active) setOriginError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const feedback = useFeedback();
   const { run } = feedback;
   useEffect(() => {
@@ -83,9 +100,41 @@ function ReferralWorklist() {
           options={Object.entries(referralStates)}
           required={false}
         />
-        <Label title="Identificador de origen (opcional)">
-          <input className={field} name="originId" />
-        </Label>
+        {!originError && (
+          <Select
+            name="originId"
+            title="Establecimiento remitente (opcional)"
+            required={false}
+            options={origins.items.map((item) => [item.originId, item.label])}
+          />
+        )}
+        {originError && (
+          <>
+            <Label title="Identificador de origen (opcional)">
+              <input className={field} name="originId" />
+            </Label>
+            <p role="status" className="text-sm text-slate-700">
+              No se pudo cargar el selector de establecimientos con tu acceso actual. Puedes
+              conservar el filtro por identificador conocido o consultar las referencias autorizadas
+              sin ese filtro.
+            </p>
+          </>
+        )}
+        {origins.nextCursor && (
+          <button
+            type="button"
+            className={button}
+            onClick={() =>
+              void listReferralOrigins(origins.nextCursor)
+                .then((page) =>
+                  setOrigins((current) => ({ ...page, items: [...current.items, ...page.items] })),
+                )
+                .catch(() => setOriginError(true))
+            }
+          >
+            Cargar más establecimientos del filtro
+          </button>
+        )}
         <button className={button} disabled={feedback.busy}>
           Filtrar referencias
         </button>

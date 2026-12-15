@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec > >(tee -a /var/log/hra-bootstrap.log) 2>&1
+echo "=== HRA Citas V2 Bootstrap started at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+
+export DEBIAN_FRONTEND=noninteractive
+
+# 1. Safeguard 2 GiB swap so Docker multi-stage builds never OOM on 4 GiB RAM.
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# 2. Base OS packages + official Docker Engine & Compose plugin + AWS CLI v2.
+apt-get update -y
+apt-get install -y ca-certificates curl gnupg git jq openssl unzip
+
+install -m 0755 -d /etc/apt/keyrings
+if [ ! -f /etc/apt/keyrings/docker.asc ]; then
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+fi
+
+ARCH="$(dpkg --print-architecture)"
+. /etc/os-release
+echo "deb [arch=$ARCH signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+  > /etc/apt/sources.list.d/docker.list
+
+apt-get update -y
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker
+
+if ! command -v aws >/dev/null 2>&1; then
+  AWS_ARCH="$(uname -m)"
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$${AWS_ARCH}.zip" -o /tmp/awscliv2.zip
+  unzip -q /tmp/awscliv2.zip -d /tmp
+  /tmp/aws/install
+  rm -rf /tmp/aws /tmp/awscliv2.zip
+fi
+
+# 3. Clone repository (public HTTPS or pre-authorized mirror).
+APP_DIR="/opt/hra-citas-v2"
+if [ ! -d "$APP_DIR/.git" ]; then
+  git clone --branch "${git_branch}" --single-branch "${git_repo_url}" "$APP_DIR"
+else
+  git -C "$APP_DIR" fetch origin "${git_branch}"
+  git -C "$APP_DIR" checkout "${git_branch}"
+  git -C "$APP_DIR" reset --hard "origin/${git_branch}"
+fi
+
+# 4. Generate dedicated local Origin CA + TLS server certificate for verified cloudflared -> nginx:8443 TLS.
+CERT_DIR="/etc/hra-citas/certs"
+install -d -m 0700 /etc/hra-citas
+install -d -m 0755 "$CERT_DIR"
+
+if [ ! -f "$CERT_DIR/tls.crt" ] || [ ! -f "$CERT_DIR/tls.key" ] || [ ! -f "$CERT_DIR/ca.crt" ]; then
+  openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+    -keyout "$CERT_DIR/ca.key" \
+    -out "$CERT_DIR/ca.crt" \
+    -subj "/CN=HRA Citas V2 Origin CA"
+  chmod 600 "$CERT_DIR/ca.key"
+  chmod 644 "$CERT_DIR/ca.crt"
+
+  openssl req -newkey rsa:2048 -nodes \
+    -keyout "$CERT_DIR/tls.key" \
+    -out /tmp/origin.csr \
+    -subj "/CN=${domain_name}"
+
+  cat > /tmp/origin-ext.cnf <<EOF
+authorityKeyIdentifier=keyid,issuer
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:${domain_name},DNS:www.${domain_name}
+EOF
+
+  openssl x509 -req -in /tmp/origin.csr \
+    -CA "$CERT_DIR/ca.crt" -CAkey "$CERT_DIR/ca.key" -CAcreateserial \
+    -out "$CERT_DIR/tls.crt" -days 3650 -sha256 -extfile /tmp/origin-ext.cnf
+
+  chmod 600 "$CERT_DIR/tls.key"
+  chmod 644 "$CERT_DIR/tls.crt"
+  rm -f /tmp/origin.csr /tmp/origin-ext.cnf "$CERT_DIR/ca.srl"
+fi
+
+# 5. Fetch Cloudflare Tunnel token securely from SSM Parameter Store and generate host-local secrets.
+ENV_FILE="/etc/hra-citas/.env.deploy"
+if [ ! -f "$ENV_FILE" ]; then
+  TUNNEL_TOKEN="$(aws ssm get-parameter --region "${aws_region}" --name "${ssm_tunnel_param}" --with-decryption --query 'Parameter.Value' --output text)"
+  PG_PASS="$(openssl rand -hex 24)"
+  CSRF_SEC="$(openssl rand -hex 32)"
+  MFA_KEY="$(openssl rand -hex 32)"
+  REPORT_KEY="$(openssl rand -hex 32)"
+  DNI_SEC="$(openssl rand -hex 32)"
+  DNI_SEAL="$(openssl rand -hex 32)"
+  AI_SEC="$(openssl rand -hex 32)"
+
+  umask 077
+  cat > "$ENV_FILE" <<EOF
+DEPLOY_PROFILE=tls
+API_NODE_ENV=production
+NGINX_HTTP_PORT=8080
+NGINX_HTTPS_PORT=8443
+TLS_CERT_PATH=$CERT_DIR/tls.crt
+TLS_KEY_PATH=$CERT_DIR/tls.key
+TLS_CA_PATH=$CERT_DIR/ca.crt
+WEB_BASE_URL=https://${domain_name}
+TRUST_PROXY=172.28.10.10
+CLOUDFLARED_EDGE_IP=172.28.10.11
+COOKIE_SECURE=true
+POSTGRES_USER=hra_prod
+POSTGRES_PASSWORD=$PG_PASS
+POSTGRES_DB=hra_citas_v2
+CSRF_SECRET=$CSRF_SEC
+MFA_ENCRYPTION_KEY=$MFA_KEY
+REPORT_SEAL_KEY=$REPORT_KEY
+SYNTHETIC_DATA_ONLY=true
+DNI_ADAPTER_MODE=stub
+DNI_ADAPTER_BASE_URL=http://dni-adapter:8000
+DNI_ADAPTER_INTERNAL_SECRET=$DNI_SEC
+DNI_PROVENANCE_SEAL_KEY=$DNI_SEAL
+DNI_ADAPTER_DAILY_QUOTA=100
+DNI_ADAPTER_ABUSE_THRESHOLD=11
+DNI_ADAPTER_MAX_CONCURRENCY=8
+DNI_ADAPTER_TIMEOUT_MS=3500
+AI_ASSISTANT_MODE=stub
+AI_ASSISTANT_BASE_URL=http://ai-assistant:8001
+AI_ASSISTANT_INTERNAL_SECRET=$AI_SEC
+AI_ASSISTANT_DAILY_QUOTA=20
+AI_ASSISTANT_MAX_CONCURRENCY=2
+AI_ASSISTANT_TURN_TIMEOUT_MS=12000
+AI_ASSISTANT_HTTP_TIMEOUT_MS=10000
+AI_ASSISTANT_RPM_LIMIT=5
+AI_ASSISTANT_TPM_LIMIT=20000
+CLOUDFLARE_TUNNEL_TOKEN=$TUNNEL_TOKEN
+EOF
+  chmod 600 "$ENV_FILE"
+fi
+
+# 6. Fail-closed environment validation before launching containers.
+bash "$APP_DIR/scripts/deploy/validate-env.sh" --env-file "$ENV_FILE"
+
+# 7. Build sequentially to stay comfortably within 2 GiB RAM + 2 GiB swap, then start full stack.
+cd "$APP_DIR"
+COMPOSE_PARALLEL_LIMIT=1 docker compose -p hra-citas-v2 \
+  -f docker/docker-compose.deploy.yml \
+  -f docker/docker-compose.tls.yml \
+  -f docker/docker-compose.cloudflare.yml \
+  --env-file "$ENV_FILE" \
+  up -d --build --wait
+
+# 8. Optional idempotent synthetic baseline seed on first boot.
+if [ "${enable_synthetic_seed}" = "true" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+  docker compose -p hra-citas-v2 \
+    -f docker/docker-compose.deploy.yml \
+    -f docker/docker-compose.tls.yml \
+    -f docker/docker-compose.cloudflare.yml \
+    --env-file "$ENV_FILE" \
+    run --rm --no-deps \
+    -e WEB_BASE_URL="$WEB_BASE_URL" \
+    -e TRUST_PROXY="$TRUST_PROXY" \
+    -e COOKIE_SECURE="$COOKIE_SECURE" \
+    -e CSRF_SECRET="$CSRF_SECRET" \
+    -e MFA_ENCRYPTION_KEY="$MFA_ENCRYPTION_KEY" \
+    -e REPORT_SEAL_KEY="$REPORT_SEAL_KEY" \
+    -e DNI_ADAPTER_MODE="$DNI_ADAPTER_MODE" \
+    -e DNI_ADAPTER_BASE_URL="$DNI_ADAPTER_BASE_URL" \
+    -e DNI_ADAPTER_INTERNAL_SECRET="$DNI_ADAPTER_INTERNAL_SECRET" \
+    -e DNI_PROVENANCE_SEAL_KEY="$DNI_PROVENANCE_SEAL_KEY" \
+    -e AI_ASSISTANT_MODE="$AI_ASSISTANT_MODE" \
+    -e AI_ASSISTANT_BASE_URL="$AI_ASSISTANT_BASE_URL" \
+    -e AI_ASSISTANT_INTERNAL_SECRET="$AI_ASSISTANT_INTERNAL_SECRET" \
+    migrate npx --workspace apps/api tsx prisma/seeds/synthetic.seed.ts
+fi
+
+# 9. Daily encrypted off-host PostgreSQL backup to private S3 bucket (04:00 UTC).
+cat > /usr/local/bin/hra-backup-s3.sh <<'BACKUP_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+ENV_FILE="/etc/hra-citas/.env.deploy"
+set -a
+. "$ENV_FILE"
+set +a
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+OUT="/tmp/hra-pg-$STAMP.sql.gz"
+trap 'rm -f "$OUT"' EXIT
+docker exec hra-citas-v2-postgres-1 pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=plain --no-owner --no-privileges \
+  | gzip -9 > "$OUT"
+aws s3 cp "$OUT" "s3://${backup_bucket}/postgres/hra-pg-$STAMP.sql.gz" --sse AES256 --region "${aws_region}"
+echo "BACKUP_OK s3://${backup_bucket}/postgres/hra-pg-$STAMP.sql.gz"
+BACKUP_EOF
+chmod 750 /usr/local/bin/hra-backup-s3.sh
+
+cat > /etc/systemd/system/hra-citas-backup.service <<'EOF'
+[Unit]
+Description=HRA Citas V2 daily PostgreSQL backup to encrypted S3
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/hra-backup-s3.sh
+EOF
+
+cat > /etc/systemd/system/hra-citas-backup.timer <<'EOF'
+[Unit]
+Description=Run HRA Citas V2 PostgreSQL backup daily at 04:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+# 10. One-command update helper for future deploys via SSM Session Manager.
+cat > /usr/local/bin/hra-update.sh <<'UPDATE_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cd /opt/hra-citas-v2
+git pull --ff-only
+docker compose -p hra-citas-v2 \
+  -f docker/docker-compose.deploy.yml \
+  -f docker/docker-compose.tls.yml \
+  -f docker/docker-compose.cloudflare.yml \
+  --env-file /etc/hra-citas/.env.deploy \
+  up -d --build --wait
+echo "HRA_UPDATE_OK $(git rev-parse --short HEAD)"
+UPDATE_EOF
+chmod 750 /usr/local/bin/hra-update.sh
+
+systemctl daemon-reload
+systemctl enable --now hra-citas-backup.timer
+
+echo "=== HRA Citas V2 Bootstrap completed cleanly at $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="

@@ -1,12 +1,28 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { httpClient } from '../../shared/api/httpClient';
 import { registrationError } from './RegisterPage';
 
 export function RecoveryRequestPage() {
+  const [allowRealEmails, setAllowRealEmails] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const status = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void httpClient
+      .get<{ allowRealEmails: boolean }>('/auth/registration-config')
+      .then((res) => {
+        if (active) setAllowRealEmails(Boolean(res.data.allowRealEmails));
+      })
+      .catch(() => {
+        // Keep safe default copy if config endpoint is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,7 +50,11 @@ export function RecoveryRequestPage() {
       <h1 id="recovery-request-title" className="text-2xl font-bold">
         Recuperar acceso
       </h1>
-      <p>Usa el correo sintético de tu cuenta para solicitar un código de recuperación.</p>
+      <p>
+        {allowRealEmails
+          ? 'Ingresa el correo electrónico de tu cuenta para recibir el enlace y código de recuperación.'
+          : 'Usa el correo sintético de tu cuenta para solicitar un código de recuperación.'}
+      </p>
       <form onSubmit={submit} className="space-y-4">
         <label className="block">
           Correo de la cuenta
@@ -44,13 +64,10 @@ export function RecoveryRequestPage() {
             autoComplete="email"
             required
             maxLength={254}
-            className="block min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950"
+            className="block hra-field"
           />
         </label>
-        <button
-          disabled={busy}
-          className="min-h-11 rounded bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-70"
-        >
+        <button disabled={busy} className="hra-button disabled:opacity-70">
           Enviar solicitud
         </button>
       </form>

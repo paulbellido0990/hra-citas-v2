@@ -20,12 +20,11 @@ export async function signInPortalBrowser(page: Page, cookie: string) {
 }
 
 export async function checkPortalViewportsAndAxe(page: Page) {
-  for (const width of [1280, 360, 320]) {
+  for (const width of [1280, 768, 390, 360, 320]) {
     const height = width === 1280 ? 800 : 800;
     await page.setViewportSize({ width, height });
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollWidth, `Horizontal overflow at ${width}px`).toBeLessThanOrEqual(width);
-    if (width === 320) continue;
 
     const skip = page.getByRole('link', { name: 'Saltar al contenido principal' });
     await skip.focus();
@@ -36,7 +35,7 @@ export async function checkPortalViewportsAndAxe(page: Page) {
     await expect(skip).toBeFocused();
 
     const report = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze();
     expect(report.violations.map(({ id, help }) => `${id}: ${help}`)).toEqual([]);
   }

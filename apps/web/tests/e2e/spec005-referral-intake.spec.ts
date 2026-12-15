@@ -44,6 +44,8 @@ test('SPEC-005 receives a synthetic referral and opens the scoped HRA worklist',
     await expect(
       page.getByText('Referencia simulada - no es REFCON oficial').first(),
     ).toBeVisible();
+    await page.getByLabel('Establecimiento remitente (opcional)').selectOption(input.originId);
+    await page.getByRole('button', { name: 'Filtrar referencias', exact: true }).press('Enter');
     await page.getByRole('link', { name: 'Registrar recepción' }).click();
     const receive = page.getByRole('button', { name: 'Registrar referencia' });
     await expect(receive).toBeEnabled();
@@ -52,7 +54,10 @@ test('SPEC-005 receives a synthetic referral and opens the scoped HRA worklist',
     await page.getByLabel('Establecimiento remitente').selectOption(input.originId);
     await page.getByLabel('Folio sintético').fill(' syn-ui-spec005 ');
     await page.getByLabel('Identificador de paciente sintético').fill(input.patientId);
-    await page.getByLabel('Especialidad solicitada').fill(input.requestedSpecialtyId);
+    await page.getByLabel('Especialidad solicitada').selectOption(input.requestedSpecialtyId);
+    await expect(page.getByLabel('Especialidad solicitada')).toHaveValue(
+      input.requestedSpecialtyId,
+    );
     await page.getByLabel('Fecha de emisión').fill(input.issueDate);
     await page.getByLabel('Fuente administrativa de prueba').selectOption(input.sourceRef);
     await page.getByLabel('Recepción de la fuente').fill(input.sourceReceivedAt.slice(0, 16));
@@ -61,6 +66,12 @@ test('SPEC-005 receives a synthetic referral and opens the scoped HRA worklist',
     await page.getByRole('link', { name: 'Volver a referencias recibidas' }).click();
     await page.getByRole('link', { name: 'SYN-UI-SPEC005' }).click();
     await expect(page.getByRole('heading', { name: 'Referencia SYN-UI-SPEC005' })).toBeVisible();
+    const reader = await fixture.employee(['read_work']);
+    await signIn(page, reader.cookie);
+    await page.goto('/admin/referencias');
+    await expect(page.getByLabel('Identificador de origen (opcional)')).toBeVisible();
+    await expect(page.getByLabel('Establecimiento remitente (opcional)')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'SYN-UI-SPEC005' })).toBeVisible();
     await signIn(page, outsider.cookie);
     await page.goto('/admin/referencias');
     await expect(page.getByRole('alert')).toContainText('autorización');

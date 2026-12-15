@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -23,12 +24,14 @@ class ApiPeruDniClient:
         self,
         *,
         base_url: str = "https://api.apiperu.pe",
+        dni_path: str = "/dni",
         token: str,
         operational_mode: Literal["sandbox", "live"] = "sandbox",
         transport: httpx.AsyncBaseTransport | None = None,
         total_deadline_seconds: float = DEFAULT_TOTAL_DEADLINE_SECONDS,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._dni_path = dni_path if dni_path.startswith("/") else f"/{dni_path}"
         self._token = token
         self._operational_mode = operational_mode
         self._transport = transport
@@ -39,6 +42,13 @@ class ApiPeruDniClient:
         timeout = httpx.Timeout(connect=1.5, read=2.5, write=1.5, pool=1.0)
         limits = httpx.Limits(max_connections=16, max_keepalive_connections=8)
 
+        proxy_url = (
+            None
+            if self._transport is not None
+            else (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "").strip()
+            or None
+        )
+
         try:
             async with asyncio.timeout(self._total_deadline_seconds):
                 async with httpx.AsyncClient(
@@ -46,11 +56,12 @@ class ApiPeruDniClient:
                     timeout=timeout,
                     limits=limits,
                     transport=self._transport,
+                    proxy=proxy_url,
                     follow_redirects=False,
                 ) as client:
                     async with client.stream(
                         "POST",
-                        "/dni",
+                        self._dni_path,
                         json={"dni": dni},
                         headers={
                             "Authorization": f"Bearer {self._token}",
@@ -129,6 +140,15 @@ class ApiPeruDniClient:
                 code="PROVIDER_INVALID_RESPONSE",
                 message="JSON inválido del proveedor.",
             ) from exc
+
+        if isinstance(parsed, dict) and parsed.get("success") is False:
+            code_str = str(parsed.get("code") or "").strip().lower()
+            if code_str in ("document_not_found", "not_found"):
+                return ProviderLookupResult(
+                    status="NOT_FOUND",
+                    operational_mode=self._operational_mode,
+                    observed_at=observed_at,
+                )
 
         normalized = normalize_apiperu_pe_payload(parsed, expected_dni=dni)
         return ProviderLookupResult(

@@ -51,16 +51,13 @@ function RecordLookup() {
           Identificador del registro
           <input
             name="recordId"
-            className="block min-h-11 w-full rounded border border-slate-500 bg-white px-3 py-2 text-slate-950"
+            className="block hra-field"
             pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
             maxLength={36}
             required
           />
         </label>
-        <button
-          className="min-h-11 rounded bg-sky-900 px-4 py-2 font-semibold text-white disabled:opacity-70"
-          disabled={busy}
-        >
+        <button className="hra-button disabled:opacity-70" disabled={busy}>
           Consultar registro
         </button>
       </form>
