@@ -637,11 +637,15 @@ export function AdminPatientsPage() {
         <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              Detalle del registro hospitalario sintético
+              {liveMode
+                ? 'Detalle del registro hospitalario'
+                : 'Detalle del registro hospitalario sintético'}
             </h2>
             <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <dt className="text-xs font-semibold text-slate-700 uppercase">Nombre sintético</dt>
+                <dt className="text-xs font-semibold text-slate-700 uppercase">
+                  {liveMode ? 'Nombre completo' : 'Nombre sintético'}
+                </dt>
                 <dd className="mt-1 text-sm font-medium text-slate-900 break-words">
                   {record.fullName}
                 </dd>
@@ -656,7 +660,7 @@ export function AdminPatientsPage() {
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <dt className="text-xs font-semibold text-slate-700 uppercase">
-                  DNI sintético (inmutable)
+                  {liveMode ? 'DNI (inmutable)' : 'DNI sintético (inmutable)'}
                 </dt>
                 <dd className="mt-1 text-sm font-medium text-slate-900">
                   {record.maskedSyntheticDni}
@@ -678,7 +682,7 @@ export function AdminPatientsPage() {
                   Procedencia y captura original
                 </dt>
                 <dd className="mt-1 text-sm text-slate-900">
-                  {formatDataSourceLabel(record.dataSource)} ·{' '}
+                  {formatDataSourceLabel(record.dataSource, liveMode)} ·{' '}
                   {DATE_TIME_FMT.format(new Date(record.dataRecordedAt))}
                 </dd>
               </div>
@@ -706,15 +710,15 @@ export function AdminPatientsPage() {
               Corrección controlada (solo nombre y cobertura SIS simulada)
             </h3>
             <p className="text-xs text-slate-700">
-              El DNI sintético ({record.maskedSyntheticDni}) y el código de historia (
-              {record.hraHistoryCode}) son inmutables y no se modifican tras el alta manual. Las
-              citas, tickets y referencias consolidadas permanecen intactas.
+              {liveMode
+                ? `El DNI (${record.maskedSyntheticDni}) y el código de historia (${record.hraHistoryCode}) son inmutables y no se modifican tras el alta. Las citas, tickets y referencias consolidadas permanecen intactas.`
+                : `El DNI sintético (${record.maskedSyntheticDni}) y el código de historia (${record.hraHistoryCode}) son inmutables y no se modifican tras el alta manual. Las citas, tickets y referencias consolidadas permanecen intactas.`}
             </p>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="edit-name" className="block text-sm font-medium text-slate-900">
-                  Nuevo nombre completo sintético
+                  {liveMode ? 'Nuevo nombre completo' : 'Nuevo nombre completo sintético'}
                 </label>
                 <input
                   id="edit-name"

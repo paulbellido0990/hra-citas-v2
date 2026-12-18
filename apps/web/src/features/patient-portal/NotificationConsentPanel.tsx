@@ -9,6 +9,7 @@ import {
 interface NotificationConsentPanelProps {
   initialSummary: NotificationConsentSummary;
   onUpdated?: (summary: NotificationConsentSummary) => void;
+  liveMode?: boolean;
 }
 
 function formatIsoDate(value: string | null): string {
@@ -25,6 +26,7 @@ function formatIsoDate(value: string | null): string {
 export function NotificationConsentPanel({
   initialSummary,
   onUpdated,
+  liveMode = false,
 }: NotificationConsentPanelProps) {
   const [consent, setConsent] = useState<NotificationConsentSummary>(initialSummary);
   const [history, setHistory] = useState<NotificationConsentEventItem[]>([]);
@@ -172,9 +174,13 @@ export function NotificationConsentPanel({
             Estado: {stateLabel}
           </span>
           <span className="inline-flex items-center rounded-md border border-sky-800 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950">
-            {consent.deliveryActive
-              ? 'Capacidad DEMO: Habilitada en prueba'
-              : 'Capacidad DEMO: Deshabilitada'}
+            {liveMode
+              ? consent.deliveryActive
+                ? 'Avisos por correo: Activos'
+                : 'Avisos por correo: Desactivados'
+              : consent.deliveryActive
+                ? 'Capacidad DEMO: Habilitada en prueba'
+                : 'Capacidad DEMO: Deshabilitada'}
           </span>
         </div>
       </div>
@@ -204,13 +210,21 @@ export function NotificationConsentPanel({
 
       <div className="rounded-lg border border-sky-800 bg-sky-50 p-4 text-sm text-slate-900">
         <p className="font-semibold text-sky-950">
-          Alcance de captura DEMO administrativa (alcance SPEC-007)
+          {liveMode
+            ? 'Avisos informativos por correo electrónico'
+            : 'Alcance de captura DEMO administrativa (alcance SPEC-007)'}
         </p>
-        <p className="mt-1">{consent.deliveryNotice}</p>
-        <p className="mt-1 text-slate-800">
-          Una capacidad activa no equivale a consentimiento, envío SMTP, recepción ni lectura del
-          titular, y no existe buzón del paciente en el portal.
+        <p className="mt-1">
+          {liveMode
+            ? 'Los avisos sobre citas y referencias se envían a tu correo verificado únicamente cuando mantienes tu autorización activa.'
+            : consent.deliveryNotice}
         </p>
+        {!liveMode && (
+          <p className="mt-1 text-slate-800">
+            Una capacidad activa no equivale a consentimiento, envío SMTP, recepción ni lectura del
+            titular, y no existe buzón del paciente en el portal.
+          </p>
+        )}
       </div>
 
       <div className="rounded-lg border border-slate-300 bg-slate-50 p-4 text-sm text-slate-800">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
+import type { LayoutOutletContext } from '../../app/Layout';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
 import {
@@ -77,6 +78,8 @@ function canRequestRecovery(item: NotificationView): boolean {
 }
 
 export function AdministrativeNotificationsPage() {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const { state: authState } = useAuth();
   const [filterState, setFilterState] = useState<NotificationState | ''>('');
   const [items, setItems] = useState<NotificationView[]>([]);
@@ -180,7 +183,7 @@ export function AdministrativeNotificationsPage() {
               id="admin-notifications-heading"
               className="text-2xl font-bold tracking-tight text-slate-900"
             >
-              Notificaciones administrativas DEMO
+              {liveMode ? 'Notificaciones administrativas' : 'Notificaciones administrativas DEMO'}
             </h1>
             <p className="text-sm text-slate-700">
               Supervisión operativa mínima y recuperación autoritativa para personal de Admisión HRA
@@ -188,16 +191,20 @@ export function AdministrativeNotificationsPage() {
             </p>
           </div>
           <span className="inline-flex items-center rounded-md border border-sky-800 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-950">
-            Entorno sintético HRA
+            {liveMode ? 'Portal en línea · HRA' : 'Entorno sintético HRA'}
           </span>
         </div>
 
         <div className="mt-4 rounded-lg border border-sky-800 bg-sky-50 p-4 text-sm text-slate-900">
-          <p className="font-semibold text-sky-950">Alcance del transporte DEMO transaccional</p>
+          <p className="font-semibold text-sky-950">
+            {liveMode
+              ? 'Seguimiento de avisos informativos'
+              : 'Alcance del transporte DEMO transaccional'}
+          </p>
           <p className="mt-1">
-            Captura DEMO administrativa; no entrega SMTP ni acredita recepción o lectura por el
-            titular. Esta vista no muestra direcciones completas, cuerpos de mensaje ni datos
-            clínicos, y ningún aviso reserva o garantiza cupo.
+            {liveMode
+              ? 'Supervisa el estado de entrega de los avisos administrativos del hospital. Esta vista protege la privacidad del paciente sin exponer cuerpos de mensaje ni datos clínicos.'
+              : 'Captura DEMO administrativa; no entrega SMTP ni acredita recepción o lectura por el titular. Esta vista no muestra direcciones completas, cuerpos de mensaje ni datos clínicos, y ningún aviso reserva o garantiza cupo.'}
           </p>
         </div>
       </div>

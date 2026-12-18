@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
+import type { LayoutOutletContext } from '../../app/Layout';
 import { useAuth } from '../../app/AuthContext';
 import { ApiClientError } from '../../shared/api/httpClient';
 import {
@@ -24,6 +25,8 @@ const secondaryButtonClass =
   'inline-flex min-h-11 items-center justify-center rounded-md border border-slate-400 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60';
 
 function ActiveCatalogsContent() {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const [establishment, setEstablishment] = useState<EstablishmentDto | null>(null);
   const [specialties, setSpecialties] = useState<SpecialtyDto[]>([]);
   const [specialtyCursor, setSpecialtyCursor] = useState<string | null>(null);
@@ -212,7 +215,7 @@ function ActiveCatalogsContent() {
               <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                    Código institucional sintético
+                    {liveMode ? 'Código institucional' : 'Código institucional sintético'}
                   </dt>
                   <dd className="mt-1 font-medium text-slate-900">
                     {establishment.institutionalCode}

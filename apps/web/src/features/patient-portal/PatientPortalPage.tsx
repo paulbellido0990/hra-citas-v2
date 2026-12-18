@@ -134,8 +134,9 @@ export function PatientPortalPage() {
         <div className="space-y-4 rounded-xl border border-slate-300 bg-white p-6 shadow-xs">
           <h2 className="text-lg font-bold text-slate-900">Acceso requerido</h2>
           <p className="text-sm leading-relaxed text-slate-700">
-            Inicia sesión con tu cuenta de paciente verificada para consultar tu perfil hospitalario
-            sintético, citas, referencias y preferencias de notificación.
+            {liveMode
+              ? 'Inicia sesión con tu cuenta de paciente verificada para consultar tu perfil hospitalario, citas, referencias y preferencias de notificación.'
+              : 'Inicia sesión con tu cuenta de paciente verificada para consultar tu perfil hospitalario sintético, citas, referencias y preferencias de notificación.'}
           </p>
           <div>
             <Link
@@ -167,7 +168,9 @@ export function PatientPortalPage() {
           aria-live="polite"
           className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-800"
         >
-          Cargando tu resumen hospitalario sintético…
+          {liveMode
+            ? 'Cargando tu resumen hospitalario…'
+            : 'Cargando tu resumen hospitalario sintético…'}
         </div>
       )}
 
@@ -231,14 +234,15 @@ export function PatientPortalPage() {
                       Aún no tienes citas próximas confirmadas.
                     </p>
                     <p>
-                      Puedes revisar las especialidades activas y la disponibilidad publicada del
-                      HRA para solicitar un cupo sintético.
+                      {liveMode
+                        ? 'Puedes revisar las especialidades activas y los horarios publicados del HRA para sacar tu cita.'
+                        : 'Puedes revisar las especialidades activas y la disponibilidad publicada del HRA para solicitar un cupo sintético.'}
                     </p>
                     <Link
                       to="/disponibilidad"
                       className="inline-flex min-h-11 items-center rounded-md bg-sky-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-800"
                     >
-                      Buscar disponibilidad ahora
+                      {liveMode ? 'Sacar cita ahora' : 'Buscar disponibilidad ahora'}
                     </Link>
                   </div>
                 ) : (
@@ -423,7 +427,7 @@ export function PatientPortalPage() {
                     </div>
                     <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                        Historia clínica sintética HRA
+                        {liveMode ? 'Historia clínica HRA' : 'Historia clínica sintética HRA'}
                       </dt>
                       <dd className="mt-1 font-mono font-semibold break-all text-slate-950">
                         {summary.hospitalRecord.hraHistoryCode}
@@ -431,7 +435,7 @@ export function PatientPortalPage() {
                     </div>
                     <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <dt className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-                        DNI sintético (enmascarado)
+                        {liveMode ? 'DNI (enmascarado)' : 'DNI sintético (enmascarado)'}
                       </dt>
                       <dd className="mt-1 font-mono font-semibold text-slate-950">
                         {summary.hospitalRecord.maskedSyntheticDni}
@@ -450,7 +454,7 @@ export function PatientPortalPage() {
                         Procedencia del registro
                       </dt>
                       <dd className="mt-1 text-slate-900">
-                        {formatDataSourceLabel(summary.hospitalRecord.dataSource)}
+                        {formatDataSourceLabel(summary.hospitalRecord.dataSource, liveMode)}
                       </dd>
                     </div>
                     <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -545,6 +549,7 @@ export function PatientPortalPage() {
           <NotificationConsentPanel
             initialSummary={summary.notificationConsent}
             onUpdated={handleConsentUpdated}
+            liveMode={liveMode}
           />
         </div>
       )}

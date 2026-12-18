@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useOutletContext } from 'react-router';
+import type { LayoutOutletContext } from '../../app/Layout';
 import { type SpecialtyDto } from '../catalogs/catalogs.api';
 import { change, routes, type Physician } from './scheduling.api';
 import {
@@ -23,11 +25,15 @@ export function PhysiciansPage({
   specialties: SpecialtyDto[];
   refresh: () => Promise<void>;
 }) {
+  const outletContext = useOutletContext<LayoutOutletContext | null>();
+  const liveMode = Boolean(outletContext?.liveMode);
   const [edit, setEdit] = useState<Physician>();
   const feedback = useFeedback();
   return (
     <section className={panel}>
-      <h2 className="text-lg font-semibold">Médicos sintéticos</h2>
+      <h2 className="text-lg font-semibold">
+        {liveMode ? 'Médicos especialistas' : 'Médicos sintéticos'}
+      </h2>
       <ul className="space-y-2">
         {items.map((row) => (
           <li key={row.id}>
@@ -82,7 +88,7 @@ export function PhysiciansPage({
               required
             />
           </Label>
-          <Label title="Nombre sintético">
+          <Label title={liveMode ? 'Nombre completo' : 'Nombre sintético'}>
             <input
               name="displayName"
               className={field}

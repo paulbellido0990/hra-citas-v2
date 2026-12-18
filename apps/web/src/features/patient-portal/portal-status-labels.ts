@@ -4,20 +4,20 @@ import type {
   PortalReferralPreview,
 } from './patient-portal.api';
 
-export function formatDataSourceLabel(source: HospitalRecordDataSource): string {
+export function formatDataSourceLabel(source: HospitalRecordDataSource, liveMode = false): string {
   switch (source) {
     case 'MANUAL_HRA':
-      return 'Registro manual en Admisión HRA';
+      return 'Registro en Admisión HRA';
     case 'DEMO_SEED':
-      return 'Semilla sintética de demostración';
+      return liveMode ? 'Registro institucional HRA' : 'Semilla sintética de demostración';
     case 'LEGACY_PRE_SPEC006':
-      return 'Registro sintético previo migrado';
+      return liveMode ? 'Registro hospitalario HRA' : 'Registro sintético previo migrado';
     case 'DNI_ADAPTER_STUB':
-      return 'Adaptador DNI sintético (modo stub)';
+      return liveMode ? 'Verificación DNI HRA' : 'Adaptador DNI sintético (modo stub)';
     case 'DNI_ADAPTER_SANDBOX':
       return 'Adaptador DNI (sandbox autorizado)';
     case 'DNI_ADAPTER_API_PERU':
-      return 'Adaptador DNI (API Perú)';
+      return 'Verificación DNI (API Perú)';
   }
 }
 

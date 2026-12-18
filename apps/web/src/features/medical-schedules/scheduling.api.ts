@@ -4,11 +4,39 @@ import { createIdempotencyKey } from '../catalogs/catalogs.api';
 const base = '/admin/scheduling';
 export const routes = {
   physicians: base + '/physicians',
+  publicPhysicians: '/scheduling/physicians',
   policy: base + '/policy',
   schedules: base + '/schedules',
   exceptions: base + '/exceptions',
   availability: '/scheduling/availability',
   audit: base + '/audit',
+};
+
+export type PublicPhysicianRoom = {
+  id: string;
+  code: string;
+  name: string;
+  internalLocation: string;
+};
+
+export type PublicPhysicianSpecialty = {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  rooms: PublicPhysicianRoom[];
+};
+
+export type PublicPhysician = {
+  id: string;
+  code: string;
+  displayName: string;
+  specialties: PublicPhysicianSpecialty[];
+};
+
+export type PublicPhysicianDirectory = {
+  items: PublicPhysician[];
+  total: number;
 };
 
 export type Window = { date: string; startLocal: string; endLocal: string };

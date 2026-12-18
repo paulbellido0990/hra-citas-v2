@@ -117,8 +117,8 @@ function Booking() {
             value={assistedModality}
             onChange={setAssistedModality}
             options={[
-              ['SIS', 'SIS sintético'],
-              ['PARTICULAR', 'Particular sintético'],
+              ['SIS', liveMode ? 'Seguro Integral de Salud (SIS)' : 'SIS sintético'],
+              ['PARTICULAR', liveMode ? 'Atención particular' : 'Particular sintético'],
             ]}
           />
           {assistedModality && (
