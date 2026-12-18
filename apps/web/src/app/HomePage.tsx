@@ -117,7 +117,7 @@ export function HomePage() {
             title: 'Citas a tu alcance',
             description:
               'Consulta las especialidades y los cupos publicados. Revisa los datos antes de confirmar tu reserva.',
-            action: 'Buscar una atención',
+            action: liveMode ? 'Sacar Cita' : 'Buscar una atención',
             to: signedIn ? '/disponibilidad' : '/login',
           },
           {
@@ -157,6 +157,61 @@ export function HomePage() {
             portal.
           </li>
         </ol>
+      </section>
+      <section aria-labelledby="explore-hra-title" className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <span className="hra-eyebrow">COMUNIDAD HRA</span>
+            <h2 id="explore-hra-title" className="mt-1 text-xl font-bold text-slate-950">
+              Conoce más de nuestro hospital
+            </h2>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              to: '/medicos',
+              icon: 'people' as const,
+              title: 'Médicos y especialidades',
+              desc: 'Conoce a nuestros especialistas y saca cita directa con tu doctor preferido.',
+            },
+            {
+              to: '/testimonios',
+              icon: 'star' as const,
+              title: 'Referencias de pacientes',
+              desc: 'Lee experiencias reales de ciudadanos atendidos en el HRA.',
+            },
+            {
+              to: '/sobre-nosotros',
+              icon: 'location' as const,
+              title: 'Sobre nosotros',
+              desc: 'Nuestra misión, visión, horarios de consulta y canales de contacto.',
+            },
+            {
+              to: '/distracciones',
+              icon: 'spark' as const,
+              title: 'Distracciones',
+              desc: 'Relájate mientras esperas con nuestros mini-juegos saludables.',
+            },
+          ].map((card) => (
+            <Link
+              key={card.to}
+              to={card.to}
+              className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:-translate-y-0.5 hover:border-emerald-700/40 hover:shadow-md"
+            >
+              <div className="space-y-2">
+                <span className="inline-flex size-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-900">
+                  <Icon name={card.icon} />
+                </span>
+                <h3 className="text-base font-bold text-slate-950">{card.title}</h3>
+                <p className="text-xs leading-relaxed text-slate-700">{card.desc}</p>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-900">
+                Explorar <Icon name="arrow" />
+              </span>
+            </Link>
+          ))}
+        </div>
       </section>
     </section>
   );

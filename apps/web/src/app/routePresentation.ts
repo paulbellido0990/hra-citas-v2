@@ -50,10 +50,30 @@ export function routePresentation(path: string) {
       section: 'Mi atención',
       description: 'Tus citas, su vigencia y los tickets de atención.',
     };
+  if (path.includes('/medicos'))
+    return {
+      section: 'Médicos y especialidades',
+      description: 'Conoce a los especialistas del HRA, sus consultorios y saca tu cita en línea.',
+    };
+  if (path.includes('/testimonios'))
+    return {
+      section: 'Referencias de pacientes',
+      description: 'Experiencias de pacientes atendidos en el Hospital Regional de Ayacucho.',
+    };
+  if (path.includes('/sobre-nosotros'))
+    return {
+      section: 'Sobre nosotros',
+      description: 'Misión, visión, horarios y canales del Hospital Regional de Ayacucho.',
+    };
+  if (path.includes('/distracciones'))
+    return {
+      section: 'Distracciones',
+      description: 'Sala de espera interactiva con mini-juegos saludables para relajarte.',
+    };
   if (path.includes('/disponibilidad') || path.includes('/reservar'))
     return {
-      section: 'Reserva de citas',
-      description: 'Encuentra un cupo, revisa los datos y confirma tu atención.',
+      section: 'Sacar Cita',
+      description: 'Encuentra un cupo, elige tu médico, revisa los datos y confirma tu atención.',
     };
   if (path.includes('/mi-portal'))
     return {

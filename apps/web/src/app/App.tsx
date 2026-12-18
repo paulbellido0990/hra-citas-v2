@@ -29,6 +29,10 @@ import { RegisterPage } from '../features/auth/RegisterPage';
 import { VerifyContactPage } from '../features/auth/VerifyContactPage';
 import { Layout } from './Layout';
 import { HomePage } from './HomePage';
+import { DoctorsDirectoryPage } from '../features/community/DoctorsDirectoryPage';
+import { PatientTestimonialsPage } from '../features/community/PatientTestimonialsPage';
+import { AboutUsPage } from '../features/community/AboutUsPage';
+import { DistractionsPage } from '../features/community/DistractionsPage';
 import { AvailabilityPage } from '../features/medical-schedules/AvailabilityPage';
 import {
   SchedulingAdminPage,
@@ -145,6 +149,10 @@ export function App() {
           <Route path="/admin/mfa-reset" element={<MfaResetPanel />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/verify-contact" element={<VerifyContactPage />} />
+          <Route path="/medicos" element={<DoctorsDirectoryPage />} />
+          <Route path="/testimonios" element={<PatientTestimonialsPage />} />
+          <Route path="/sobre-nosotros" element={<AboutUsPage />} />
+          <Route path="/distracciones" element={<DistractionsPage />} />
           <Route path="/accesibilidad" element={<AccessibilityInfoPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

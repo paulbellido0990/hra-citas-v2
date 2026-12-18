@@ -22,6 +22,9 @@ const paths = {
   search: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
   location: 'M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   print: 'M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z',
+  star: 'M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9L12 3z',
+  spark:
+    'M12 2v4m0 12v4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8M2 12h4m12 0h4M4.9 19.1l2.8-2.8m8.6-8.6 2.8-2.8',
 } as const;
 
 export type IconName = keyof typeof paths;
@@ -67,6 +70,10 @@ export function routeIcon(path: string): IconName {
     path.includes('reservar')
   )
     return 'calendar';
+  if (path.includes('medicos')) return 'people';
+  if (path.includes('testimonios')) return 'star';
+  if (path.includes('sobre-nosotros')) return 'location';
+  if (path.includes('distracciones')) return 'spark';
   if (path.includes('login') || path.includes('record')) return 'user';
   return 'home';
 }

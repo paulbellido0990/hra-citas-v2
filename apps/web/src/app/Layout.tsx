@@ -103,7 +103,13 @@ export function Layout() {
       : []),
     ...(canSchedule ? [{ to: '/admin/citas', label: 'Citas de Admisión' }] : []),
     ...(canSchedule ? [{ to: '/admin/referencias', label: 'Referencias recibidas' }] : []),
-    ...(canViewAvailability ? [{ to: '/disponibilidad', label: 'Disponibilidad' }] : []),
+    ...(canViewAvailability
+      ? [{ to: '/disponibilidad', label: liveMode ? 'Sacar Cita' : 'Disponibilidad' }]
+      : []),
+    { to: '/medicos', label: 'Médicos y especialidades' },
+    { to: '/testimonios', label: 'Referencias de pacientes' },
+    { to: '/sobre-nosotros', label: 'Sobre nosotros' },
+    { to: '/distracciones', label: 'Distracciones' },
     ...(canSchedule ? [{ to: '/admin/programacion', label: 'Programación médica' }] : []),
     ...(canManageCatalogs
       ? [{ to: '/admin/programacion/politica', label: 'Política de programación' }]
@@ -153,6 +159,11 @@ export function Layout() {
     {
       label: 'Configuración',
       test: (to: string) => to.includes('/admin/catalogos') || to.includes('/politica'),
+    },
+    {
+      label: 'Comunidad HRA',
+      test: (to: string) =>
+        ['/medicos', '/testimonios', '/sobre-nosotros', '/distracciones'].includes(to),
     },
     {
       label: 'General',
