@@ -120,13 +120,14 @@ it('observes the assembled app on finish, aliases HEAD, and confines unmatched t
         return count + (route?.methods?._all ? 0 : Object.keys(route?.methods ?? {}).length);
       }, 0);
     expect(initial.series).toHaveLength(countEndpoints(app.app.router.stack) + 2);
-    expect(initial.series).toHaveLength(125);
+    expect(initial.series).toHaveLength(126);
     expect(initial.series.length).toBeLessThanOrEqual(128);
     for (const [m, op] of [
       ['GET', 'API.V1.AUTH.REGISTRATION-CONFIG'],
       ['POST', 'API.V1.AUTH.REGISTER.DNI-LOOKUP'],
       ['POST', 'API.V1.CHATBOT.ASSIST'],
       ['GET', 'API.V1.ADMIN.REPORTS.ANALYTICS'],
+      ['GET', 'API.V1.SCHEDULING.PHYSICIANS'],
     ] as const) {
       expect(
         initial.series.find(({ method, operation }) => method === m && operation === op),

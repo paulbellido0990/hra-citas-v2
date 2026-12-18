@@ -80,7 +80,12 @@ import {
   physicianInput,
   resourceId,
 } from './scheduling-validation.js';
-import { createPhysician, physicianPage, updatePhysician } from './physicians.service.js';
+import {
+  createPhysician,
+  physicianPage,
+  publicPhysicianDirectory,
+  updatePhysician,
+} from './physicians.service.js';
 
 const base = '/admin/scheduling';
 type Tx = Prisma.TransactionClient;
@@ -346,6 +351,20 @@ export function schedulingRouter(
       },
     }),
   );
+
+  router.get('/scheduling/physicians', async (req, res, next) => {
+    try {
+      const rawSpecialtyId =
+        typeof req.query.specialtyId === 'string' ? req.query.specialtyId.trim() : '';
+      const specialtyId = rawSpecialtyId ? zParse(resourceId, rawSpecialtyId) : undefined;
+      const body = await deps.prisma.$transaction((tx) =>
+        publicPhysicianDirectory(tx, specialtyId),
+      );
+      res.set('Cache-Control', 'no-store').json(body);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get(
     '/scheduling/availability',

@@ -152,3 +152,56 @@ export async function updatePhysician(
     }),
   );
 }
+
+export async function publicPhysicianDirectory(tx: Prisma.TransactionClient, specialtyId?: string) {
+  const rows = await tx.physician.findMany({
+    where: {
+      isActive: true,
+      ...(specialtyId
+        ? { specialties: { some: { specialtyId, isActive: true, specialty: { isActive: true } } } }
+        : {}),
+    },
+    include: {
+      specialties: {
+        where: { isActive: true, specialty: { isActive: true } },
+        include: {
+          specialty: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              description: true,
+              consultationRooms: {
+                where: { isActive: true },
+                select: { id: true, code: true, name: true, internalLocation: true },
+                orderBy: { code: 'asc' },
+              },
+            },
+          },
+        },
+        orderBy: { specialty: { name: 'asc' } },
+      },
+    },
+    orderBy: { displayName: 'asc' },
+  });
+
+  const items = rows.map((row) => ({
+    id: row.id,
+    code: row.codeNormalized,
+    displayName: row.displayName,
+    specialties: row.specialties.map(({ specialty }) => ({
+      id: specialty.id,
+      code: specialty.code,
+      name: specialty.name,
+      description: specialty.description ?? '',
+      rooms: specialty.consultationRooms.map((room) => ({
+        id: room.id,
+        code: room.code,
+        name: room.name,
+        internalLocation: room.internalLocation,
+      })),
+    })),
+  }));
+
+  return { items, total: items.length };
+}
